@@ -53,6 +53,7 @@ IMAGE    ?= holdfast:dev
 PLATFORM ?= linux/amd64
 
 .PHONY: build test check tier-fast tier-full gate-quick gate-full fmt vet staticcheck govulncheck govulncheck-selftest \
+        release release-tag-selftest \
         check-pins check-pins-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest check-pin-live \
         secret-scan secret-scan-selftest identity-scan identity-scan-selftest \
         install-hooks snapshot-bench \
@@ -373,7 +374,7 @@ install-hooks:
 # holds, a fresh clone's placeholder included (internal/ui proves the placeholder case on
 # every run, in a copy); `ui-build` then puts this tree's UI where `build` and `test`
 # embed it.
-check: check-pins check-pins-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest secret-scan secret-scan-selftest identity-scan identity-scan-selftest api-schema-diff mutation-shape fmt vet ui-lint ui-typecheck ui-test ui-build build test staticcheck govulncheck govulncheck-selftest
+check: check-pins check-pins-selftest release-tag-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest secret-scan secret-scan-selftest identity-scan identity-scan-selftest api-schema-diff mutation-shape fmt vet ui-lint ui-typecheck ui-test ui-build build test staticcheck govulncheck govulncheck-selftest
 
 # The gate tiers: tier-fast for a quick run while working, tier-full at a goal's end and nightly on
 # main; each prints its elapsed time. tier-full is `check`. tier-fast is `check` with every package
@@ -395,11 +396,31 @@ tier-full:
 # The standard gate names every repository in the harness answers to. gate-full is `check`, which
 # ci.yml runs nightly on main; gate-quick is tier-fast. Neither runs on the host, and neither is what
 # a pull request waits for: that is still pr.yml, the scoped and sharded run scripts/pr-scope.sh plans.
+#
+# BUILD_RUNNER (the pipeline's repo contract): a machine that must queue heavy work sets it to the
+# command that holds a build slot, e.g. `BUILD_RUNNER='slot run --class gate --'`. It is empty by
+# default, so CI and a plain checkout run the gate directly, and RUN adds nothing, not even a space
+# (scripts/gate-targets-selftest.sh reads the recipe line).
+BUILD_RUNNER ?=
+RUN = $(if $(strip $(BUILD_RUNNER)),$(BUILD_RUNNER) )
+
 gate-full:
-	@$(MAKE) --no-print-directory check
+	@$(RUN)$(MAKE) --no-print-directory check
 
 gate-quick:
-	@$(MAKE) --no-print-directory tier-fast
+	@$(RUN)$(MAKE) --no-print-directory tier-fast
+
+# The one release path: `make release RELEASE_VERSION=v0.MINOR.PATCH` is steps 6 and 7 of
+# docs/release.md. scripts/release-tag.sh refuses a version release.yml would refuse, a version
+# already tagged, and a commit with no green release dry run; then it tags origin's main and
+# pushes the tag, which starts release.yml. Pushing the tag is irreversible. RELEASE_RUNNER
+# (empty by default) is the machine's wrapper for a release, as BUILD_RUNNER is for the gate.
+RELEASE_RUNNER ?=
+release:
+	@$(if $(strip $(RELEASE_RUNNER)),$(RELEASE_RUNNER) )./scripts/release-tag.sh $(RELEASE_VERSION)
+
+release-tag-selftest:
+	./scripts/release-tag-selftest.sh
 
 # Asks UPSTREAM whether the pinned ffmpeg release, and the pinned dovi_tool and
 # hdr10plus_tool release assets, are still served. Deliberately NOT part

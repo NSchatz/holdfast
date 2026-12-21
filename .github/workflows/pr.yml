@@ -163,6 +163,8 @@ jobs:
       # A dry run of a second, so it runs on every PR, and so whenever pr-scope.sh runs everything
       # (any Makefile or workflow change): gate-full is still check, gate-quick still tier-fast.
       - { name: gate-targets-selftest,                                                                     run: ./scripts/gate-targets-selftest.sh }
+      # Hermetic (a throwaway origin, a fake gh) and a second long: every PR.
+      - { name: release-tag-selftest,                                                                      run: ./scripts/release-tag-selftest.sh }
 
   # `go test` of the changed packages and their dependents, in parallel shards
   # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too.
