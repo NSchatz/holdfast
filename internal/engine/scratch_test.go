@@ -369,15 +369,15 @@ func TestScratch_TwoSourcesSharingABasenameGetDistinctWorkingPaths(t *testing.T)
 }
 
 // AC-B15: at the moment a job is about to encode, the scratch filesystem's free
-// space is below the size of that job's source. That job fails BEFORE any encoder
-// output is written, the reason names the scratch path, the free space and the source
-// size, the source is untouched, and the scan continues with the remaining files.
+// space is below the size of that job's source. That job is skipped no-room BEFORE any
+// encoder output is written, its log line names the scratch path, the free space and the
+// source size, the source is untouched, and the scan continues with the remaining files.
 //
 // The free-space lookup is substituted, because a CI runner cannot fill a filesystem
 // on demand and a check that could only be proved by filling one would not be proved
 // at all. The figure is fixed between the two fixtures' sizes, so the SAME run is
 // both arms of the experiment: the big source is refused and the small one transcodes.
-func TestScratch_AJobWhoseSourceWillNotFitFailsBeforeEncodingAndTheScanContinues(t *testing.T) {
+func TestScratch_AJobWhoseSourceWillNotFitIsSkippedBeforeEncodingAndTheScanContinues(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	root, scratch := scratchDirs(t)
 	big := filepath.Join(root, "big.mkv")
@@ -398,6 +398,7 @@ func TestScratch_AJobWhoseSourceWillNotFitFailsBeforeEncodingAndTheScanContinues
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.ScratchDir = scratch })
 	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
 	eng.Enc = rec
+	logs := captureLogs(eng)
 	eng.freeBytes = func(path string) (uint64, error) {
 		if path != scratch {
 			t.Errorf("the free-space check asked about %s, want the scratch directory %s", path, scratch)
@@ -418,15 +419,7 @@ func TestScratch_AJobWhoseSourceWillNotFitFailsBeforeEncodingAndTheScanContinues
 	if got := listDir(t, scratch); len(got) != 0 {
 		t.Fatalf("the scratch directory holds %v, want nothing - encoder output was written despite the pre-check", got)
 	}
-	out, status, ok := outcomeFor(t, ts, big)
-	if !ok || status != store.Failed {
-		t.Fatalf("status = %q (found=%v), want failed", status, ok)
-	}
-	for _, want := range []string{scratch, fmt.Sprint(free), fmt.Sprint(bigSize)} {
-		if !strings.Contains(out.Reason, want) {
-			t.Errorf("the reason does not name %q: %q", want, out.Reason)
-		}
-	}
+	refusedBeforeEncoding(t, ts, rec, logs, big, sha256f(t, big), scratch, fmt.Sprint(free), fmt.Sprint(bigSize))
 	if codecOf(t, ffprobe, big) != "h264" {
 		t.Fatalf("the refused source was modified (codec %q)", codecOf(t, ffprobe, big))
 	}
