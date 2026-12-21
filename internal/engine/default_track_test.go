@@ -1,0 +1,197 @@
+package engine
+
+import (
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/NSchatz/holdfast/internal/probe"
+)
+
+// The default track. A selection that drops the stream carrying the `default` disposition
+// hands the flag on to the first kept stream of that type that is not commentary, preferring
+// one the encode copies; a selection that keeps the source's default changes no disposition;
+// an added track (a downmix, a kept original's re-encode) is never the default one
+// (docs/profiles.md#stream-selection).
+//
+// Each case runs a real source with real dispositions through the production encoder and
+// reads the replacement's dispositions back with ffprobe, because what decides the outcome
+// is the pinned ffmpeg's own disposition handling: it infers a default only where a type has
+// two or more output streams, none default, and the command line sets no disposition, and its
+// Matroska muxer writes the flag through as it is.
+
+// defaultsOf is the `default` disposition of each stream of path that sel selects ("a", "s").
+func defaultsOf(t *testing.T, ffprobe, path, sel string) []bool {
+	t.Helper()
+	out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", sel, "-show_entries",
+		"stream_disposition=default", "-of", "json", "--", path).Output()
+	if err != nil {
+		t.Fatalf("ffprobe the dispositions of %s: %v", path, err)
+	}
+	var parsed struct {
+		Streams []struct {
+			Disposition map[string]int `json:"disposition"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("parse the dispositions of %s: %v", path, err)
+	}
+	d := []bool{}
+	for _, s := range parsed.Streams {
+		d = append(d, s.Disposition["default"] == 1)
+	}
+	return d
+}
+
+func TestStreamSelection_HandsOnADroppedDefaultTrack(t *testing.T) {
+	cases := []struct {
+		name  string
+		specs []streamSpec
+		root  string
+		// wantAudio and wantSubs are the replacement's default dispositions, per stream of
+		// the type in output order.
+		wantAudio, wantSubs []bool
+		// noDisposition says the encode's command line sets no disposition of the type.
+		noDisposition []string
+	}{
+		{
+			// The one kept track of each type had no default flag, and nothing infers one
+			// for a single stream.
+			name:      "dropped/one-kept",
+			specs:     []streamSpec{asDefault(audioStream("jpn")), audioStream("eng"), asDefault(subtitleStream("jpn")), subtitleStream("eng")},
+			root:      "    audio_languages: [eng]\n    subtitle_languages: [eng]\n",
+			wantAudio: []bool{true},
+			wantSubs:  []bool{true},
+		},
+		{
+			// Left to ffmpeg, its inference marks the FIRST kept track - here a commentary.
+			name: "dropped/commentary-first",
+			specs: []streamSpec{asDefault(audioStream("jpn")), commentaryAudio("eng"), audioStream("eng"),
+				audioStream("fre")},
+			root:      "    audio_languages: [eng, fre]\n",
+			wantAudio: []bool{false, true, false},
+			wantSubs:  []bool{},
+		},
+		{
+			// The source's default survives: no disposition is written, and every stream keeps
+			// what the source gave it.
+			name:          "kept/unchanged",
+			specs:         []streamSpec{asDefault(audioStream("eng")), audioStream("jpn"), asDefault(subtitleStream("eng")), subtitleStream("jpn")},
+			root:          "    audio_languages: [eng]\n",
+			wantAudio:     []bool{true},
+			wantSubs:      []bool{true, false},
+			noDisposition: []string{"a", "s"},
+		},
+		{
+			// Only a commentary track is kept: it is never made the default one.
+			name:          "dropped/only-commentary-kept",
+			specs:         []streamSpec{asDefault(audioStream("jpn")), commentaryAudio("eng")},
+			root:          "    audio_languages: [eng]\n",
+			wantAudio:     []bool{false},
+			wantSubs:      []bool{},
+			noDisposition: []string{"a"},
+		},
+		{
+			// The downmix's own `-disposition:a:1 0` turns ffmpeg's inference off for the whole
+			// command line, so left to ffmpeg this output has no default audio at all. The
+			// kept track takes it; the added downmix never does.
+			name:      "dropped/downmix-added",
+			specs:     []streamSpec{asDefault(surroundAudio("jpn")), surroundAudio("eng")},
+			root:      "    audio_languages: [eng]\n    audio_downmix: stereo\n    audio_codec: aac\n",
+			wantAudio: []bool{true, false},
+			wantSubs:  []bool{},
+		},
+		{
+			// A track the encode copies is preferred over one re-encoded in its own place.
+			name:      "dropped/reencoded-in-place",
+			specs:     []streamSpec{asDefault(surroundAudio("jpn")), surroundAudio("eng"), audioStream("eng")},
+			root:      "    audio_languages: [eng]\n    audio_reencode: on\n    audio_codec: ac3\n",
+			wantAudio: []bool{false, true},
+			wantSubs:  []bool{},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ffmpeg, ffprobe := tools(t)
+			_, roots := twoRoots(t, "films")
+			src := filepath.Join(roots[0], "film.mkv")
+			mkSourceWithStreams(t, ffmpeg, src, c.specs...)
+
+			run := runSelection(t, ffmpeg, ffprobe, selectionCfg(t, roots[0], c.root), nil)
+			args := run.argv.forSource(t, src)
+			run.doneRow(t, src)
+
+			if got := defaultsOf(t, ffprobe, src, "a"); !reflect.DeepEqual(got, c.wantAudio) {
+				t.Errorf("the replacement's audio default dispositions are %v, want %v (argv %v)",
+					got, c.wantAudio, args)
+			}
+			if got := defaultsOf(t, ffprobe, src, "s"); !reflect.DeepEqual(got, c.wantSubs) {
+				t.Errorf("the replacement's subtitle default dispositions are %v, want %v (argv %v)",
+					got, c.wantSubs, args)
+			}
+			for _, spec := range c.noDisposition {
+				for _, a := range args {
+					if strings.HasPrefix(a, "-disposition:"+spec+":") {
+						t.Errorf("the encode set %s although the source's default survived or nothing "+
+							"may take it: %v", a, args)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestStreamPlan_DefaultDispositionArgs pins the rule at the derivation, for the shapes a
+// container cannot be made to produce on demand.
+func TestStreamPlan_DefaultDispositionArgs(t *testing.T) {
+	v := probe.Stream{Index: 0, Type: probe.TypeVideo, Default: true}
+	a := func(i int, lang string, dflt, comment bool) probe.Stream {
+		return probe.Stream{Index: i, Type: probe.TypeAudio, Language: lang, Default: dflt, Commentary: comment}
+	}
+	s := func(i int, lang string, dflt bool) probe.Stream {
+		return probe.Stream{Index: i, Type: probe.TypeSubtitle, Language: lang, Default: dflt}
+	}
+	cases := []struct {
+		name    string
+		streams []probe.Stream
+		root    string
+		inPlace map[int]bool
+		want    []string
+	}{
+		{"nothing dropped", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)}, "", nil, nil},
+		{"default kept", []probe.Stream{v, a(1, "eng", true, false), a(2, "jpn", false, false)},
+			"    audio_languages: [eng]\n", nil, nil},
+		{"no default in the source", []probe.Stream{v, a(1, "jpn", false, false), a(2, "eng", false, false)},
+			"    audio_languages: [eng]\n", nil, nil},
+		{"audio default dropped", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)},
+			"    audio_languages: [eng]\n", nil, []string{"-disposition:a:0", "+default"}},
+		{"commentary skipped", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, true), a(3, "eng", false, false)},
+			"    audio_languages: [eng]\n", nil, []string{"-disposition:a:1", "+default"}},
+		{"only commentary kept", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, true)},
+			"    audio_languages: [eng]\n", nil, nil},
+		{"copied preferred over re-encoded", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), a(3, "eng", false, false)},
+			"    audio_languages: [eng]\n", map[int]bool{2: true}, []string{"-disposition:a:1", "+default"}},
+		{"re-encoded when nothing is copied", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)},
+			"    audio_languages: [eng]\n", map[int]bool{2: true}, []string{"-disposition:a:0", "+default"}},
+		{"subtitle default dropped", []probe.Stream{v, a(1, "eng", true, false), s(2, "jpn", true), s(3, "fre", false), s(4, "eng", false)},
+			"    subtitle_languages: [fre, eng]\n", nil, []string{"-disposition:s:0", "+default"}},
+		{"both dropped", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), s(3, "jpn", true), s(4, "eng", false)},
+			"    audio_languages: [eng]\n    subtitle_languages: [eng]\n", nil,
+			[]string{"-disposition:a:0", "+default", "-disposition:s:0", "+default"}},
+		{"commentary dropped, default elsewhere kept", []probe.Stream{v, a(1, "eng", true, true), a(2, "eng", true, false)},
+			"    keep_commentary: false\n", nil, nil},
+		{"never-a-silent-file fallback", []probe.Stream{v, a(1, "jpn", true, false), s(2, "jpn", false)},
+			"    audio_languages: [eng]\n    subtitle_languages: [eng]\n", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := DeriveStreamPlan(c.streams, selectionProfile(t, c.root), "h264").DefaultDispositionArgs(c.inPlace)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("DefaultDispositionArgs = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

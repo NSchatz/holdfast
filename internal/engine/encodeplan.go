@@ -1000,7 +1000,8 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	if p.Video.Copy {
 		// The intended stream map and `-c copy`, and nothing else: every structural gate an
 		// encode is held to still runs against what it produces.
-		return nil, append(append(body, "-c", "copy"), p.AudioTracks.Args()...), nil
+		body = append(append(body, "-c", "copy"), p.AudioTracks.Args()...)
+		return nil, append(body, p.defaultDispositionArgs()...), nil
 	}
 
 	// Every carried stream is copied - that is the whole of what this build does to audio,
@@ -1045,10 +1046,25 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	// nothing, so a job whose configuration sets no audio key builds the command line it
 	// always did.
 	body = append(body, p.AudioTracks.Args()...)
+	// The default track handed on where the selection dropped it, and nothing on a plan that
+	// drops nothing or keeps the source's default (StreamPlan.DefaultDispositionArgs).
+	body = append(body, p.defaultDispositionArgs()...)
 
 	// The device options are GLOBAL and must precede -i, so the hwupload filter (added by
 	// videoArgs for VAAPI) and the QSV encoder have a device to target.
 	return deviceArgs(p.Video), body, nil
+}
+
+// defaultDispositionArgs is the intended map's default-track hand-on, told which carried
+// audio tracks the audio plan re-encodes in their own place, so a copied track is preferred.
+func (p *EncodePlan) defaultDispositionArgs() []string {
+	inPlace := map[int]bool{}
+	for _, o := range p.AudioTracks.Ops {
+		if o.InOutput() && !o.Appended() && o.Transformed() {
+			inPlace[o.Source.Index] = true
+		}
+	}
+	return p.Streams.DefaultDispositionArgs(inPlace)
 }
 
 // observeEncodePlan announces the encode plan one stage is about to read. Production leaves

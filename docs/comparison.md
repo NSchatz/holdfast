@@ -20,7 +20,9 @@ half has, said plainly rather than left out:
 - **Audio stream rules** - commentary stripping, language filtering, default-track retention. holdfast
   half has this: a root keeps audio and subtitle streams by language and can drop the tracks the
   container marks as commentary (`audio_languages`, `subtitle_languages`, `keep_commentary` -
-  [profiles.md](profiles.md#stream-selection)), and has no rule about which track is the default.
+  [profiles.md](profiles.md#stream-selection)). Its one rule about the default track is that a
+  selection which drops it marks the first kept track of that type that is not commentary as the
+  default instead; there is no key choosing which language is the default.
   What it keeps is stream-copied unless a root asks otherwise: a lossless track can be re-encoded, a
   stereo track added beside a surround one, and both normalised to EBU R 128, every one of those keys
   off by default and each transformed track behind gates of its own
