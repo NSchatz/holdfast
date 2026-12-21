@@ -104,8 +104,9 @@ func (e *Engine) filesystemOf(dir string) string {
 // written in, and the words its refusal and its failed lookup are said in.
 type roomCheck struct {
 	dir string
-	// refuse is the failure for a source that does not fit even with nothing reserved.
-	refuse func(avail, size uint64) error
+	// refuse is the refusal for a source that does not fit, beside the free-space margin,
+	// even with nothing reserved.
+	refuse func(avail, size, margin uint64) error
 	// lookupFailed says, once per job, that the free space could not be established.
 	lookupFailed func(err error)
 }
@@ -140,6 +141,16 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 	if sourceBytes > 0 {
 		size = uint64(sourceBytes)
 	}
+	// THE MARGIN (job_min_free_gb): what every job leaves free on the filesystem it writes
+	// to. A job is admitted only where the free space covers its source AND the margin, so
+	// need is what is compared; what the job HOLDS in the account below is still only its
+	// source's size, because the margin is left once per filesystem rather than once per
+	// job. A sum too large to represent is more than any filesystem can report, so it
+	// refuses outright: saturating it to MaxUint64 would admit it beside a free figure of
+	// exactly MaxUint64 (TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free).
+	margin := e.roomMargin()
+	need := size + margin
+	overflowed := need < size
 	fs := e.filesystemOf(c.dir)
 	warned, waited := false, false
 	for {
@@ -151,12 +162,12 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 
 		e.room.mu.Lock()
 		others := e.room.held[fs]
-		if lookupErr == nil && avail < size {
+		if lookupErr == nil && (overflowed || avail < need) {
 			e.room.mu.Unlock()
-			return nil, c.refuse(avail, size)
+			return nil, c.refuse(avail, size, margin)
 		}
-		// avail >= size here, so avail-size cannot wrap.
-		if lookupErr == nil && avail-size < others {
+		// avail >= need and need did not overflow here, so avail-need cannot wrap.
+		if lookupErr == nil && avail-need < others {
 			if e.room.freed == nil {
 				e.room.freed = make(chan struct{})
 			}
@@ -168,7 +179,7 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 					"but not beside what the jobs already in flight there have reserved, so it is held without "+
 					"encoding until one of them ends, and then checked again",
 					"file", source, "dir", c.dir, "filesystem", fs, "free_bytes", avail,
-					"reserved_bytes", others, "source_bytes", size)
+					"reserved_bytes", others, "source_bytes", size, "margin_bytes", margin)
 				if e.hookRoomWait != nil {
 					e.hookRoomWait(source)
 				}
@@ -190,15 +201,23 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 	}
 }
 
+// roomMargin is the free space every job leaves on the filesystem it writes to
+// (job_min_free_gb), in bytes. A Config built without the key - a unit test's - leaves
+// none; one loaded from a file carries the shipped default.
+func (e *Engine) roomMargin() uint64 {
+	return e.Cfg.JobMinFreeBytes()
+}
+
 // sourceRoomFor is the check for a job whose working file goes BESIDE ITS SOURCE, taken
 // against the filesystem holding the source's directory (see reserveRoom).
 func (e *Engine) sourceRoomFor(ctx context.Context, dir, source string, sourceBytes int64) (release func(), err error) {
 	return e.reserveRoom(ctx, source, sourceBytes, roomCheck{
 		dir: dir,
-		refuse: func(avail, size uint64) error {
+		refuse: func(avail, size, margin uint64) error {
 			return fmt.Errorf("not enough room beside the source in %s for %s: %d byte(s) available on that "+
-				"filesystem, the source is %d byte(s). Free space on that filesystem to let it through",
-				dir, source, avail, size)
+				"filesystem, the source is %d byte(s) and job_min_free_gb leaves %d byte(s) free. Free space on "+
+				"that filesystem to let it through on the next scan",
+				dir, source, avail, size, margin)
 		},
 		lookupFailed: func(err error) {
 			e.Log.Warn("could not establish the free space beside the source, so this job continues without the "+

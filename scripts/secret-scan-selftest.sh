@@ -397,7 +397,9 @@ awk '/- name: make gate-full \(the gate\)/{found=1} found && /if:/{print "condit
   "$repo/.github/workflows/ci.yml" | grep -q conditional && wiring="$wiring ci.yml's gate step carries an if:;"
 grep -qE '^[[:space:]]*run: make gate-full$' "$repo/.github/workflows/ci.yml" \
   || wiring="$wiring ci.yml has no unconditional \`run: make gate-full\` step;"
-grep -qE '^gate-full:' "$repo/Makefile" && grep -qE '^[[:space:]]+@?\$\(MAKE\) --no-print-directory check$' "$repo/Makefile" \
+# $(RUN) is the BUILD_RUNNER prefix (the pipeline's repo contract); it is empty unless a machine
+# sets BUILD_RUNNER, so the recipe still runs check, and gate-targets-selftest proves the expansion.
+grep -qE '^gate-full:' "$repo/Makefile" && grep -qE '^[[:space:]]+@?(\$\(RUN\))?\$\(MAKE\) --no-print-directory check$' "$repo/Makefile" \
   || wiring="$wiring the Makefile's gate-full: target does not run check;"
 if [ "$clean_ok" -eq 1 ] && [ -z "$wiring" ]; then
   printf '  ok: a clean commit still lands, and `make check` (which CI runs unconditionally as gate-full) reaches the scan\n'

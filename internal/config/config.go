@@ -63,7 +63,7 @@ var knownKeys = map[string]bool{
 	"metrics_enable":    true, "notify_url": true, "run_window": true,
 	"max_load": true, "tautulli_url": true, "tautulli_api_key": true, tautulliPauseKey: true,
 	"bitrate_kbps": true, "encode_profiles": true,
-	"scratch_dir": true, "scratch_min_free_gb": true,
+	"scratch_dir": true, "scratch_min_free_gb": true, jobMinFreeKey: true,
 	queueOrderKey:          true,
 	healthSweepIntervalKey: true, healthSweepWorkersKey: true,
 	playbackSourceKey: true, playbackPollKey: true, playbackFractionKey: true,
@@ -126,6 +126,7 @@ func defaultLayer() map[string]any {
 		"bitrate_kbps":           0,
 		"scratch_dir":            "",
 		"scratch_min_free_gb":    50,
+		jobMinFreeKey:            DefaultJobMinFreeGB,
 		"min_bitrate_kbps":       2500,
 		"min_savings_percent":    0,
 		"duration_tolerance_sec": 1.0,
@@ -562,6 +563,20 @@ type Config struct {
 	// that fills from outside holdfast after a run begins produces an ordinary
 	// encode failure, which already leaves the source untouched.
 	ScratchMinFreeGB int `yaml:"scratch_min_free_gb"`
+	// JobMinFreeGB is the free space, in GiB (2^30 bytes), every job leaves on the
+	// filesystem its working file is written to: the scratch filesystem when scratch_dir
+	// is set, the source's own otherwise. The per-job pre-check admits a job only where
+	// the free space it reads covers the source's size AND this margin, so no job is
+	// started on the strength of the last few bytes of a filesystem other programs (a
+	// download client, a media server's database, the ledger itself) still need.
+	// Default DefaultJobMinFreeGB; 0 admits a source exactly the size of the free space.
+	//
+	// It is a margin, not a reservation: each job still holds only its source's size in
+	// the account the in-flight jobs share, and the margin is left once per filesystem,
+	// not once per job. A job it refuses is SKIPPED under the mutable `no-room` guard and
+	// offered again on the next scan, so a filesystem that has been cleared lets it
+	// through with nothing to requeue.
+	JobMinFreeGB int `yaml:"job_min_free_gb"`
 	// MinBitrateKbps skips sources below this (re-encoding them only bloats). 0
 	// disables the skip (but see the zero-vs-absent note above for YAML).
 	MinBitrateKbps int `yaml:"min_bitrate_kbps"`
@@ -1538,6 +1553,9 @@ func Load(path string) (*Config, error) {
 	if err := requireWholeKbps(k.Get(scratchFloorKey), scratchFloorKey, "gibibytes", path); err != nil {
 		return nil, err
 	}
+	if err := requireWholeKbps(k.Get(jobMinFreeKey), jobMinFreeKey, "gibibytes", path); err != nil {
+		return nil, err
+	}
 	// x265_cpus is a whole number of CPUs for the same reason: 2.5 would decode as 2, a
 	// budget nobody wrote on the knob that sizes every encode. Its range is checked after
 	// the decode, below.
@@ -1649,6 +1667,31 @@ const (
 	bitrateKey      = "bitrate_kbps"
 	scratchFloorKey = "scratch_min_free_gb"
 )
+
+// jobMinFreeKey is the one place the per-job free-space margin is spelled: knownKeys,
+// defaultLayer, the whole-number refusal and Validate all read it from here.
+const jobMinFreeKey = "job_min_free_gb"
+
+// DefaultJobMinFreeGB is job_min_free_gb's shipped value: one GiB left free on the
+// filesystem every job writes to. It is small beside any source worth re-encoding, so it
+// refuses nothing a filesystem with real room would admit, and it is enough to keep a job
+// from being the write that takes a filesystem to zero.
+const DefaultJobMinFreeGB = 1
+
+// JobMinFreeBytes is job_min_free_gb in bytes: the margin the per-job free-space check
+// adds to a source's size. A negative value never reaches here (Validate refuses it), and
+// is read as 0 rather than wrapped should one ever be constructed in code; one too large
+// to express in bytes is read as every byte there is, which refuses every job rather than
+// wrapping to a margin nobody wrote.
+func (c *Config) JobMinFreeBytes() uint64 {
+	if c.JobMinFreeGB <= 0 {
+		return 0
+	}
+	if uint64(c.JobMinFreeGB) > math.MaxUint64>>30 {
+		return math.MaxUint64
+	}
+	return uint64(c.JobMinFreeGB) << 30
+}
 
 // qualityKey is the top-level key whose entries set each hardware encoder's quality on
 // its own scale (Config.Quality); qualityEnvPrefix is how the environment spells one entry
@@ -2153,6 +2196,10 @@ func nestedRootsError(i int, outer string, j int, inner, via string) error {
 func (c *Config) validateScratch() error {
 	if c.ScratchMinFreeGB < 0 {
 		return fmt.Errorf("scratch_min_free_gb %d must be >= 0 (0 disables the free-space floor)", c.ScratchMinFreeGB)
+	}
+	if c.JobMinFreeGB < 0 {
+		return fmt.Errorf("%s %d must be >= 0 (0 admits a source exactly the size of the free space)",
+			jobMinFreeKey, c.JobMinFreeGB)
 	}
 	if dir := strings.TrimSpace(c.ScratchDir); dir != "" && !filepath.IsAbs(dir) {
 		return fmt.Errorf("scratch_dir %q must be an absolute path", c.ScratchDir)

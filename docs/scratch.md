@@ -217,9 +217,19 @@ Two honest limits, stated rather than papered over:
     the free space and the bytes reserved), and checks again each time a job on that
     filesystem ends. A run cancelled meanwhile stops it with nothing recorded and the
     source untouched;
-  - a source that will not fit **even with nothing reserved** fails **that job** -
-    naming the scratch path, the free space and the source size, leaving the source
-    untouched and continuing the scan.
+  - a source that will not fit **even with nothing reserved** is **skipped** `no-room` -
+    its `warn` log line names the scratch path, the free space, the source size and the
+    margin - leaving the source untouched and continuing the scan. It is not a failure and
+    `max_failures` never counts it: the skip is re-decided on every scan, so the file is
+    offered again on the first scan after space is freed, with nothing to requeue.
+
+  "Fits" leaves a margin: a job is admitted only where the free space covers its source
+  **plus** `job_min_free_gb` (default 1 GiB, `0` for none), so no job is started on the
+  last bytes of a filesystem other programs still need. The margin is left once per
+  filesystem; each job still reserves only its source's size. A worker node's upload is
+  held to the same margin: the server admits it only where the free space covers its
+  declared length plus `job_min_free_gb`, and answers `503 no_room` otherwise
+  ([`nodes.md`](design/nodes.md#the-upload)).
 
   The same check and the same reservation run beside the source when `scratch_dir` is
   unset, against the source's own filesystem, and the two share one account wherever

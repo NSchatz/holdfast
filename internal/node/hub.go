@@ -194,7 +194,12 @@ type Options struct {
 	// FreeSpace reports the free bytes on the filesystem holding a directory
 	// (internal/diskfree.Bytes in production). nil skips the upload's free-space check.
 	FreeSpace func(dir string) (uint64, error)
-	Log       *slog.Logger
+	// MinFree is the free space, in bytes, an upload leaves on the filesystem holding its
+	// working file (job_min_free_gb, config.JobMinFreeBytes), as a local job leaves it: the
+	// upload is admitted only where the free space covers its declared length PLUS this
+	// margin. Zero leaves none.
+	MinFree uint64
+	Log     *slog.Logger
 }
 
 // Hub is the server side of the lease protocol: the queue of nodes waiting for work, the

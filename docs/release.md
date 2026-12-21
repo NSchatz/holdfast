@@ -263,6 +263,10 @@ git tag -a v0.4.0 -m "v0.4.0"
 git push origin v0.4.0
 ```
 
+`make release RELEASE_VERSION=v0.4.0` does exactly this, on origin's `main`, after refusing a
+version step 6 rules out, a version already tagged, and a commit with no green release dry
+run (`scripts/release-tag.sh`; `scripts/release-tag-selftest.sh` defeats each refusal).
+
 That is the whole trigger. There is deliberately no "publish" checkbox: the only thing that
 can publish is a tag, so a release always carries a real version name.
 
