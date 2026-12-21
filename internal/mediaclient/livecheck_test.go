@@ -84,9 +84,10 @@ func TestLiveCheck_AStringOutsideItsVocabularyIsDropped(t *testing.T) {
 	}
 	got := Vocabulary()
 	sort.Strings(got)
-	want := []string{"RescanMovie", "RescanSeries", "aborted", "artist", "cancelled", "completed", "failed", "http-status",
-		"movie", "orphaned", "other", "photo", "queued", "radarr", "refused-unspecific-request", "show", "sonarr",
-		"started", "timeout", "unauthorized", "unparseable-response", "unreachable", "unrecognized"}
+	want := []string{"Jellyfin Server", "RescanMovie", "RescanSeries", "aborted", "artist", "books", "boxsets", "cancelled",
+		"completed", "failed", "homevideos", "http-status", "mixed", "movie", "movies", "music", "musicvideos", "orphaned",
+		"other", "photo", "queued", "radarr", "refused-unspecific-request", "show", "sonarr", "started", "timeout",
+		"tvshows", "unauthorized", "unparseable-response", "unreachable", "unrecognized"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Vocabulary() = %v\nwant %v", got, want)
 	}
@@ -480,5 +481,121 @@ func TestLiveCheck_AProbeTakesTheFailuresStatusWhereItHasOne(t *testing.T) {
 	}
 	if !(Probe{Status: 200}).OK() || (Probe{Status: 200, FailureClass: ClassUnparseable}).OK() {
 		t.Errorf("OK does not follow the failure class")
+	}
+}
+
+func TestLiveCheck_JellyfinInfoCarriesTheVersionAndProductAndNothingElse(t *testing.T) {
+	f := newFake(t, routes(map[string]route{
+		"GET /System/Info/Public": {200, `{"LocalAddress":"http://jf.synthetic.test:8096","ServerName":"Synthetic Server",` +
+			`"Version":"12.4.0","ProductName":"Jellyfin Server","Id":"0123456789abcdef","StartupWizardCompleted":true}`},
+	}))
+	got := jellyfinAt(f).CheckInfo(context.Background())
+	if want := (JellyfinInfo{Probe: Probe{Status: 200}, Version: "12.4.0", Product: "Jellyfin Server"}); got != want {
+		t.Errorf("info = %+v, want %+v", got, want)
+	}
+	f = newFake(t, routes(map[string]route{
+		"GET /System/Info/Public": {200, `{"Version":"jf.synthetic.test","ProductName":"Synthetic Emby"}`},
+	}))
+	got = jellyfinAt(f).CheckInfo(context.Background())
+	if want := (JellyfinInfo{Probe: Probe{Status: 200}, Version: UnrecognizedVersion, Product: OtherValue}); got != want {
+		t.Errorf("info = %+v, want %+v", got, want)
+	}
+	f = newFake(t, routes(map[string]route{"GET /System/Info/Public": {200, `[]`}}))
+	if got := jellyfinAt(f).CheckInfo(context.Background()); got != (JellyfinInfo{Probe: Probe{Status: 200, FailureClass: ClassUnparseable}}) {
+		t.Errorf("an array answer = %+v, want unparseable", got)
+	}
+}
+
+func TestLiveCheck_JellyfinLibrariesAreCountedAndRelatedToTheRoots(t *testing.T) {
+	f := newFake(t, jellyfinHandler(`[
+	  {"Name":"Films","Locations":["/media/movies"],"CollectionType":"movies"},
+	  {"Name":"Shows","Locations":["/media/tv","/media/more tv/"],"CollectionType":"tvshows"},
+	  {"Name":"Nothing","Locations":[],"CollectionType":null},
+	  {"Name":"Relative","Locations":["media/relative"],"CollectionType":"Synthetic Type"},
+	  {"Name":"Broken","Locations":7,"CollectionType":3}
+	]`, nil))
+	got := jellyfinAt(f).CheckLibraries(context.Background(), []string{"/mnt/media/movies", "/mnt/media", "/srv/elsewhere"})
+	want := JellyfinLibraries{Probe: Probe{Status: 200}, LibrariesTheClientReads: 4, Roots: 3,
+		RootsInsideALocation: 1, RootsContainingALocation: 2,
+		Libraries: []JellyfinLibrary{
+			{CollectionType: "movies", Locations: 1, EveryLocationIsAbsolute: true},
+			{CollectionType: "tvshows", Locations: 2, EveryLocationIsAbsolute: true},
+			{CollectionType: "", Locations: 0, EveryLocationIsAbsolute: true},
+			{CollectionType: OtherValue, Locations: 1, EveryLocationIsAbsolute: false},
+			{CollectionType: OtherValue, Locations: 0, EveryLocationIsAbsolute: false},
+		}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("libraries = %+v\nwant %+v", got, want)
+	}
+	f = newFake(t, func(w http.ResponseWriter, _ request) { w.WriteHeader(http.StatusForbidden) })
+	if got := jellyfinAt(f).CheckLibraries(context.Background(), []string{"/mnt/media"}); !reflect.DeepEqual(got,
+		JellyfinLibraries{Probe: Probe{Status: 403, FailureClass: ClassUnauthorized}, Roots: 1}) {
+		t.Errorf("a refused list = %+v", got)
+	}
+}
+
+func TestLiveCheck_JellyfinSessionsAreCountedByTheHoldsOwnRule(t *testing.T) {
+	f := newFake(t, jellyfinHandler("[]", func() string {
+		return `[
+		  {"Id":"idle"},
+		  {"Id":"a","NowPlayingItem":{"Name":"Synthetic","Path":"/media/movies/Film/film.mkv"}},
+		  {"Id":"b","NowPlayingItem":{"Name":"Live TV"}},
+		  {"Id":"c","NowPlayingItem":{"Name":"Elsewhere","Path":"/srv/other/x.mkv"}},
+		  {"Id":"d","NowPlayingItem":{"Name":"Relative","Path":"media/x.mkv"}},
+		  {"Id":"e","NowPlayingItem":{"Path":17}}
+		]`
+	}))
+	got := jellyfinAt(f).CheckSessions(context.Background())
+	want := JellyfinSessionsShape{Probe: Probe{Status: 200}, Sessions: 6, SessionsTheClientReads: 5, SessionsPlaying: 4,
+		SessionsPlayingWithPath: 2, SessionsTheHoldActsOn: 1}
+	if got != want {
+		t.Errorf("sessions = %+v, want %+v", got, want)
+	}
+	// The count agrees with what Playing holds.
+	files, _, ok := jellyfinAt(f).Playing(context.Background())
+	if !ok || len(files) != got.SessionsTheHoldActsOn {
+		t.Errorf("Playing held %v, the check counted %d", files, got.SessionsTheHoldActsOn)
+	}
+	f = newFake(t, routes(map[string]route{"GET /Sessions": {200, `{"not":"an array"}`}}))
+	if got := jellyfinAt(f).CheckSessions(context.Background()); got != (JellyfinSessionsShape{Probe: Probe{Status: 200, FailureClass: ClassUnparseable}}) {
+		t.Errorf("an object answer = %+v, want unparseable and no counts", got)
+	}
+}
+
+func TestLiveCheck_JellyfinRefreshIsTheOneUpdateRescanSends(t *testing.T) {
+	f := newFake(t, jellyfinHandler(jellyfinFolders, nil))
+	got := jellyfinAt(f).CheckRefresh(context.Background(), "/mnt/media/tv/Show/Season 01")
+	want := WriteCheck{Lookup: Probe{Status: 200}, OwnerFound: true, Requested: true, Request: Probe{Status: 204}, Accepted: true}
+	if got != want {
+		t.Errorf("refresh = %+v, want %+v", got, want)
+	}
+	if posts := f.posts(); len(posts) != 1 || posts[0].Path != "/Library/Media/Updated" ||
+		!strings.Contains(posts[0].Body, `"Path":"/media/tv/Show/Season 01"`) {
+		t.Fatalf("the writes were %+v, want one update naming the mapped directory", posts)
+	}
+
+	// A library location itself: an owner, and nothing sent.
+	f = newFake(t, jellyfinHandler(jellyfinFolders, nil))
+	if got := jellyfinAt(f).CheckRefresh(context.Background(), "/mnt/media/movies"); got != (WriteCheck{Lookup: Probe{Status: 200}, OwnerFound: true}) {
+		t.Errorf("a library location = %+v", got)
+	}
+	// No library owns it: nothing sent.
+	if got := jellyfinAt(f).CheckRefresh(context.Background(), "/srv/elsewhere/x"); got != (WriteCheck{Lookup: Probe{Status: 200}}) {
+		t.Errorf("no owner = %+v", got)
+	}
+	if len(f.posts()) != 0 {
+		t.Errorf("a directory with no update to send still sent %+v", f.posts())
+	}
+
+	// The lookup itself is refused.
+	f = newFake(t, func(w http.ResponseWriter, _ request) { w.WriteHeader(http.StatusUnauthorized) })
+	if got := jellyfinAt(f).CheckRefresh(context.Background(), "/mnt/media/movies/Film"); got != (WriteCheck{Lookup: Probe{Status: 401, FailureClass: ClassUnauthorized}}) {
+		t.Errorf("a refused lookup = %+v", got)
+	}
+
+	// Rescan still answers what it answered before.
+	f = newFake(t, jellyfinHandler(jellyfinFolders, nil))
+	if res := jellyfinAt(f).Rescan(context.Background(), "/mnt/media/movies/Film"); !res.Sent || res.Failure != nil || res.NoOwner {
+		t.Errorf("Rescan = %+v", res)
 	}
 }

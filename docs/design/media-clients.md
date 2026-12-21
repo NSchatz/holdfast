@@ -303,9 +303,17 @@ No goal of this program contacts a real Plex, Jellyfin, Sonarr or Radarr, so eve
 above is proved against fakes built from the documented shapes. Marked `ASSUMED` in `internal/mediaclient` and
 left for the owner's live check: that a real Plex session carries `Media[].Part[].file`; that
 the refresh path's `sectionId` is the section's `key`; the camelCase spelling of `seriesId` and
-`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder. For Jellyfin: that Jellyfin's refresher may merge reports for sibling directories up to their common parent,
-which can be a whole library folder; and how Jellyfin's ignore rules treat `.holdfast-undo`. The
-live check (`scripts/client-report.sh`) does not cover Jellyfin yet.
+`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder. For Jellyfin: that a real
+playing session's `NowPlayingItem.Path` is filled, in the spelling the path map is written against;
+that a real server's `GET /Library/VirtualFolders` and `POST /Library/Media/Updated` answer as the
+source says; that Jellyfin's refresher may merge reports for sibling directories up to their
+common parent, which can be a whole library folder; and how Jellyfin's ignore rules treat
+`.holdfast-undo`. The live check (`scripts/client-report.sh --service jellyfin`,
+[`docs/client-reports.md`](../client-reports.md)) settles the first two: its sessions check
+counts the playing sessions that carry a path and those the hold would act on, and its
+`--refresh-dir` write check sends the one update a swap would send. The coalescing and the ignore
+rules are the server's own behaviour after the request is accepted, and a report cannot observe
+them; only the server's library shows them.
 
 The webhook intake is proved against fixtures written by hand from the payload classes cited
 above, not against payloads captured from a running arr. `ASSUMED`, for the same live check: that

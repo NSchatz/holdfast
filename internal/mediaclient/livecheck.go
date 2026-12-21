@@ -13,7 +13,7 @@ import (
 )
 
 // This file is the READ side of the owner's live check (scripts/client-report.sh,
-// docs/client-reports.md, decision T49): what a real Plex, Sonarr or Radarr answers to the
+// docs/client-reports.md, decision T49): what a real Plex, Jellyfin, Sonarr or Radarr answers to the
 // requests this package ships, reduced to facts that identify nobody.
 //
 // Every Check method sends its request through the same caller the post-swap hook and the
@@ -38,6 +38,20 @@ import (
 //     `CommandStatus`: queued, started, completed, failed, aborted, cancelled, orphaned
 //     (https://raw.githubusercontent.com/Sonarr/Sonarr/develop/src/Sonarr.Api.V3/openapi.json,
 //     https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json).
+//
+// And for Jellyfin, read 2026-12-21 at tag v12.4 (https://github.com/jellyfin/jellyfin/tree/v12.4):
+//   - `GET /System/Info/Public` (Jellyfin.Api/Controllers/SystemController.cs
+//     GetPublicSystemInfo, no [Authorize] on the method or the controller) answers a
+//     PublicSystemInfo (MediaBrowser.Model/System/PublicSystemInfo.cs) whose `Version` is the
+//     server's three-part version and whose `ProductName` is the entry assembly's product
+//     (Emby.Server.Implementations/SystemManager.cs, ApplicationHost.cs), `Jellyfin Server`
+//     (Jellyfin.Server/Properties/AssemblyInfo.cs), beside a `ServerName`, `LocalAddress` and
+//     `Id` this file never reads. It is answered without a key, so it says nothing about one;
+//     `GET /System/Info` would, but it needs an elevated key and answers far more than a
+//     version, so the key is proven by the two requests the shipped client sends instead.
+//   - A VirtualFolderInfo's `CollectionType` is a CollectionTypeOptions
+//     (MediaBrowser.Model/Entities/CollectionTypeOptions.cs): movies, tvshows, music,
+//     musicvideos, homevideos, boxsets, books, mixed; it may be null.
 
 const (
 	// OtherValue stands in for a string a service answered that is not in the vocabulary a
@@ -117,15 +131,17 @@ var (
 	commandNames    = []string{radarrKind.command, sonarrKind.command}
 	commandStatuses = []string{"queued", "started", "completed", "failed", "aborted", "cancelled", "orphaned"}
 	failureClasses  = []string{ClassTimeout, ClassUnreachable, ClassUnauthorized, ClassStatus, ClassUnparseable, ClassRefused}
+	jellyfinProduct = []string{"Jellyfin Server"}
+	collectionTypes = []string{"movies", "tvshows", "music", "musicvideos", "homevideos", "boxsets", "books", "mixed"}
 )
 
 // Vocabulary is every string a fact of this file can carry besides a version: the failure
-// classes, the section types, the application names, the command names and statuses, and the
-// two stand-ins. The report's final scan reads it to tell this build's own words from
+// classes, the section types, the application names, the command names and statuses,
+// Jellyfin's product name and collection types, and the two stand-ins. The report's final scan reads it to tell this build's own words from
 // anything a service said.
 func Vocabulary() []string {
 	out := []string{OtherValue, UnrecognizedVersion}
-	for _, set := range [][]string{sectionTypes, appNames, commandNames, commandStatuses, failureClasses} {
+	for _, set := range [][]string{sectionTypes, appNames, commandNames, commandStatuses, failureClasses, jellyfinProduct, collectionTypes} {
 		out = append(out, set...)
 	}
 	return out
@@ -478,6 +494,155 @@ func (a *Arr) CheckRescan(ctx context.Context, dir string) WriteCheck {
 		out.CommandStatus = oneOf(answer.Status, commandStatuses...)
 	}
 	return out
+}
+
+// JellyfinInfo is what `GET /System/Info/Public` answered: the version, and whether the
+// product that answered calls itself Jellyfin.
+type JellyfinInfo struct {
+	Probe
+	Version string
+	// Product is "Jellyfin Server", OtherValue or "" (an Emby server, which this client does
+	// not support, would not answer Jellyfin's product name).
+	Product string
+}
+
+// CheckInfo asks the server its version and product name. The request needs no key, so its
+// success says nothing about the key.
+func (j *Jellyfin) CheckInfo(ctx context.Context) JellyfinInfo {
+	var body struct {
+		Version     string `json:"Version"`
+		ProductName string `json:"ProductName"`
+	}
+	status, f := j.call.send(ctx, "GET", "/System/Info/Public", nil, func(r io.Reader) error {
+		return decodeObject(r, &body)
+	})
+	out := JellyfinInfo{Probe: probeOf(status, f)}
+	if f == nil {
+		out.Version = cleanVersion(body.Version)
+		out.Product = oneOf(body.ProductName, jellyfinProduct...)
+	}
+	return out
+}
+
+// JellyfinLibrary is one library (a VirtualFolderInfo), as facts.
+type JellyfinLibrary struct {
+	// CollectionType is one of the CollectionTypeOptions, OtherValue, or "" when it is null
+	// or absent.
+	CollectionType string
+	// Locations is how many entries `Locations` carries; EveryLocationIsAbsolute is true when
+	// each is an absolute path, the only kind the shipped client matches a directory against.
+	Locations               int
+	EveryLocationIsAbsolute bool
+}
+
+// JellyfinLibraries is what `GET /Library/VirtualFolders` answered, as facts.
+type JellyfinLibraries struct {
+	Probe
+	Libraries []JellyfinLibrary
+	// LibrariesTheClientReads counts the libraries the shipped decoding accepts; one it does
+	// not is a library the post-swap update can never find an owner in.
+	LibrariesTheClientReads int
+	// Roots is how many library roots were asked about; RootsInsideALocation is how many of
+	// them, through the path map, are a library location or lie inside one;
+	// RootsContainingALocation is how many are a library location or have one beneath them.
+	Roots, RootsInsideALocation, RootsContainingALocation int
+}
+
+// CheckLibraries lists the libraries and says how the configured library roots (as holdfast
+// sees them) relate to their locations through the path map.
+func (j *Jellyfin) CheckLibraries(ctx context.Context, roots []string) JellyfinLibraries {
+	out := JellyfinLibraries{Roots: len(roots)}
+	var locations []string
+	status, f := j.call.send(ctx, "GET", "/Library/VirtualFolders", nil, func(r io.Reader) error {
+		return eachElement(r, func(raw json.RawMessage) {
+			var lib JellyfinLibrary
+			var typed struct {
+				CollectionType json.RawMessage `json:"CollectionType"`
+			}
+			if json.Unmarshal(raw, &typed) == nil && len(typed.CollectionType) > 0 && string(typed.CollectionType) != "null" {
+				var ct string
+				lib.CollectionType = OtherValue
+				if json.Unmarshal(typed.CollectionType, &ct) == nil {
+					lib.CollectionType = oneOf(ct, collectionTypes...)
+				}
+			}
+			var folder jellyfinFolder
+			if json.Unmarshal(raw, &folder) != nil {
+				// Not a library the shipped decoding reads: none of its locations counts.
+				out.Libraries = append(out.Libraries, lib)
+				return
+			}
+			out.LibrariesTheClientReads++
+			lib.Locations = len(folder.Locations)
+			lib.EveryLocationIsAbsolute = true
+			for _, loc := range folder.Locations {
+				if loc == "" || loc[0] != '/' {
+					lib.EveryLocationIsAbsolute = false
+					continue
+				}
+				locations = append(locations, loc)
+			}
+			out.Libraries = append(out.Libraries, lib)
+		})
+	})
+	out.Probe = probeOf(status, f)
+	if f != nil {
+		return JellyfinLibraries{Probe: out.Probe, Roots: len(roots)}
+	}
+	out.RootsInsideALocation, out.RootsContainingALocation = relate(j.paths, roots, locations)
+	return out
+}
+
+// JellyfinSessionsShape is what `GET /Sessions` answered, as counts. It settles what the play
+// hold assumes: that a playing session's `NowPlayingItem` carries `Path`.
+type JellyfinSessionsShape struct {
+	Probe
+	// Sessions is how many sessions the server listed; SessionsTheClientReads how many of
+	// them the shipped decoding accepts.
+	Sessions, SessionsTheClientReads int
+	// SessionsPlaying counts the sessions with a NowPlayingItem; SessionsPlayingWithPath
+	// those whose item carries an absolute `Path`.
+	SessionsPlaying, SessionsPlayingWithPath int
+	// SessionsTheHoldActsOn counts the sessions whose file the play hold would hold, by the
+	// shipped rule: an absolute path the path map covers (or any, with no path map).
+	SessionsTheHoldActsOn int
+}
+
+// CheckSessions lists the sessions and counts what each one carries.
+func (j *Jellyfin) CheckSessions(ctx context.Context) JellyfinSessionsShape {
+	var out JellyfinSessionsShape
+	status, f := j.call.send(ctx, "GET", "/Sessions", nil, func(r io.Reader) error {
+		return eachElement(r, func(raw json.RawMessage) {
+			out.Sessions++
+			var s jellyfinSession
+			if json.Unmarshal(raw, &s) != nil {
+				return
+			}
+			out.SessionsTheClientReads++
+			if s.NowPlayingItem == nil {
+				return
+			}
+			out.SessionsPlaying++
+			if p := s.NowPlayingItem.Path; p != "" && p[0] == '/' {
+				out.SessionsPlayingWithPath++
+			}
+			if _, held := j.heldFile(s); held {
+				out.SessionsTheHoldActsOn++
+			}
+		})
+	})
+	if f != nil {
+		return JellyfinSessionsShape{Probe: probeOf(status, f)}
+	}
+	out.Probe = probeOf(status, nil)
+	return out
+}
+
+// CheckRefresh sends the ONE media update Rescan would send for dir (a directory as holdfast
+// sees it) and says what it came to. It is Rescan: the same lookup, the same refusal of
+// anything that is not one directory below a library location.
+func (j *Jellyfin) CheckRefresh(ctx context.Context, dir string) WriteCheck {
+	return writeCheck(j.rescan(ctx, dir))
 }
 
 // IsVersion reports whether s is shaped like a version number, the only form a version is

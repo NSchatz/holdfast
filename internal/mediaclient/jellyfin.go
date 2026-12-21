@@ -46,7 +46,8 @@ import (
 //   - Jellyfin writes PascalCase property names (JsonDefaults.cs, no naming policy), so
 //     that is the spelling read and sent.
 //
-// ASSUMED, because no live server was asked (this program never contacts one):
+// ASSUMED, because no live server was asked (this program never contacts one; the owner's
+// live check, scripts/client-report.sh --service jellyfin, is what settles them):
 //   - that Jellyfin's refresher, when two reports in sibling directories arrive inside its
 //     LibraryMonitorDelay, merges them up to their common parent (LibraryMonitor.cs
 //     CreateRefresher): that coalescing is the server's own, and can widen one refresh to
@@ -114,39 +115,54 @@ func mediaUpdated(dir string) ([]byte, error) {
 // scan of that whole location; a directory no library owns is not reported, because the
 // server would walk up from it to whatever it does know.
 func (j *Jellyfin) Rescan(ctx context.Context, dir string) Result {
+	res, _ := j.rescan(ctx, dir)
+	return res
+}
+
+// rescan is Rescan, and also answers what the update request itself came to, for the live
+// check: the lookup, whether a library owns the directory, whether the update was sent and
+// the status it was answered with.
+func (j *Jellyfin) rescan(ctx context.Context, dir string) (Result, commandOutcome) {
+	var out commandOutcome
 	mapped := j.paths.Map(dir)
 	res := Result{Dir: mapped, Attempted: "GET /Library/VirtualFolders to find the library that owns the directory"}
 
 	var folders []jellyfinFolder
-	if f := j.call.do(ctx, "GET", "/Library/VirtualFolders", nil, func(r io.Reader) error {
+	status, f := j.call.send(ctx, "GET", "/Library/VirtualFolders", nil, func(r io.Reader) error {
 		var err error
 		folders, err = decodeFolders(r)
 		return err
-	}); f != nil {
+	})
+	out.lookup = probeOf(status, f)
+	if f != nil {
 		res.Failure = f
-		return res
+		return res, out
 	}
 	location, found := owningLocation(folders, mapped)
 	if !found {
 		res.NoOwner = true
-		return res
+		return res, out
 	}
+	out.ownerFound = true
 	if location == mapped {
 		res.WholeLocation = true
-		return res
+		return res, out
 	}
 	res.Attempted = "POST /Library/Media/Updated for the directory"
 	body, err := mediaUpdated(mapped)
 	if err != nil {
 		res.Failure = &failure{class: ClassRefused}
-		return res
+		return res, out
 	}
-	if f := j.call.do(ctx, "POST", "/Library/Media/Updated", bytes.NewReader(body), nil); f != nil {
+	out.requested = true
+	status, f = j.call.send(ctx, "POST", "/Library/Media/Updated", bytes.NewReader(body), nil)
+	out.status = status
+	if f != nil {
 		res.Failure = f
-		return res
+		return res, out
 	}
 	res.Sent = true
-	return res
+	return res, out
 }
 
 // decodeFolders reads the library list, which is a JSON array; anything else is not the
@@ -217,16 +233,25 @@ func (j *Jellyfin) Playing(ctx context.Context) (files map[string]bool, class st
 	}
 	files = map[string]bool{}
 	for _, s := range sessions {
-		if s.NowPlayingItem == nil || s.NowPlayingItem.Path == "" || s.NowPlayingItem.Path[0] != '/' {
-			continue
+		if file, held := j.heldFile(s); held {
+			files[file] = true
 		}
-		file, covered := j.paths.ReverseMatched(s.NowPlayingItem.Path)
-		if len(j.paths) > 0 && !covered {
-			continue
-		}
-		files[file] = true
 	}
 	return files, "", true
+}
+
+// heldFile is the ONE rule for what a session holds: its NowPlayingItem's absolute `Path`,
+// mapped back to holdfast's view, and dropped where a path map is configured and no entry
+// covers it. The live check counts sessions by it, so a report says what the hold would do.
+func (j *Jellyfin) heldFile(s jellyfinSession) (file string, held bool) {
+	if s.NowPlayingItem == nil || s.NowPlayingItem.Path == "" || s.NowPlayingItem.Path[0] != '/' {
+		return "", false
+	}
+	file, covered := j.paths.ReverseMatched(s.NowPlayingItem.Path)
+	if len(j.paths) > 0 && !covered {
+		return "", false
+	}
+	return file, true
 }
 
 // holdLabel is Jellyfin's name in a hold record, the request Playing sends, and its reason.
