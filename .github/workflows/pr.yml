@@ -165,6 +165,8 @@ jobs:
       - { name: gate-targets-selftest,                                                                     run: ./scripts/gate-targets-selftest.sh }
       # Hermetic (a throwaway origin, a fake gh) and a second long: every PR.
       - { name: release-tag-selftest,                                                                      run: ./scripts/release-tag-selftest.sh }
+      # Hermetic (the dealing's --plan mode on fixtures, no go test) and a second long: every PR.
+      - { name: pr-shard-selftest,                                                                         run: ./scripts/pr-shard-selftest.sh }
 
   # `go test` of the changed packages and their dependents, in parallel shards
   # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too.
@@ -206,10 +208,23 @@ jobs:
         if: needs.plan.outputs.ui == 'true'
         run: make ui-build
 
+      # The tests are dealt by expected duration (scripts/pr-shard-weights.tsv). The shard's
+      # `go test -json` is uploaded so scripts/pr-shard-weights-refresh.sh <run id> can rebuild the
+      # weights from a green run; the log stays the package lines, failures and slowest tests.
       - name: go test (shard ${{ matrix.shard }} of 8)
         env:
           PKGS: ${{ needs.plan.outputs.pkgs }}
+          PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
+
+      - name: upload the shard's test timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-shard-json-${{ matrix.shard }}
+          path: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the

@@ -53,7 +53,7 @@ IMAGE    ?= holdfast:dev
 PLATFORM ?= linux/amd64
 
 .PHONY: build test check tier-fast tier-full gate-quick gate-full fmt vet staticcheck govulncheck govulncheck-selftest \
-        release release-tag-selftest \
+        release release-tag-selftest pr-shard-selftest \
         check-pins check-pins-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest check-pin-live \
         secret-scan secret-scan-selftest identity-scan identity-scan-selftest \
         install-hooks snapshot-bench \
@@ -374,7 +374,7 @@ install-hooks:
 # holds, a fresh clone's placeholder included (internal/ui proves the placeholder case on
 # every run, in a copy); `ui-build` then puts this tree's UI where `build` and `test`
 # embed it.
-check: check-pins check-pins-selftest release-tag-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest secret-scan secret-scan-selftest identity-scan identity-scan-selftest api-schema-diff mutation-shape fmt vet ui-lint ui-typecheck ui-test ui-build build test staticcheck govulncheck govulncheck-selftest
+check: check-pins check-pins-selftest release-tag-selftest pr-shard-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest secret-scan secret-scan-selftest identity-scan identity-scan-selftest api-schema-diff mutation-shape fmt vet ui-lint ui-typecheck ui-test ui-build build test staticcheck govulncheck govulncheck-selftest
 
 # The gate tiers: tier-fast for a quick run while working, tier-full at a goal's end and nightly on
 # main; each prints its elapsed time. tier-full is `check`. tier-fast is `check` with every package
@@ -421,6 +421,11 @@ release:
 
 release-tag-selftest:
 	./scripts/release-tag-selftest.sh
+
+# Proves scripts/pr-shard.sh deals every test to exactly one PR shard, by weight, and falls back
+# to round-robin on a missing or malformed weights file. Hermetic (no go test): rides `check`.
+pr-shard-selftest:
+	./scripts/pr-shard-selftest.sh
 
 # Asks UPSTREAM whether the pinned ffmpeg release, and the pinned dovi_tool and
 # hdr10plus_tool release assets, are still served. Deliberately NOT part

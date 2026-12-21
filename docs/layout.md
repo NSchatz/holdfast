@@ -62,7 +62,7 @@ Where each part of the repository lives and what it owns.
 - `scripts/hw-report.sh` + `scripts/hwreport` - the redacted hardware report the owner runs on a GPU host and
   commits under `testdata/hw-reports/`, and the test that proves no host identity survives in one.
 - `scripts/client-report.sh` + `scripts/clientreport` - the owner's redacted live check of Plex, Sonarr and Radarr, committed under `testdata/client-reports/`.
-- `scripts/` otherwise - `pr-scope.sh` (what a pull request's CI runs), `check-pins.sh` (the pins and the rename guard), `install-ffmpeg.sh` and `install-dynhdr-tools.sh` (the pinned tools),
+- `scripts/` otherwise - `pr-scope.sh` (what a pull request's CI runs), `pr-shard.sh` (its test shards, dealt by `pr-shard-weights.tsv`, which `pr-shard-weights-refresh.sh` rebuilds from a run), `check-pins.sh` (the pins and the rename guard), `install-ffmpeg.sh` and `install-dynhdr-tools.sh` (the pinned tools),
   `identity-scan.sh`, `govulncheck.sh`, `mutation.sh`, `api-schema`, `smoke-image.sh`, `test-mass.sh`, the release and compose-pin scripts (`release-tag.sh` is `make release`), and a
   `*-selftest.sh` proving each gate still bites.
 - `Dockerfile`, `.github/workflows/ci.yml`, `.github/workflows/pr.yml` - the multi-arch distroless image, the nightly full gate and the changed-only PR checks.

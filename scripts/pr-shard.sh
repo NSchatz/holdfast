@@ -1,34 +1,156 @@
 #!/usr/bin/env bash
 # Runs shard <k> of <n> of a pull request's `go test` (pr.yml): the packages scripts/pr-scope.sh
-# chose, with their top-level tests dealt round-robin by name across the shards, so the slow
-# integration suites (cmd/holdfast, internal/server) run in parallel jobs.
+# chose, with their top-level tests dealt across the shards, so the slow integration suites
+# (cmd/holdfast, internal/server) run in parallel jobs.
+#
+# Dealing is by expected duration: scripts/pr-shard-weights.tsv holds `<import path>\t<TestName>\t
+# <seconds>` per test; a name's weight is the sum over the in-scope packages that define it (a
+# test missing from the file weighs the file's median), and the names go heaviest first, each to
+# the currently lightest shard (ties by name, then by the lower shard), so the same inputs always
+# deal the same shards. A missing or malformed weights file deals round-robin by name and says so;
+# it never fails the shard or drops a test. scripts/pr-shard-weights-refresh.sh rebuilds the file.
 #
 # Fail-safe: shard k < n-1 runs `-run` of the names dealt to it; the LAST shard runs `-skip` of
 # every name dealt to the others, so a test this name scan missed still runs there.
 #
+# PR_SHARD_JSON=<file> (pr.yml sets it) runs `go test -json` into <file> and prints a readable
+# log instead: the package lines as plain `go test` prints them, then every failed test's output,
+# then this shard's slowest tests. Unset, it is the plain `go test`.
+#
 # Usage: scripts/pr-shard.sh <k> <n> <import-path>...
+#        scripts/pr-shard.sh --plan <n> < lines of "<import path>\t<TestName>"
+#          prints the whole deal (`deal\t<k>\t<name>\t<weight>`), each shard's load
+#          (`load\t<k>\t<seconds>`) and flag (`args\t<k>\t-run|-skip\t<regex>`); runs no test.
+# PR_SHARD_WEIGHTS overrides the weights file (scripts/pr-shard-selftest.sh uses it).
 set -euo pipefail
+export LC_ALL=C
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+weights="${PR_SHARD_WEIGHTS:-$here/scripts/pr-shard-weights.tsv}"
+tab="$(printf '\t')"
+
+# weights_ok: the file exists and every line is a comment, blank, or `<path>\t<Name>\t<seconds>`,
+# with at least one such line. Says why not on stderr.
+weights_ok() {
+  if [ ! -r "$weights" ]; then echo "pr-shard: no weights file $weights; dealing round-robin" >&2; return 1; fi
+  local bad
+  bad="$(awk -F'\t' '
+    /^#/ || /^[[:space:]]*$/ { next }
+    NF != 3 || $1 !~ /^[^[:space:]]+$/ || $2 !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || $3 !~ /^[0-9]+(\.[0-9]+)?$/ { bad = NR; exit }
+    { rows++ }
+    END { if (bad) print bad; else if (!rows) print "none: no weights" }
+  ' "$weights")"
+  if [ -n "$bad" ]; then
+    echo "pr-shard: weights file $weights is malformed (line $bad); dealing round-robin" >&2; return 1
+  fi
+}
+
+# plan <n>: reads "<import path>\t<TestName>" lines on stdin and prints `<k>\t<name>\t<weight>`
+# for every distinct name.
+plan() {
+  local n="$1" input names
+  input="$(sort -u)"
+  names="$(cut -f2 <<<"$input" | sed '/^$/d' | sort -u)"
+  [ -n "$names" ] || return 0
+  if weights_ok; then
+    local median
+    median="$(grep -v '^#' "$weights" | awk -F'\t' 'NF == 3 { print $3 }' | sort -g |
+      awk '{ v[NR] = $1 } END { printf "%.3f", (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2 }')"
+    awk -F'\t' -v median="$median" '
+      NR == FNR { if ($0 !~ /^#/ && NF == 3) w[$1 FS $2] = $3; next }
+      $2 == "" { next }
+      { k = $1 FS $2; if (k in w) sum[$2] += w[k]; else { sum[$2] += median; miss[$2] = 1 } }
+      END {
+        for (n in sum) printf "%s\t%.3f\n", n, sum[n]
+        m = 0; for (n in miss) m++; t = 0; for (n in sum) t++
+        printf "pr-shard: dealing %d tests by weight, %d not in the weights file (each %s s)\n", t, m, median > "/dev/stderr"
+      }
+    ' "$weights" - <<<"$input" |
+      sort -t"$tab" -k2,2gr -k1,1 |
+      awk -F'\t' -v n="$n" '
+        BEGIN { for (s = 0; s < n; s++) load[s] = 0 }
+        { best = 0; for (s = 1; s < n; s++) if (load[s] < load[best]) best = s
+          load[best] += $2; printf "%d\t%s\t%s\n", best, $1, $2 }
+      '
+  else
+    awk -v n="$n" '{ printf "%d\t%s\t1\n", (NR - 1) % n, $0 }' <<<"$names"
+  fi
+}
+
+# shard_args <k> <n> <deal>: the go test flag and regex for shard k, tab-separated; empty when
+# a shard before the last was dealt nothing.
+shard_args() {
+  local k="$1" n="$2" deal="$3" list
+  if [ "$k" -eq $((n - 1)) ]; then
+    list="$(awk -F'\t' -v k="$k" '$1 != k { print $2 }' <<<"$deal" | sed '/^$/d' | sort | paste -sd'|')"
+    [ -n "$list" ] && printf -- '-skip\t^(%s)$\n' "$list"
+  else
+    list="$(awk -F'\t' -v k="$k" '$1 == k { print $2 }' <<<"$deal" | sort | paste -sd'|')"
+    [ -n "$list" ] && printf -- '-run\t^(%s)$\n' "$list"
+  fi
+  return 0
+}
+
+if [ "${1:-}" = "--plan" ]; then
+  n="$2"
+  deal="$(plan "$n")"
+  awk -F'\t' '{ print "deal\t" $0 }' <<<"$deal" | sed '/^deal\t$/d'
+  awk -F'\t' -v n="$n" '{ l[$1] += $3 } END { for (s = 0; s < n; s++) printf "load\t%d\t%.3f\n", s, l[s] }' <<<"$deal"
+  for ((s = 0; s < n; s++)); do
+    a="$(shard_args "$s" "$n" "$deal")"
+    [ -n "$a" ] && printf 'args\t%d\t%s\n' "$s" "$a"
+  done
+  exit 0
+fi
 
 k="$1"; n="$2"; shift 2
 [ "$#" -gt 0 ] || { echo "pr-shard: no packages"; exit 0; }
 cd "$(git rev-parse --show-toplevel)"
 module="$(go list -m)"
 
-names="$(for p in "$@"; do
-  grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' "${p#"$module"/}"/*_test.go 2>/dev/null || true
-done | sed -E 's/^func //; s/\($//' | grep -vx 'TestMain' | sort -u)"
-
-deal() { awk -v k="$k" -v n="$n" -v want="$1" '((NR - 1) % n == k) == want' <<<"$names" | paste -sd'|'; }
+deal="$(for p in "$@"; do
+  grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' "${p#"$module"/}"/*_test.go 2>/dev/null |
+    sed -E 's/^func //; s/\($//' | grep -vx 'TestMain' | sed "s|^|$p$tab|" || true
+done | plan "$n")"
 
 args=(-race -timeout 90m)
-if [ "$k" -eq $((n - 1)) ]; then
-  others="$(deal 0)"
-  [ -n "$others" ] && args+=(-skip "^(${others})\$")
-else
-  mine="$(deal 1)"
-  [ -n "$mine" ] || { echo "pr-shard $k/$n: no tests dealt to this shard"; exit 0; }
-  args+=(-run "^(${mine})\$")
+flag="$(shard_args "$k" "$n" "$deal")"
+if [ -n "$flag" ]; then
+  args+=("${flag%%"$tab"*}" "${flag#*"$tab"}")
+elif [ "$k" -ne $((n - 1)) ]; then
+  echo "pr-shard $k/$n: no tests dealt to this shard"; exit 0
+fi
+echo "pr-shard $k/$n: expected load $(awk -F'\t' -v k="$k" '$1 == k { s += $3 } END { printf "%.1f", s }' <<<"$deal") s; go test ${args[*]:0:3} ... $*"
+
+if [ -z "${PR_SHARD_JSON:-}" ]; then
+  go test "${args[@]}" "$@"
+  exit
 fi
 
-echo "pr-shard $k/$n: go test ${args[*]:0:3} ... $*"
-go test "${args[@]}" "$@"
+# The JSON run. The live log is the package-level lines (what plain `go test` prints for a
+# passing package); a line that is not JSON prints as it is. go test's own exit status decides.
+set +e
+go test -json "${args[@]}" "$@" | tee "$PR_SHARD_JSON" | jq --unbuffered -Rrj '
+  . as $l | (try fromjson catch null) as $e
+  | if ($e | type) != "object" then $l + "\n"
+    elif $e.Test == null and ($e.Action == "output" or $e.Action == "build-output") and $e.Output != "PASS\n" then $e.Output
+    else empty end'
+status=("${PIPESTATUS[@]}")
+set -e
+rc="${status[0]}"
+
+# Every failed test's (and subtest's) own output, in order, then this shard's slowest tests.
+jq -Rrsj '
+  [split("\n")[] | (try fromjson catch null) | objects] as $ev
+  | ($ev | map(select(.Action == "fail" and .Test) | "\(.Package) \(.Test)") | unique) as $failed
+  | if ($failed | length) > 0 then
+      "\n--- the failed tests output ---\n",
+      ($ev[] | select(.Action == "output" and .Test and ("\(.Package) \(.Test)" | IN($failed[]))) | .Output)
+    else empty end,
+    "\n--- this shard'"'"'s slowest tests (seconds) ---\n",
+    ([$ev[] | select(.Test and (.Test | contains("/") | not) and (.Action == "pass" or .Action == "fail"))]
+     | sort_by(-.Elapsed) | .[:15][] | "\(.Elapsed)\t\(.Package)\t\(.Test)\n")
+' "$PR_SHARD_JSON" || echo "pr-shard: could not summarise $PR_SHARD_JSON (go test exit $rc stands)"
+
+[ "$rc" -eq 0 ] || echo "pr-shard $k/$n: go test FAILED (exit $rc)"
+exit "$rc"

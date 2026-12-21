@@ -34,7 +34,7 @@ fi
 
 has() { grep -qE "$1" <<<"$changed"; }
 
-if has '^(Makefile|\.github/workflows/.*|scripts/pr-(scope|scope-selftest|shard)\.sh|go\.(mod|sum))$'; then
+if has '^(Makefile|\.github/workflows/.*|scripts/pr-(scope|scope-selftest|shard)\.sh|scripts/pr-shard-weights\.tsv|go\.(mod|sum))$'; then
   all=1
 fi
 

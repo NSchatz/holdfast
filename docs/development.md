@@ -23,6 +23,9 @@ PR body.
 the diff touches and every package that depends on them, and each check or selftest whose inputs changed; the job
 prints its elapsed time and warns, never fails, past 2 minutes. internal/engine's real encodes never run on a PR (it
 is vetted only). A change to the Makefile, a workflow or `go.mod` runs every package and every check but the engine's.
+The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, weights in
+`scripts/pr-shard-weights.tsv`); when the shards drift apart, `scripts/pr-shard-weights-refresh.sh <run id>` rebuilds
+the weights from a green run's uploaded `go test -json`.
 `mutation.yml` stays diff-scoped on every PR. **The full gate runs nightly on main** (`ci.yml`: `make check` with the
 engine suite, every selftest and the image smoke gate, plus `workflow_dispatch` to run it by hand); a red nightly
 run is fixed on main before anything else merges. While working, one focused test (one
