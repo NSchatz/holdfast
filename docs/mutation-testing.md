@@ -97,6 +97,45 @@ ffprobe inspection every skip decision is read off, the encoder matrix, skip and
 rules, scheduling windows, the secret resolver and the secret scanner, notification routing,
 disk accounting, filesystem classification and the startup checks.
 
+## Slices: the deletion path of an excluded package
+
+An exclusion is all or nothing, and the package whose suite is too slow to re-run per
+mutant, `internal/engine`, is also the package that decides whether a source file may be
+deleted. A SLICE brings named files of an excluded package back into the domain and judges
+their mutants by NAMED tests of that package, so the real-encode suite never runs per
+mutant.
+
+The slices live in `.gremlins.yaml` under `holdfast-slices`, which the gate reads and the
+runner ignores. Each names a package, its files and its tests. How a slice runs:
+
+- The runner is pointed at the package with every file that is not the slice's excluded,
+  and with `GOFLAGS=-run=^(<the named tests>)$` in its environment. The runner has no test
+  filter of its own; `go test` takes the flag from `GOFLAGS` for the runner's coverage pass
+  and for every mutant. A line only the unnamed tests reach is therefore NOT COVERED, never
+  LIVED: the slice's score is a statement about what its named tests assert.
+- Before anything is mutated the gate lists the package's tests and refuses a slice that
+  names a test the package does not have (exit 6), because a renamed test would quietly make
+  the slice run fewer tests than it says. It then runs the named tests once and prints what
+  each costs, because every mutant of the slice pays for all of them.
+- The floor applies to every slice ON ITS OWN as well as to the domain, so a weak slice
+  cannot hide inside a strong domain. The report carries each slice's counts and score
+  under `slices`.
+- On a pull request a slice is diff-scoped like everything else: only a change to a slice
+  file mutates it, so a pull request that does not touch those files does not pay for it.
+
+The named tests are the fast ones: stubs for the prober and VMAF, real files built by the
+test rather than real encodes, and the few real-ffmpeg cases that build a two-second
+fixture. A test that needs a full encode stays out of the slice; what it asserts is
+covered by the fixture suite, not by this score.
+
+<!-- mutation-slices -->
+| sliced file | what it decides |
+|---|---|
+| `internal/engine/verify.go` | The verify gates: VMAF floors, duration and packet parity, the size gate, stream identity. |
+| `internal/engine/swap.go` | The working-name construction and its parsers, and the four-way decision after a failed swap. |
+| `internal/engine/undo.go` | The undo window: retention paths, expiry, release and restore. |
+| `internal/engine/source_room.go` | Free-space admission: the margin and the reservations of other jobs. |
+
 ## The two runs
 
 **On every pull request, diff-scoped.** Only the files inside the domain that the pull
@@ -162,9 +201,23 @@ is gitignored. It is the record of one run on one machine, and the run publishes
 ## What this gate cannot tell you
 
 It cannot tell you that the excluded packages assert anything. `internal/engine` is the
-most safety-critical code in this repository and it is the largest thing outside the
-domain; what covers it is the fixture suite, the verify gates and the image smoke test,
-not this score.
+most safety-critical code in this repository and, outside its slice, the largest thing
+outside the domain; what covers the rest of it is the fixture suite, the verify gates and
+the image smoke test, not this score. Inside the slice, a line only a full encode reaches
+is NOT COVERED and is not in the slice's figure either.
+
+It cannot see the case expressions of a tagless `switch`. Go's coverage tool counts the
+statements of a block, and the expression after `case` in a `switch { case x > y: ... }`
+belongs to no counted block, so the runner, which decides reach from that coverage
+profile, reports every mutant on such a line NOT COVERED and never runs it, however
+thoroughly a test exercises that case. `internal/node/lease.go` `decideAdopt` and
+`internal/node/hub.go` `Job.validate` are asserted case by case in `pure_test.go` and are
+listed NOT COVERED all the same; in scheduled run
+[50470511083](https://github.com/NSchatz/holdfast/actions/runs/50470511083) at least 227 of
+the 957 NOT COVERED mutants sit on `case` lines (the true number is higher: entries whose
+file name was ambiguous were not counted). This is a known limit of the runner, not a gap
+in those tests, and the code is not rewritten around it: a comparison on a `case` line is
+covered by the test that names it, not by this score.
 
 It cannot tell you that a KILLED mutant was killed by a MEANINGFUL assertion. A test that
 fails because a panic escaped counts the same as one that checked a value.
