@@ -1,4 +1,4 @@
-// Command holdfast is a config-as-code, data-safe, self-hosted media transcoder —
+// Command holdfast is a config-as-code, data-safe, self-hosted media transcoder -
 // an open-source Tdarr replacement. It reclaims disk by re-encoding bloated video
 // to a smaller modern codec and NEVER destroys a source until a replacement is
 // provably faithful.
@@ -56,7 +56,7 @@ func main() {
 	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-const usage = `holdfast — config-as-code, data-safe media transcoder (open-source Tdarr replacement)
+const usage = `holdfast - config-as-code, data-safe media transcoder (open-source Tdarr replacement)
 
 Usage:
   holdfast <command> [flags]
@@ -241,7 +241,7 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "note: %s\n", n)
 	}
 	reportLedgerAgainstConfig(cfg, stdout)
-	// Valid, but a safety gate is weakened — say so. These are not errors (each is a
+	// Valid, but a safety gate is weakened - say so. These are not errors (each is a
 	// legitimate choice), but a config that has quietly lost its worst-frame floor
 	// must not look identical to one that still has it.
 	for _, w := range cfg.Warnings() {
@@ -638,7 +638,7 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 
 	ffmpeg := envOr("HOLDFAST_FFMPEG", "ffmpeg")
 	ffprobe := envOr("HOLDFAST_FFPROBE", "ffprobe")
-	// Fail loud if the tools are missing — never a false green / silent no-op.
+	// Fail loud if the tools are missing - never a false green / silent no-op.
 	for _, bin := range []string{ffmpeg, ffprobe} {
 		if _, err := exec.LookPath(bin); err != nil {
 			fmt.Fprintf(stderr, "holdfast: required binary %q not found: %v\n", bin, err)
@@ -646,10 +646,10 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 		}
 	}
 
-	// Capability check: Validate only confirms the encoder KEY is known — it has no
+	// Capability check: Validate only confirms the encoder KEY is known - it has no
 	// ffmpeg to actually test with. Here, with ffmpeg in hand, confirm the
 	// configured encoder actually WORKS in this build/on this host before doing
-	// anything else. This is a hard, loud failure — NEVER a silent fallback to cpu.
+	// anything else. This is a hard, loud failure - NEVER a silent fallback to cpu.
 	// A hardware encoder (nvenc/qsv/vaapi/amf) with no matching device, or an
 	// ffmpeg build missing a codec, must stop before any work rather than let every
 	// file either fail one-by-one or (worse, for some hardware encoders) appear to
@@ -1251,7 +1251,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	stopProgress()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			log.Warn("interrupted — stopped safely; in-flight temp discarded, source untouched")
+			log.Warn("interrupted - stopped safely; in-flight temp discarded, source untouched")
 			return exitOK
 		}
 		fmt.Fprintf(stderr, "holdfast: %v\n", err)
@@ -1265,7 +1265,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 // engine as `run`, wires it to a Controller (scan/pause) and an SSE Hub (live
 // state), then serves until SIGINT/SIGTERM. The API is a read-and-control surface:
 // it can start a scan and pause new-file feeding, but nothing here ever touches a
-// media file — the data-safety invariant is entirely in the engine.
+// media file - the data-safety invariant is entirely in the engine.
 func cmdServe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cfg, code := loadConfig(fs, args, stderr)
@@ -1287,7 +1287,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 
 // logConfigWarnings announces, at daemon startup, what this configuration means and
 // what it has weakened. A tool that deletes originals should say out loud when the
-// gate protecting them has been narrowed — silence here is how a weakened config
+// gate protecting them has been narrowed - silence here is how a weakened config
 // becomes invisible.
 //
 // Notices come first, and they are logged at WARN even though they are not warnings.
@@ -1657,7 +1657,7 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 
 	select {
 	case <-ctx.Done():
-		log.Info("shutting down (signal) — draining connections")
+		log.Info("shutting down (signal) - draining connections")
 	case err := <-errCh:
 		fmt.Fprintf(stderr, "holdfast: server error: %v\n", err)
 		return 1
@@ -1730,7 +1730,7 @@ func reportingDoor(dbPath string, write store.Store, log *slog.Logger) store.Sto
 
 // fanout composes several observers into one engine.Observer, calling each in
 // order on every event. Every observer is contractually non-blocking, so the
-// fan-out is too — it never stalls an engine worker.
+// fan-out is too - it never stalls an engine worker.
 func fanout(obs []engine.Observer) engine.Observer {
 	return func(ev engine.Event) {
 		for _, o := range obs {

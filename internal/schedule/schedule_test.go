@@ -146,7 +146,7 @@ func TestMayRun_TautulliStreamingBlocksButOutageFailsOpen(t *testing.T) {
 // shape a real Tautulli sends stream_count in. The load-bearing case is the empty
 // string (""): with the previous json.Number field the WHOLE response failed to
 // unmarshal on it, so Streaming returned an ERROR rather than the intended
-// "blank = not streaming" — defeating a code path whose own comment claimed to
+// "blank = not streaming" - defeating a code path whose own comment claimed to
 // handle it. This reds against that json.Number implementation.
 func TestTautulli_StreamCountShapesAreTolerated(t *testing.T) {
 	cases := []struct {
@@ -177,7 +177,7 @@ func TestTautulli_StreamCountShapesAreTolerated(t *testing.T) {
 		})
 	}
 
-	// A genuine Tautulli-reported failure (result != success) is still a real error —
+	// A genuine Tautulli-reported failure (result != success) is still a real error -
 	// leniency about the count must not swallow an actual API error.
 	taut := &Tautulli{baseURL: "x", apiKey: secret.NewValue("y")}
 	taut.get = func(ctx context.Context, u string) ([]byte, error) {

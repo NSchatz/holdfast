@@ -282,7 +282,7 @@ func TestHub_BytesReclaimedAccumulates(t *testing.T) {
 	h := newHarness(t, "")
 	h.hub.Observe(doneEvent(100))
 	h.hub.Observe(doneEvent(250))
-	h.hub.Observe(engine.Event{Status: store.Skipped}) // 0 — must not change the total
+	h.hub.Observe(engine.Event{Status: store.Skipped}) // 0 - must not change the total
 	if got := h.hub.BytesReclaimed(); got != 350 {
 		t.Fatalf("bytes reclaimed = %d, want 350", got)
 	}
@@ -441,7 +441,7 @@ func readSSEFrame(t *testing.T, body io.Reader, timeout time.Duration) (event, d
 
 // The README documents `GET /api/history` as returning terminal jobs
 // "(done/skipped/failed, with reason)". Until TRANSCODE-13 there was no reason field at
-// all — the doc was an overclaim. This asserts the claim is now TRUE for both kinds of
+// all - the doc was an overclaim. This asserts the claim is now TRUE for both kinds of
 // row that have one: a FAILED job (the error) and a SKIPPED job (which guard fired).
 func TestHistoryEndpoint_ReturnsAReasonForFailedAndSkipped(t *testing.T) {
 	h := newHarness(t, "")
@@ -488,7 +488,7 @@ func TestHistoryEndpoint_ReturnsAReasonForFailedAndSkipped(t *testing.T) {
 		t.Fatalf("skipped job absent from history: %+v", got.History)
 	}
 	if skipped.Reason != engine.SkipLowBitrate {
-		t.Errorf("skipped job reason = %q, want the guard token %q — an operator must not have to read the logs to learn WHICH guard fired",
+		t.Errorf("skipped job reason = %q, want the guard token %q - an operator must not have to read the logs to learn WHICH guard fired",
 			skipped.Reason, engine.SkipLowBitrate)
 	}
 }
@@ -591,7 +591,7 @@ func TestHistoryEndpoint_TheTwoSwapOutcomesShowAsThemselves(t *testing.T) {
 }
 
 // A done row carries the fidelity proof, and an UNRECORDED field goes out as an explicit
-// JSON `null` — never as 0. Asserted on the raw bytes, because that distinction only
+// JSON `null` - never as 0. Asserted on the raw bytes, because that distinction only
 // exists on the wire: decoding into a struct would turn both into the same Go value, and
 // a client that reads 0 for "vmaf_min" would render a fabricated fidelity score for a
 // swap nobody measured. That is the exact overclaim this whole track exists to prevent.
@@ -615,7 +615,7 @@ func TestHistoryEndpoint_UnrecordedOutcomeIsNullNotZero(t *testing.T) {
 
 	body := getRaw(t, ts.URL+"/api/history")
 
-	// The proved row carries the whole thing — including the model, without which the
+	// The proved row carries the whole thing - including the model, without which the
 	// score is not an interpretable number.
 	for _, want := range []string{
 		`"vmaf_mean":97.25`, `"vmaf_min":88.5`, `"vmaf_model":"version=vmaf_v0.6.1"`,
@@ -740,7 +740,7 @@ func TestHistoryEndpoint_CarriesTheScoredStreamBesideTheScore(t *testing.T) {
 
 // An in-flight retry must not advertise the PREVIOUS attempt's fidelity score on
 // /api/queue. The queue and history views share one projection, so a stale outcome left
-// on a re-claimed row would be served next to a file that is still encoding — a score
+// on a re-claimed row would be served next to a file that is still encoding - a score
 // belonging to an encode that was rejected and deleted.
 func TestQueueEndpoint_InFlightRetryCarriesNoStaleProof(t *testing.T) {
 	h := newHarness(t, "")
@@ -851,7 +851,7 @@ func snapshotOf(t *testing.T, hub *Hub) snapshot {
 // --- live progress on the wire (S0030) ---------------------------------------
 //
 // The page these fields feed is the only place an operator can answer "is this moving?".
-// So the bar is not "a number appears" — it is that an unmeasured figure is visibly
+// So the bar is not "a number appears" - it is that an unmeasured figure is visibly
 // unmeasured, a measured one is in range, and a finished job stops carrying either.
 
 // progressEvent builds the live progress report the engine emits for a running encode.
@@ -888,8 +888,8 @@ func queueRowFor(t *testing.T, snap snapshot, path string) jobDTO {
 }
 
 // TestSnapshot_ActiveJobWithNoProgressIsUnknownNotZero is AC3 and AC10 together. A job
-// whose encoder has reported nothing yet is still shown as running — it just has no
-// figure — and "no figure" goes out as an explicit null. A zero here would read as "0%
+// whose encoder has reported nothing yet is still shown as running - it just has no
+// figure - and "no figure" goes out as an explicit null. A zero here would read as "0%
 // encoded", a measurement nobody took, on the page an operator uses to decide whether
 // the tool is stuck.
 func TestSnapshot_ActiveJobWithNoProgressIsUnknownNotZero(t *testing.T) {
@@ -898,7 +898,7 @@ func TestSnapshot_ActiveJobWithNoProgressIsUnknownNotZero(t *testing.T) {
 	snap := snapshotOf(t, h.hub)
 	row := queueRowFor(t, snap, "/lib/active.mkv")
 	if row.Status != string(store.Encoding) {
-		t.Errorf("status = %q, want encoding — an unmeasured job is still a RUNNING job", row.Status)
+		t.Errorf("status = %q, want encoding - an unmeasured job is still a RUNNING job", row.Status)
 	}
 	if row.ProgressSeconds != nil || row.ProgressDuration != nil || row.ProgressFraction != nil {
 		t.Errorf("a job whose encoder reported nothing is carrying a figure: %+v", row)
@@ -914,13 +914,13 @@ func TestSnapshot_ActiveJobWithNoProgressIsUnknownNotZero(t *testing.T) {
 	}
 	for _, banned := range []string{`"progress_fraction":0`, `"progress_seconds":0`} {
 		if strings.Contains(raw, banned) {
-			t.Errorf("unreported progress went out as %s — a fabricated zero\nbody: %s", banned, raw)
+			t.Errorf("unreported progress went out as %s - a fabricated zero\nbody: %s", banned, raw)
 		}
 	}
 	// The elapsed basis rides the same frame (AC1's "derived from the timestamp on the
 	// wire": the page needs the server's own clock to read updated_at against).
 	if snap.Now <= 0 {
-		t.Errorf("snapshot carries no server clock (now=%d) — elapsed would have to be guessed from the client's", snap.Now)
+		t.Errorf("snapshot carries no server clock (now=%d) - elapsed would have to be guessed from the client's", snap.Now)
 	}
 	if row.UpdatedAt <= 0 {
 		t.Errorf("the active row carries no transition timestamp (updated_at=%d)", row.UpdatedAt)
@@ -946,7 +946,7 @@ func TestSnapshot_ReportedProgressRidesTheQueue(t *testing.T) {
 		t.Fatalf("progress_fraction = %v, want 0.25", row.ProgressFraction)
 	}
 
-	// GET /api/queue serves the same picture as the stream — a client that polls must
+	// GET /api/queue serves the same picture as the stream - a client that polls must
 	// not see a different running job than one that watches.
 	ts := httptest.NewServer(h.srv)
 	defer ts.Close()
@@ -982,7 +982,7 @@ func TestSnapshot_UnknownSourceDurationPublishesNoFraction(t *testing.T) {
 			h.hub.Observe(progressEvent("/lib/active.mkv", 90, tc.dur))
 			row := queueRowFor(t, snapshotOf(t, h.hub), "/lib/active.mkv")
 			if row.ProgressFraction != nil {
-				t.Errorf("a %s published a fraction of %v — there is nothing to measure against", tc.name, *row.ProgressFraction)
+				t.Errorf("a %s published a fraction of %v - there is nothing to measure against", tc.name, *row.ProgressFraction)
 			}
 			if row.ProgressDuration != nil {
 				t.Errorf("a %s published a duration of %v", tc.name, *row.ProgressDuration)
@@ -1024,7 +1024,7 @@ func TestSnapshot_PositionOutOfRangeIsClamped(t *testing.T) {
 
 // TestSnapshot_TerminalJobStopsReportingProgress is AC8. The moment a job finishes it
 // leaves the queue, its live entry is dropped, and no history row carries a progress
-// figure — so nothing on a finished row can keep moving.
+// figure - so nothing on a finished row can keep moving.
 func TestSnapshot_TerminalJobStopsReportingProgress(t *testing.T) {
 	h := newHarness(t, "")
 	dur := 200.0
@@ -1082,7 +1082,7 @@ func TestSnapshot_ProgressReachesAConnectedClientWithNoTransition(t *testing.T) 
 		t.Fatalf("initial frame: %v", err)
 	}
 	if queueRowFor(t, before, "/lib/active.mkv").ProgressFraction != nil {
-		t.Fatal("the initial frame already carries a figure — the test would prove nothing")
+		t.Fatal("the initial frame already carries a figure - the test would prove nothing")
 	}
 
 	// The encode advances. No transition: the job is still `encoding` in the store.
@@ -1099,7 +1099,7 @@ func TestSnapshot_ProgressReachesAConnectedClientWithNoTransition(t *testing.T) 
 		}
 		row := queueRowFor(t, snap, "/lib/active.mkv")
 		if row.Status != string(store.Encoding) {
-			t.Fatalf("the job changed state (%q) — this must prove delivery WITHOUT a transition", row.Status)
+			t.Fatalf("the job changed state (%q) - this must prove delivery WITHOUT a transition", row.Status)
 		}
 		if row.ProgressFraction != nil {
 			if *row.ProgressFraction != 0.5 {
@@ -1114,7 +1114,7 @@ func TestSnapshot_ProgressReachesAConnectedClientWithNoTransition(t *testing.T) 
 }
 
 // TestSnapshot_NoActiveJobsPublishNoLiveProgress is AC13: with nothing running there are
-// no live entries at all — including any left behind by a job that finished under a
+// no live entries at all - including any left behind by a job that finished under a
 // different path than it started under (a container-changing swap renames the file, so
 // the Done event names the POST-swap path).
 func TestSnapshot_NoActiveJobsPublishNoLiveProgress(t *testing.T) {
@@ -1136,7 +1136,7 @@ func TestSnapshot_NoActiveJobsPublishNoLiveProgress(t *testing.T) {
 		t.Fatalf("queue is not empty: %+v", snap.Queue)
 	}
 	if got := h.hub.liveProgressCount(); got != 0 {
-		t.Errorf("live progress entries = %d with no active job, want 0 — a stranded entry would grow without bound", got)
+		t.Errorf("live progress entries = %d with no active job, want 0 - a stranded entry would grow without bound", got)
 	}
 	raw := snapshotRaw(t, h.hub)
 	if strings.Contains(raw, `"progress_fraction":0.`) || strings.Contains(raw, `"progress_fraction":1`) {
@@ -1150,7 +1150,7 @@ func TestSnapshot_NoActiveJobsPublishNoLiveProgress(t *testing.T) {
 // state is covered by elapsed alone".
 //
 // A progress figure is a measurement taken BY A PROCESS, so it is live exactly while that
-// process is running. The moment a job leaves `encoding` — terminal or not — the encoder
+// process is running. The moment a job leaves `encoding` - terminal or not - the encoder
 // that produced the figure has exited and the figure describes nothing that is still
 // happening. Publishing it anyway would freeze a percentage next to a state it does not
 // describe for the whole verify/VMAF phase, which on a feature-length source is the
@@ -1176,7 +1176,7 @@ func TestSnapshot_LiveProgressIsDroppedOnAnyExitFromEncoding(t *testing.T) {
 			h := newHarness(t, "")
 			h.hub.Observe(progressEvent("/lib/active.mkv", 300, &dur))
 			if h.hub.liveProgressCount() != 1 {
-				t.Fatal("there was no live entry to drop — the case would prove nothing")
+				t.Fatal("there was no live entry to drop - the case would prove nothing")
 			}
 
 			if err := h.st.Advance(ctx, "/lib/active.mkv", "1:1", tc.status); err != nil {

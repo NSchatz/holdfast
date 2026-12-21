@@ -1,12 +1,12 @@
 package engine
 
 // Direct proof that FFmpegEncoder.Encode assembles the args TRANSCODE-3 promises
-// (colour propagation, derived pix_fmt, -fps_mode passthrough) — asserted against
+// (colour propagation, derived pix_fmt, -fps_mode passthrough) - asserted against
 // the actual argv ffmpeg receives, via a capturing fake "ffmpeg" wrapper script.
 // This is a stronger anti-advisory proof for -fps_mode passthrough specifically
 // than an end-to-end packet-count comparison: this build of ffmpeg already
 // defaults to passthrough-like behaviour for many inputs, so a packet-count
-// fixture alone would not reliably RED if the flag were dropped — inspecting the
+// fixture alone would not reliably RED if the flag were dropped - inspecting the
 // literal command line does.
 
 import (
@@ -269,7 +269,7 @@ func TestEncode_ExoticPixFmtRefusesToEncode(t *testing.T) {
 	realFFmpeg, realFFprobe := tools(t)
 	d := t.TempDir()
 	src := filepath.Join(d, "movie.mkv")
-	// yuv411p (4:1:1, via ffv1 — libx264/libx265 don't support it, so ffv1 is the
+	// yuv411p (4:1:1, via ffv1 - libx264/libx265 don't support it, so ffv1 is the
 	// only way to actually land this pix_fmt on disk) is not 4:2:0/4:2:2/4:4:4 ->
 	// DerivePixFmt returns ok=false.
 	ff(t, realFFmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
@@ -284,7 +284,7 @@ func TestEncode_ExoticPixFmtRefusesToEncode(t *testing.T) {
 	out := filepath.Join(d, "out.mkv")
 	err := enc.Encode(context.Background(), src, out, nil)
 	if err == nil {
-		t.Fatal("Encode succeeded on an exotic pix_fmt source — should have refused")
+		t.Fatal("Encode succeeded on an exotic pix_fmt source - should have refused")
 	}
 	if _, statErr := os.Stat(out); statErr == nil {
 		t.Error("Encode wrote an output despite refusing the exotic pix_fmt")
@@ -348,13 +348,13 @@ func TestEncode_UnknownEncoderErrors(t *testing.T) {
 
 	out := filepath.Join(d, "out.mkv")
 	if err := enc.Encode(context.Background(), src, out, nil); err == nil {
-		t.Fatal("Encode succeeded with an unknown encoder key — should have refused")
+		t.Fatal("Encode succeeded with an unknown encoder key - should have refused")
 	}
 }
 
 // TestEncode_SVTAV1WiresCodecColorAndPreset proves the SVT-AV1 path selects the
 // correct ffmpeg codec, still applies the universal -color_*/-fps_mode passthrough
-// args, uses the numeric preset mapping, and — critically — does NOT append
+// args, uses the numeric preset mapping, and - critically - does NOT append
 // x265-params (that mechanism is libx265-only; AV1 HDR10 static-metadata carriage
 // is out of scope, see encode.go's buildArgs doc comment).
 func TestEncode_SVTAV1WiresCodecColorAndPreset(t *testing.T) {
@@ -400,7 +400,7 @@ func TestEncode_SVTAV1WiresCodecColorAndPreset(t *testing.T) {
 }
 
 // TestBuildArgs_HardwareEncoderShapes is a unit test (no real ffmpeg invocation
-// needed — pure function) proving buildArgs assembles the documented arg shape
+// needed - pure function) proving buildArgs assembles the documented arg shape
 // for each hardware Spec. These encoders are gated behind capability detection
 // and cannot be run end-to-end in this container (no GPU/device), so this is the
 // direct proof that the arg-builder logic itself is wired as designed; combined
@@ -469,7 +469,7 @@ func TestBuildArgs_HardwareEncoderShapes(t *testing.T) {
 // buildArgs) needs, so if it landed after -i (as it would from a naive
 // buildArgs-only assembly) ffmpeg would reject the command. Untestable via a real
 // encode in this container (no VAAPI device), so this inspects the argv directly
-// — the same "capture what ffmpeg would receive" technique the other Encode wiring
+// - the same "capture what ffmpeg would receive" technique the other Encode wiring
 // tests use, applied to a fake ffmpeg that just echoes argv (no real run needed
 // since a real VAAPI encode would fail here regardless).
 func TestEncode_VaapiDeviceFlagPrecedesInput(t *testing.T) {
@@ -478,7 +478,7 @@ func TestEncode_VaapiDeviceFlagPrecedesInput(t *testing.T) {
 	src := filepath.Join(d, "movie.mkv")
 	mkH264(t, realFFmpeg, src, "3M")
 
-	// A fake ffmpeg that just logs argv and exits 0 without touching real VAAPI —
+	// A fake ffmpeg that just logs argv and exits 0 without touching real VAAPI -
 	// this test proves ARG ORDER, not that vaapi actually encodes (which needs a
 	// real device this container doesn't have).
 	fakeFFmpeg := filepath.Join(d, "fake-ffmpeg-noop.sh")
@@ -526,7 +526,7 @@ func TestEncode_VaapiDeviceFlagPrecedesInput(t *testing.T) {
 //
 // The claim under test is that collecting progress is ADDITIVE. holdfast deletes a
 // source once its replacement is judged faithful, and the error EncodeWithProgress
-// returns is what the engine turns into a failed job's reason — so a collector that
+// returns is what the engine turns into a failed job's reason - so a collector that
 // swallowed a non-zero exit would hand a failed encode to the verify gate as a
 // candidate, and one that took stdout for itself would empty the failure text an
 // operator reads. Every unhappy path below is driven for real against a fake ffmpeg.
@@ -591,7 +591,7 @@ func progressFake(t *testing.T, dir, name, progressPayload, stdoutText, stderrTe
 // oneReport is a documented-shape progress report, verbatim in the key set ffmpeg 8.0.1
 // was MEASURED to emit (see scanProgressStream's doc comment for the captured sample).
 // out_time_ms deliberately carries the SAME microsecond value out_time_us does, because
-// that is what the real build emits — reading it as its name suggests is the unit trap
+// that is what the real build emits - reading it as its name suggests is the unit trap
 // this fixture exists to keep closed.
 func oneReport(us int64, terminator string) string {
 	return fmt.Sprintf(
@@ -623,7 +623,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		}
 		for i := range want {
 			if math.Abs(got[i]-want[i]) > 1e-9 {
-				t.Errorf("report %d = %vs, want %vs — out_time_us is microseconds", i, got[i], want[i])
+				t.Errorf("report %d = %vs, want %vs - out_time_us is microseconds", i, got[i], want[i])
 			}
 		}
 	})
@@ -636,7 +636,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		scanProgressStream(strings.NewReader("out_time_ms=2500000\nprogress=continue\n"),
 			func(sec float64) { got = append(got, sec) })
 		if len(got) != 0 {
-			t.Fatalf("out_time_ms alone produced %v — it is mis-named and must not be parsed", got)
+			t.Fatalf("out_time_ms alone produced %v - it is mis-named and must not be parsed", got)
 		}
 	})
 
@@ -653,7 +653,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		var got []float64
 		scanProgressStream(strings.NewReader("out_time_us=9000000\n"), func(sec float64) { got = append(got, sec) })
 		if len(got) != 0 {
-			t.Fatalf("a report with no progress= terminator published %v — a half-written final block is not a position", got)
+			t.Fatalf("a report with no progress= terminator published %v - a half-written final block is not a position", got)
 		}
 	})
 
@@ -662,7 +662,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		scanProgressStream(strings.NewReader("elapsed_ticks=4\nwhat=ever\nprogress=end\n"),
 			func(sec float64) { got = append(got, sec) })
 		if len(got) != 0 {
-			t.Fatalf("an unrecognised key set published %v — it must read as no progress reported", got)
+			t.Fatalf("an unrecognised key set published %v - it must read as no progress reported", got)
 		}
 	})
 
@@ -676,7 +676,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 
 	// The two below are the parser-level half of AC6's "never an encode stalled". This
 	// reader is one end of a pipe whose other end a RUNNING encoder holds, so "stop
-	// reading" is not a way to give up on unparseable bytes — it is a way to fill the
+	// reading" is not a way to give up on unparseable bytes - it is a way to fill the
 	// pipe, block the encoder's next write forever and wedge the worker. Both cases
 	// therefore assert the stream was consumed to EOF, not merely that nothing bogus
 	// was published.
@@ -685,10 +685,10 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		r := strings.NewReader(strings.Repeat("a", 512*1024) + "\n" + oneReport(4_000_000, "end"))
 		scanProgressStream(r, func(sec float64) { got = append(got, sec) })
 		if r.Len() != 0 {
-			t.Errorf("%d bytes were left unread — on a real pipe the encoder would block writing them", r.Len())
+			t.Errorf("%d bytes were left unread - on a real pipe the encoder would block writing them", r.Len())
 		}
 		if len(got) != 1 || math.Abs(got[0]-4) > 1e-9 {
-			t.Fatalf("got %v, want [4] — an unusable line may cost its own report and never the reports after it", got)
+			t.Fatalf("got %v, want [4] - an unusable line may cost its own report and never the reports after it", got)
 		}
 	})
 
@@ -697,7 +697,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 		r := strings.NewReader(strings.Repeat("z", 512*1024)) // past every buffer, no line ever ends
 		scanProgressStream(r, func(sec float64) { got = append(got, sec) })
 		if r.Len() != 0 {
-			t.Errorf("the reader stopped with %d bytes still in the stream — that is how the encoder gets stalled", r.Len())
+			t.Errorf("the reader stopped with %d bytes still in the stream - that is how the encoder gets stalled", r.Len())
 		}
 		if len(got) != 0 {
 			t.Fatalf("a stream with no report in it published %v", got)
@@ -708,7 +708,7 @@ func TestScanProgressStream_ParsesTheDocumentedShape(t *testing.T) {
 // TestEncodeWithProgress_ReportsRealPositionsAgainstTheSource is AC2 end to end against
 // the REAL ffmpeg the rest of the safety suite runs on: the option actually reaches the
 // command line, the stream actually arrives on its own descriptor, and the positions it
-// carries are real positions in the source timeline — measured by the encoder, not
+// carries are real positions in the source timeline - measured by the encoder, not
 // estimated from elapsed time. This is the test that would red if a future ffmpeg
 // renamed or re-united the keys the parser was pinned to.
 func TestEncodeWithProgress_ReportsRealPositionsAgainstTheSource(t *testing.T) {
@@ -730,12 +730,12 @@ func TestEncodeWithProgress_ReportsRealPositionsAgainstTheSource(t *testing.T) {
 
 	args := readArgv(t, argvLog)
 	if !hasArgPair(args, "-progress", "pipe:3") {
-		t.Fatalf("ffmpeg argv missing -progress pipe:3 (and it must be pipe:3, not pipe:1 — stdout is captured error text): %v", args)
+		t.Fatalf("ffmpeg argv missing -progress pipe:3 (and it must be pipe:3, not pipe:1 - stdout is captured error text): %v", args)
 	}
 
 	reports := c.all()
 	if len(reports) == 0 {
-		t.Fatal("a real encode reported no progress at all — the documented -progress stream was not collected")
+		t.Fatal("a real encode reported no progress at all - the documented -progress stream was not collected")
 	}
 	srcDur, ok := prober.DurationSec(context.Background(), src)
 	if !ok || srcDur <= 0 {
@@ -743,12 +743,12 @@ func TestEncodeWithProgress_ReportsRealPositionsAgainstTheSource(t *testing.T) {
 	}
 	last := reports[len(reports)-1].PositionSec
 	if last <= 0 {
-		t.Errorf("final reported position is %vs — a running encode must report a real position", last)
+		t.Errorf("final reported position is %vs - a running encode must report a real position", last)
 	}
 	// The final report lands at the end of the encode, so it is the source duration to
 	// within the container's own rounding. A position wildly off it is a UNIT error.
 	if last < srcDur*0.9 || last > srcDur*1.1 {
-		t.Errorf("final reported position %vs is not the source duration %vs — the progress unit is wrong", last, srcDur)
+		t.Errorf("final reported position %vs is not the source duration %vs - the progress unit is wrong", last, srcDur)
 	}
 	for i, r := range reports {
 		if r.PositionSec < 0 {
@@ -843,8 +843,8 @@ func TestProgressFake_OnlyAWritableFd3IsAProgressChannel(t *testing.T) {
 }
 
 // TestEncodeWithProgress_FailurePathIsByteIdentical is AC4, and it is the blast-radius
-// guard for this whole change. The SAME fake ffmpeg is run twice — once with progress
-// collection, once without — and the two errors must be the same string: same wrapped
+// guard for this whole change. The SAME fake ffmpeg is run twice - once with progress
+// collection, once without - and the two errors must be the same string: same wrapped
 // exit status, same captured text. It also proves stdout is still captured (progress
 // went to fd 3, not pipe:1) and that a failure still produces no output file.
 func TestEncodeWithProgress_FailurePathIsByteIdentical(t *testing.T) {
@@ -883,12 +883,12 @@ func TestEncodeWithProgress_FailurePathIsByteIdentical(t *testing.T) {
 		t.Errorf("the captured stderr is missing from the failure reason: %q", withErr.Error())
 	}
 	if !strings.Contains(withErr.Error(), stdoutText) {
-		t.Errorf("stdout is no longer captured — the progress stream must not take pipe:1: %q", withErr.Error())
+		t.Errorf("stdout is no longer captured - the progress stream must not take pipe:1: %q", withErr.Error())
 	}
 	// And progress really was collected on that failing run, so the equality above is
 	// not vacuously true of a run that quietly did nothing.
 	if len(c.all()) == 0 {
-		t.Error("no progress was collected on the failing run — the equality proof would be vacuous")
+		t.Error("no progress was collected on the failing run - the equality proof would be vacuous")
 	}
 }
 
@@ -921,7 +921,7 @@ func TestEncodeWithProgress_SilentOrMalformedStreamChangesNothing(t *testing.T) 
 				t.Fatalf("a zero-exit encode must succeed regardless of its progress stream: %v", err)
 			}
 			if got := c.all(); len(got) != 0 {
-				t.Errorf("published %v from a %s progress stream — an unusable stream is NO progress, never a guess", got, tc.name)
+				t.Errorf("published %v from a %s progress stream - an unusable stream is NO progress, never a guess", got, tc.name)
 			}
 		})
 	}

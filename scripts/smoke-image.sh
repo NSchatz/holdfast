@@ -2,7 +2,7 @@
 # Smoke-test a built holdfast image: does the thing we are about to ship actually
 # reclaim space without destroying a source, INSIDE the container?
 #
-# This is not a "did the image build" check — that proves nothing about the engine. It
+# This is not a "did the image build" check - that proves nothing about the engine. It
 # drives a real oneshot encode with the image's own bundled ffmpeg and asserts the
 # no-loss contract held: the source was replaced by a smaller HEVC file, and no
 # work-in-progress temp was left behind.
@@ -11,13 +11,13 @@
 #   ./scripts/smoke-image.sh holdfast:ci linux/arm64 --no-encode   # exec-only (QEMU)
 #
 # The fixture is a 320x240 H.264 clip forced to a REAL ~7.6 Mbps by CBR padding, and the
-# config leaves every guard at its shipped default — so this drives the same engine a
+# config leaves every guard at its shipped default - so this drives the same engine a
 # stranger gets: the low-bitrate skip guard has to LET THE FILE THROUGH, and then the
 # full gate has to accept the encode (correct codec, duration/packet parity, strictly
 # smaller, stream-count parity, decode integrity, VMAF >= 95).
 #
 # The CBR padding is load-bearing, not incidental. x264 in ABR mode does not pad, and
-# testsrc2 is trivially compressible, so a plain `-b:v 8M` lands at ~873 kbps — under
+# testsrc2 is trivially compressible, so a plain `-b:v 8M` lands at ~873 kbps - under
 # the default min_bitrate_kbps of 2500. The engine would then SKIP the file (correctly),
 # `holdfast run` would exit 0 having done nothing, and this script would be asserting
 # against a file the encoder never touched. A fixture that never reaches the encoder is
@@ -57,8 +57,8 @@ echo "$version_out" | grep -qi holdfast || fail "unexpected 'version' output: $v
 ok "holdfast version runs: $(echo "$version_out" | head -1)"
 
 # 2. The bundled ffmpeg carries the codecs the safety gate DEPENDS on. Without libvmaf
-#    the perceptual gate is unmeasurable — and an unmeasured output is rejected, not
-#    accepted — so an ffmpeg missing it would not silently weaken the contract, it
+#    the perceptual gate is unmeasurable - and an unmeasured output is rejected, not
+#    accepted - so an ffmpeg missing it would not silently weaken the contract, it
 #    would stop the tool. Fail here instead, loudly, before anyone ships it.
 for want in libvmaf:filters libx265:encoders libsvtav1:encoders; do
   lib="${want%%:*}"; kind="${want##*:}"
@@ -210,7 +210,7 @@ $amf_out"
 ok "encoder: amf is valid, and refused at start in the image with its reason (exit $rc)"
 
 if [ "$MODE" = "--no-encode" ]; then
-  echo "== smoke: exec-only mode (skipping the encode) — image runs on ${PLATFORM:-native}"
+  echo "== smoke: exec-only mode (skipping the encode) - image runs on ${PLATFORM:-native}"
   exit 0
 fi
 
@@ -227,7 +227,7 @@ state_dir: /state
 log_level: debug
 YAML
 
-# The fixture is built with the IMAGE's ffmpeg — so this also proves the bundled ffmpeg
+# The fixture is built with the IMAGE's ffmpeg - so this also proves the bundled ffmpeg
 # can encode, not just report its capabilities. nal-hrd=cbr + filler forces x264 to
 # actually HIT the requested bitrate (see the header): the source must be genuinely
 # bloated, or the default low-bitrate guard skips it and this test proves nothing.
@@ -243,11 +243,11 @@ run_in_image -u "$uid:$gid" -v "$work/media:/media" \
 before_size="$(stat -c %s "$work/media/sample.mkv")"
 before_kbps=$(( before_size * 8 / 2 / 1000 ))   # 2-second clip
 # 2500 mirrors the shipped default of min_bitrate_kbps (internal/config). It is a copy,
-# and copies drift — but this one cannot cause a FALSE GREEN: if the default ever rises
+# and copies drift - but this one cannot cause a FALSE GREEN: if the default ever rises
 # above the fixture's real bitrate the engine skips the file, the `hevc` assertion below
 # reds, and the run fails loudly. This pre-check exists only so that failure says WHY.
 [ "$before_kbps" -gt 2500 ] \
-  || fail "fixture is only ${before_kbps} kbps — at or under the default min_bitrate_kbps (2500), so the engine will SKIP it and this test would assert against a file the encoder never touched"
+  || fail "fixture is only ${before_kbps} kbps - at or under the default min_bitrate_kbps (2500), so the engine will SKIP it and this test would assert against a file the encoder never touched"
 ok "fixture: 320x240 H.264, ~${before_kbps} kbps, ${before_size} bytes (above the skip guard)"
 
 # The config must survive the real validator before it drives an encode.
@@ -269,7 +269,7 @@ probe() {
     -of default=nw=1:nk=1 "/media/$1"
 }
 
-[ -f "$work/media/sample.mkv" ] || fail "the source is GONE — it was not replaced, it was lost"
+[ -f "$work/media/sample.mkv" ] || fail "the source is GONE - it was not replaced, it was lost"
 ok "the source path still exists"
 
 codec="$(probe sample.mkv | tr -d '[:space:]')"
@@ -278,7 +278,7 @@ ok "the file at the source path is now HEVC"
 
 after_size="$(stat -c %s "$work/media/sample.mkv")"
 [ "$after_size" -lt "$before_size" ] \
-  || fail "output is not smaller ($after_size >= $before_size) — it should have been rejected"
+  || fail "output is not smaller ($after_size >= $before_size) - it should have been rejected"
 ok "reclaimed $(( (before_size - after_size) * 100 / before_size ))% ($before_size -> $after_size bytes)"
 
 leftovers="$(find "$work/media" -type f ! -name sample.mkv)"

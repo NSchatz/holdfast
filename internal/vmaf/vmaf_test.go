@@ -26,7 +26,7 @@ func ffmpegBin() string {
 func TestAvailable_TrueOnRealFfmpeg(t *testing.T) {
 	bin := ffmpegBin()
 	if _, err := exec.LookPath(bin); err != nil {
-		t.Fatalf("::error:: ffmpeg not found — VMAF proof requires it: %v", err)
+		t.Fatalf("::error:: ffmpeg not found - VMAF proof requires it: %v", err)
 	}
 	if !Available(context.Background(), bin) {
 		t.Fatal("Available() = false on a build that should ship libvmaf")
@@ -82,7 +82,7 @@ func TestScore(t *testing.T) {
 	}
 	for _, v := range []float64{g.HarmonicMean, g.Min} {
 		if v <= 0 || v > 100 {
-			t.Errorf("pooled VMAF %v out of (0,100] — JSON field mapping likely wrong", v)
+			t.Errorf("pooled VMAF %v out of (0,100] - JSON field mapping likely wrong", v)
 		}
 	}
 	if g.HarmonicMean < 90 {
@@ -541,7 +541,7 @@ func req(distorted, reference string) Request {
 // The roadmap proposed a low-percentile floor (1st-percentile / worst-5%) as the
 // likely statistic, to be evaluated against a conservatively-set raw min. This test
 // IS that evaluation, and it inverts the hypothesis. It builds one locally-broken
-// encode — 240 frames, exactly ONE of them destroyed (0.42%) — and measures all
+// encode - 240 frames, exactly ONE of them destroyed (0.42%) - and measures all
 // three candidate statistics on real libvmaf:
 //
 //	harmonic mean ~99  → BLIND (clears min_vmaf=95 with room to spare)
@@ -549,7 +549,7 @@ func req(distorted, reference string) Request {
 //	                     0.42% is below the 1% it discards by construction)
 //	raw min       ~43  → CATCHES IT (below vmaf_min_pool=60)
 //
-// The percentile is not a weaker version of the raw min — for this threat it is a
+// The percentile is not a weaker version of the raw min - for this threat it is a
 // re-run of the bug. Damage small enough to evade the mean is, by construction, a
 // small FRACTION of frames, which is exactly what a percentile discards. And its
 // blind spot GROWS with runtime: 1% of a 2-hour film is ~1,700 frames (~72 s) of
@@ -591,18 +591,18 @@ func TestPoolingStatistic_OnlyRawMinSeesSubOnePercentDamage(t *testing.T) {
 
 	// 1. The mean is blind: this is the blind spot TRANSCODE-11 exists to close.
 	if pooled.HarmonicMean < minVmaf {
-		t.Errorf("harmonic_mean=%.2f < %.0f — the fixture no longer evades the mean gate, so it "+
+		t.Errorf("harmonic_mean=%.2f < %.0f - the fixture no longer evades the mean gate, so it "+
 			"proves nothing about pooling; re-tune the damage", pooled.HarmonicMean, minVmaf)
 	}
-	// 2. The percentile is ALSO blind — the finding that rejected it as the statistic.
+	// 2. The percentile is ALSO blind - the finding that rejected it as the statistic.
 	if p1 < minVmaf {
-		t.Errorf("1st-percentile=%.2f < %.0f — a percentile floor WOULD have caught this. That "+
+		t.Errorf("1st-percentile=%.2f < %.0f - a percentile floor WOULD have caught this. That "+
 			"contradicts the documented basis for shipping the raw min; re-examine the choice",
 			p1, minVmaf)
 	}
 	// 3. Only the raw min catches it.
 	if pooled.Min >= minPool {
-		t.Errorf("raw min=%.2f >= floor %.0f — the shipped floor does NOT catch a destroyed frame; "+
+		t.Errorf("raw min=%.2f >= floor %.0f - the shipped floor does NOT catch a destroyed frame; "+
 			"the gate has a hole", pooled.Min, minPool)
 	}
 }
@@ -731,7 +731,7 @@ func TestScore_IncompleteLogIsRejected(t *testing.T) {
 			bin := stubFfmpegWritingLog(t, tc.log)
 			res, err := Score(context.Background(), bin, req("d.mkv", "r.mkv"))
 			if err == nil {
-				t.Fatalf("Score accepted an incomplete libvmaf log (got %+v) — an unmeasured "+
+				t.Fatalf("Score accepted an incomplete libvmaf log (got %+v) - an unmeasured "+
 					"metric must be a REJECTION, not a zero value the gate reads as real", res)
 			}
 			if !strings.Contains(err.Error(), "missing a pooled statistic") {
@@ -741,7 +741,7 @@ func TestScore_IncompleteLogIsRejected(t *testing.T) {
 	}
 }
 
-// A complete log still parses — the fail-closed check must not reject a real
+// A complete log still parses - the fail-closed check must not reject a real
 // measurement, including a legitimate 0.0 (which is a score, not an absence). 0.0 dB
 // of chroma PSNR is a plane that has been obliterated, which is the single most
 // important thing this field could ever report; reading it as "absent" would drop it.

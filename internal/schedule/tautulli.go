@@ -16,7 +16,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/secret"
 )
 
-// Tautulli is a minimal client for the Tautulli (Plex monitoring) API — just enough
+// Tautulli is a minimal client for the Tautulli (Plex monitoring) API - just enough
 // to ask "is anyone streaming right now?" so the scheduler can pause transcoding
 // during playback. It is entirely optional; New returns nil when unconfigured.
 type Tautulli struct {
@@ -178,8 +178,8 @@ func (t *Tautulli) API(ctx context.Context, cmd string, params url.Values) ([]by
 // activityResponse is the subset of Tautulli's get_activity payload we read.
 //
 // stream_count is captured as RawMessage, NOT json.Number, deliberately. Real
-// Tautulli deployments send it in several shapes — a JSON number (2), a numeric
-// STRING ("2"), an empty string (""), null, or the field omitted entirely — and a
+// Tautulli deployments send it in several shapes - a JSON number (2), a numeric
+// STRING ("2"), an empty string (""), null, or the field omitted entirely - and a
 // json.Number field makes the WHOLE response fail to unmarshal on the empty-string
 // case, turning an ordinary idle response into a spurious error. RawMessage never
 // fails to unmarshal; streamCount interprets the shape, so "blank = not streaming"
@@ -226,7 +226,7 @@ func (t *Tautulli) streaming(ctx context.Context) (bool, error) {
 // stream_count field. It tolerates every shape a real deployment sends: a bare
 // number (2), a numeric string ("2"), an empty string (""), null, or an omitted
 // field. Only the two numeric shapes carry a count; every other shape means "no
-// activity data" and reads as 0 — the fail-safe "blank means nobody is streaming"
+// activity data" and reads as 0 - the fail-safe "blank means nobody is streaming"
 // intent, which a json.Number field silently defeated by failing the parse first.
 // Any value it cannot make sense of is treated as 0 (not streaming): a monitor that
 // returns garbage must never permanently block transcoding.

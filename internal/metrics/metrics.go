@@ -1,6 +1,6 @@
 // Package metrics exposes Prometheus instrumentation for the transcoder
 // (TRANSCODE-8). It is a pure observer: it subscribes to engine.Event notifications
-// and reads the store on scrape — it never touches a media file or influences the
+// and reads the store on scrape - it never touches a media file or influences the
 // engine, so it cannot affect the data-safety invariant. Metrics are best-effort; a
 // store hiccup on scrape simply omits the one gauge that read would have filled.
 package metrics
@@ -38,7 +38,7 @@ const Namespace = "holdfast_"
 const GuardUnclassified = "unclassified"
 
 // Metrics holds the transcoder's Prometheus collectors on a private registry (so a
-// test — or an embedding process — gets an isolated set, never the global default).
+// test - or an embedding process - gets an isolated set, never the global default).
 type Metrics struct {
 	reg            *prometheus.Registry
 	filesTotal     *prometheus.CounterVec // by terminal outcome: done|skipped|failed
@@ -194,7 +194,7 @@ func vocabulary(values []string) map[string]bool {
 
 // Observe implements engine.Observer. It runs on an engine worker goroutine, so it
 // only does cheap, non-blocking counter/histogram updates (prometheus client metrics
-// are lock-free/atomic) — it never blocks an encode. Only terminal transitions are
+// are lock-free/atomic) - it never blocks an encode. Only terminal transitions are
 // counted; the Done rich event (emitted exactly once) also carries the reclaimed
 // bytes, encode duration, and VMAF scores.
 func (m *Metrics) Observe(ev engine.Event) {
@@ -204,11 +204,11 @@ func (m *Metrics) Observe(ev engine.Event) {
 		if n := ev.BytesReclaimed(); n > 0 {
 			m.bytesReclaimed.Add(float64(n))
 		}
-		// The encode duration and the VMAF figures now come off the event's Outcome — the
+		// The encode duration and the VMAF figures now come off the event's Outcome - the
 		// same value the ledger stores (TRANSCODE-13). Note the nil checks rather than
 		// `> 0`: a pointer distinguishes "not measured" from a measured zero, and the
-		// old `ev.VmafScore > 0` would have silently dropped a genuine VMAF of 0.0 —
-		// the single most alarming score there is — from the distribution.
+		// old `ev.VmafScore > 0` would have silently dropped a genuine VMAF of 0.0 -
+		// the single most alarming score there is - from the distribution.
 		if o := ev.Outcome; o != nil {
 			if o.EncodeMs != nil {
 				m.encodeDuration.Observe(float64(*o.EncodeMs) / 1000.0) // the histogram is in seconds
@@ -250,7 +250,7 @@ func (m *Metrics) Observe(ev engine.Event) {
 	case store.AppliedDespiteError:
 		m.filesTotal.WithLabelValues(string(store.AppliedDespiteError)).Inc()
 	}
-	// pending/probing/encoding/verifying are non-terminal — reflected live by the
+	// pending/probing/encoding/verifying are non-terminal - reflected live by the
 	// queue-depth gauge (read from the store on scrape), not counted here.
 }
 
@@ -328,7 +328,7 @@ func (m *Metrics) PublishedNames() []string {
 }
 
 // queueCollector reports the current job count per status, read from the store at
-// scrape time (a gauge, not a counter — it reflects live queue depth, not a total).
+// scrape time (a gauge, not a counter - it reflects live queue depth, not a total).
 type queueCollector struct {
 	st   store.Store
 	log  *slog.Logger

@@ -8,7 +8,7 @@ import (
 )
 
 // prober is the minimal surface Classify/DeriveColorArgs need from
-// *probe.Prober — declared as an interface here (rather than importing
+// *probe.Prober - declared as an interface here (rather than importing
 // internal/probe directly) so this package has no import-cycle risk and stays a
 // thin, testable seam over whatever probing implementation the engine wires in.
 type prober interface {
@@ -30,7 +30,7 @@ func Classify(ctx context.Context, p prober, f string) string {
 // DeriveColorArgs derives colour-preservation args for the encoder from the
 // source: ffmpegFlags are encoder-agnostic `-color_*` output flags; x265Params is
 // the ":k=v…" suffix to append to -x265-params (libx265-only). Passes through only
-// tags the source actually signals — EXCEPT that a source carrying HDR10 static
+// tags the source actually signals - EXCEPT that a source carrying HDR10 static
 // metadata (PQ transfer or a mastering-display block) is, by definition, bt2020/PQ,
 // so those are defaulted when the source under-signals them (common with H.264
 // HDR). SDR/HLG get their tags passed through with no HDR10 params. Port of bash
@@ -46,7 +46,7 @@ func DeriveColorArgs(ctx context.Context, p prober, f string) (ffmpegFlags []str
 }
 
 // DeriveColorArgsFrom is the pure core of DeriveColorArgs: it derives the encoder args
-// from a source's already-probed colour tags (prim/trc/spc/rng — each already
+// from a source's already-probed colour tags (prim/trc/spc/rng - each already
 // normalised: "" means "not signalled") and its flat side data, with no ffprobe
 // dependency. TRANSCODE-PERF calls this directly from a single probe.VideoProps
 // snapshot instead of re-probing four colour fields plus the side data at encode time;
@@ -210,7 +210,7 @@ var pixFmtRe = regexp.MustCompile(`^yuv(j?)(420|422|444)p(\d*)(le|be)?$`)
 // range itself is carried separately via -color_range), yuv422p -> yuv422p10le,
 // yuv444p -> yuv444p10le, yuv420p10le -> itself, yuv420p12le -> itself,
 // yuv422p10le -> itself. An unrecognized/exotic pix_fmt (4:1:1, RGB, paletted,
-// etc.) returns ok=false — the caller must SKIP rather than silently subsample or
+// etc.) returns ok=false - the caller must SKIP rather than silently subsample or
 // guess.
 func DerivePixFmt(srcPixFmt string) (out string, ok bool) {
 	return DeriveOutputPixFmt(srcPixFmt, false)
@@ -233,7 +233,7 @@ func DeriveOutputPixFmt(srcPixFmt string, keepDepth bool) (out string, ok bool) 
 		return "", false
 	}
 	// libx265 encodes only 8/10/12-bit. A deeper source (e.g. 16-bit) must be
-	// SKIPPED, not silently reduced to 12-bit — this tool never silently loses
+	// SKIPPED, not silently reduced to 12-bit - this tool never silently loses
 	// precision. (16-bit consumer video is essentially nonexistent; skipping is safe.)
 	if p.Depth > 12 {
 		return "", false

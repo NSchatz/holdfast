@@ -199,7 +199,7 @@ func (s *Server) routes() *chi.Mux {
 			r.Get(NodesReadPath[len("/api"):], s.handleNodes)
 		})
 
-		// Mutating endpoints — token required (and disabled entirely when no token
+		// Mutating endpoints - token required (and disabled entirely when no token
 		// is configured). These only ever start a scan, toggle pause, or WITHHOLD a
 		// path from the pipeline; none can touch a file.
 		//
@@ -403,7 +403,7 @@ func RootHandler() http.HandlerFunc {
 // --- read endpoints ----------------------------------------------------------
 
 // controlState is the at-a-glance status payload (no per-job rows). It carries BOTH
-// the durable lifetime reclaimed total (TRANSCODE-14 — the figure that survives a
+// the durable lifetime reclaimed total (TRANSCODE-14 - the figure that survives a
 // restart) and the per-process session figure, mirroring the SSE snapshot so a client
 // polling /api/summary sees the same two numbers the live stream pushes.
 //
@@ -509,7 +509,7 @@ func (s *Server) handleQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Same projection the SSE snapshot uses, live progress included, and the same "now"
-	// basis for an in-state age — a client that polls this endpoint must not see a
+	// basis for an in-state age - a client that polls this endpoint must not see a
 	// different picture of a running job than one watching the stream.
 	//
 	// queue_total is the same field, under the same name and in the same shape, that the
@@ -551,7 +551,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-s.baseCtx.Done(): // server shutting down — release the stream
+		case <-s.baseCtx.Done(): // server shutting down - release the stream
 			return
 		case data := <-ch:
 			writeSSE(w, data)
@@ -762,7 +762,7 @@ func (s *Server) fail(w http.ResponseWriter, what string, err error) {
 // StartScanLoop kicks an initial scan (unless paused) and, when intervalSec > 0,
 // re-scans on that interval until ctx is cancelled. It is the serve command's
 // driver; overlap and pause are handled by the Controller (a tick that lands while
-// a scan runs or while paused is simply refused). Runs in the caller's goroutine —
+// a scan runs or while paused is simply refused). Runs in the caller's goroutine -
 // serve launches it in the background.
 func (s *Server) StartScanLoop(ctx context.Context, intervalSec int) {
 	if started, reason := s.ctrl.Rescan(); !started {

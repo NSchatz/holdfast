@@ -7,7 +7,7 @@ See LICENSE.
 Bundled third-party binaries (container image only)
 --------------------------------------------------------------------------------
 
-The `holdfast` container image does not merely depend on ffmpeg — it REDISTRIBUTES
+The `holdfast` container image does not merely depend on ffmpeg - it REDISTRIBUTES
 prebuilt ffmpeg and ffprobe binaries, so it carries their licence and their source
 offer with it.
 
@@ -15,15 +15,15 @@ offer with it.
   Source of : https://github.com/BtbN/FFmpeg-Builds
   Build tag : autobuild-2026-07-31-14-10
   Version   : N-125875-g5d4d3bdc61
-  Licence   : GPL-3.0 (these are the "-gpl" builds — ffmpeg configured with
+  Licence   : GPL-3.0 (these are the "-gpl" builds - ffmpeg configured with
               --enable-gpl, which is what makes libx265 usable)
 
-  (These two values are the ONLY restatement of the ffmpeg pin in the repository —
+  (These two values are the ONLY restatement of the ffmpeg pin in the repository -
   everything else parses it from the Dockerfile's FFMPEG_* ARGs. They have to be
   written out here because this file is the source offer that travels INSIDE the
   image and inside every release tarball, where no Dockerfile is available to point
   at. `make check` runs scripts/check-pins.sh, which fails if these drift from the
-  Dockerfile — so a pin bump cannot silently leave the licence record naming a
+  Dockerfile - so a pin bump cannot silently leave the licence record naming a
   different build.)
 
   Corresponding source: FFmpeg's own source is at https://github.com/FFmpeg/FFmpeg

@@ -16,20 +16,20 @@ import (
 //
 // The defect being fixed is a SILENT one, and that shapes these tests. The old schema
 // was a bare `CREATE TABLE IF NOT EXISTS jobs (...)` with no version stamp, so adding a
-// column to it is a no-op against any database that already exists — the table name
+// column to it is a no-op against any database that already exists - the table name
 // matches, the shape does not, and nobody is told. A test that only ever opens a FRESH
 // database would pass vacuously against exactly that bug: a fresh file gets the new
 // columns either way, because the CREATE TABLE names them.
 //
 // So the load-bearing test here (TestMigrate_V0DatabaseOnDiskGainsTheOutcomeColumns)
-// seeds a REAL pre-migration database — the literal v0 DDL, with rows in it — and
+// seeds a REAL pre-migration database - the literal v0 DDL, with rows in it - and
 // proves that opening it with this build migrates it in place and keeps every row. That
 // is the only test that would have caught the bug.
 
 // v0Schema is the schema EXACTLY as it shipped in TRANSCODE-5, before versioning
 // existed. Frozen here on purpose: it is the shape of every jobs.db in the world at the
 // moment this phase lands, and a test that "migrates" from a schema nobody ever ran is
-// proving nothing. Do not update it when the schema changes — that is the point of it.
+// proving nothing. Do not update it when the schema changes - that is the point of it.
 const v0Schema = `
 CREATE TABLE IF NOT EXISTS jobs (
 	path        TEXT NOT NULL,
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 `
 
-// seedV0 writes a database at path carrying the v0 schema, the v0 user_version (0 — the
+// seedV0 writes a database at path carrying the v0 schema, the v0 user_version (0 - the
 // default, never stamped) and some rows, then closes it. This is a real on-disk legacy
 // database, not a mock of one.
 func seedV0(t *testing.T, path string) {
@@ -82,10 +82,10 @@ func seedV0(t *testing.T, path string) {
 		t.Fatalf("read seeded user_version: %v", err)
 	}
 	if ver != 0 {
-		t.Fatalf("seeded database is at version %d, want 0 — it is not a v0 database", ver)
+		t.Fatalf("seeded database is at version %d, want 0 - it is not a v0 database", ver)
 	}
 	if hasColumn(t, db, "reason") {
-		t.Fatal("seeded v0 database already has a `reason` column — the fixture is wrong")
+		t.Fatal("seeded v0 database already has a `reason` column - the fixture is wrong")
 	}
 }
 
@@ -127,8 +127,8 @@ func userVersion(t *testing.T, path string) int {
 	return v
 }
 
-// THE test for this phase. An EXISTING on-disk database — the pre-versioning schema,
-// with real rows in it — must actually gain the new columns when this build opens it,
+// THE test for this phase. An EXISTING on-disk database - the pre-versioning schema,
+// with real rows in it - must actually gain the new columns when this build opens it,
 // and must not lose a single row doing so.
 //
 // A fresh-schema test would pass even with a no-op migration, which is precisely the
@@ -139,7 +139,7 @@ func TestMigrate_V0DatabaseOnDiskGainsTheOutcomeColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.db")
 	seedV0(t, path)
 
-	// Open with the real production path — this is what an upgraded install does.
+	// Open with the real production path - this is what an upgraded install does.
 	s, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open on a v0 database must migrate it, not fail: %v", err)
@@ -151,7 +151,7 @@ func TestMigrate_V0DatabaseOnDiskGainsTheOutcomeColumns(t *testing.T) {
 		t.Errorf("user_version after migration = %d, want %d", got, want)
 	}
 
-	// 2. Every outcome column actually exists — asked of SQLite, not assumed.
+	// 2. Every outcome column actually exists - asked of SQLite, not assumed.
 	for _, col := range headColumns {
 		if !hasColumn(t, s.db, col) {
 			t.Errorf("migrated database is missing column %q - the migration was a silent no-op", col)
@@ -178,7 +178,7 @@ func TestMigrate_V0DatabaseOnDiskGainsTheOutcomeColumns(t *testing.T) {
 		t.Errorf("pre-migration done row mangled: %+v", j)
 	}
 
-	// 4. And the pre-existing rows read as NOT RECORDED — nil, not a fabricated zero.
+	// 4. And the pre-existing rows read as NOT RECORDED - nil, not a fabricated zero.
 	// This is the fail-safe from the roadmap: a row written before the columns existed
 	// has no fidelity data, and inventing a 0 for it would be inventing evidence about
 	// a swap nobody measured.
@@ -194,7 +194,7 @@ func TestMigrate_V0DatabaseOnDiskGainsTheOutcomeColumns(t *testing.T) {
 		}
 	}
 
-	// 5. And the migrated database is WRITABLE through the new columns — the migration
+	// 5. And the migrated database is WRITABLE through the new columns - the migration
 	// is not merely cosmetic. (Without the ALTER this would fail with "no such column",
 	// which is exactly how the silent-no-op bug surfaces on a live install: not at
 	// startup, but later, on a query.)
@@ -238,7 +238,7 @@ func TestMigrate_IsIdempotent(t *testing.T) {
 			t.Fatalf("List #%d: %v", i, err)
 		}
 		if len(rows) != 4 {
-			t.Fatalf("Open #%d: row count = %d, want 4 — a re-run of the migration is destroying data", i, len(rows))
+			t.Fatalf("Open #%d: row count = %d, want 4 - a re-run of the migration is destroying data", i, len(rows))
 		}
 		if got, want := userVersion(t, path), schemaVersion(); got != want {
 			t.Fatalf("Open #%d: user_version = %d, want %d", i, got, want)
@@ -254,7 +254,7 @@ func TestMigrate_IsIdempotent(t *testing.T) {
 //
 // This is what the version re-read INSIDE the transaction buys. migrate() reads
 // user_version before it takes the write lock, so between that read and the lock the
-// step may already have run — and then our ALTER would die on "duplicate column name",
+// step may already have run - and then our ALTER would die on "duplicate column name",
 // turning a benign race into a startup failure. Re-reading under the lock makes
 // check-and-apply atomic, so losing the race just means the work is already done.
 //
@@ -290,11 +290,11 @@ func TestApplyMigration_IsANoOpWhenAlreadyApplied(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	if len(rows) != 4 {
-		t.Errorf("row count = %d, want 4 — a re-applied migration disturbed the data", len(rows))
+		t.Errorf("row count = %d, want 4 - a re-applied migration disturbed the data", len(rows))
 	}
 }
 
-// A fresh database gets the full schema and the version stamp in one go — the other
+// A fresh database gets the full schema and the version stamp in one go - the other
 // half of the "v1 must be a no-op on a legacy database AND a real create on a new one"
 // contract.
 func TestMigrate_FreshDatabaseIsStampedAndComplete(t *testing.T) {
@@ -362,7 +362,7 @@ func TestMigrate_RefusesADatabaseFromTheFuture(t *testing.T) {
 	}
 }
 
-// A migration that fails must leave the version UNCHANGED — the version and the shape
+// A migration that fails must leave the version UNCHANGED - the version and the shape
 // move together or not at all. Otherwise a database claims a schema it does not have,
 // which is the one way a versioned schema can still lie to you.
 func TestApplyMigration_FailureLeavesVersionUnchanged(t *testing.T) {
@@ -382,7 +382,7 @@ func TestApplyMigration_FailureLeavesVersionUnchanged(t *testing.T) {
 		t.Fatalf("read user_version: %v", err)
 	}
 	if v != 0 {
-		t.Errorf("user_version = %d after a FAILED migration, want 0 — the stamp escaped its transaction", v)
+		t.Errorf("user_version = %d after a FAILED migration, want 0 - the stamp escaped its transaction", v)
 	}
 }
 

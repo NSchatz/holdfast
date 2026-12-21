@@ -137,7 +137,7 @@ func (c FailureClass) Class() FailureClass {
 // Final reports whether c is the class whose verdict no re-attempt can change.
 func (c FailureClass) Final() bool { return c.Class() == FailureDeterministic }
 
-// Outcome is the durable PROOF of a terminal job's result — the facts the engine
+// Outcome is the durable PROOF of a terminal job's result - the facts the engine
 // computed while deciding whether a swap was safe (TRANSCODE-13). Before this phase
 // every one of them was computed and then thrown away, which is precisely why the
 // ledger could not show fidelity, why a "reclaimed" total reset to zero on every
@@ -147,7 +147,7 @@ func (c FailureClass) Final() bool { return c.Class() == FailureDeterministic }
 // for one reason: 0 is a legal value for all of them, so a plain zero cannot mean
 // "nobody measured this". A VMAF of 0.0 is a destroyed frame, not a missing
 // measurement. nil means NOT RECORDED, and a reader (the API, a client) is required to
-// render it as such — never as 0, never as a fabricated score. The string fields use
+// render it as such - never as 0, never as a fabricated score. The string fields use
 // "" for the same purpose, unambiguously: an empty reason/encoder/model carries no
 // meaning of its own.
 type Outcome struct {
@@ -155,7 +155,7 @@ type Outcome struct {
 	// encode error, or the gate that rejected the output), and where that verdict is
 	// FINAL it says so in front of that text rather than instead of it: an operator
 	// reading the row learns both that it will not be tried again and what rejected it,
-	// without going to the logs. For Skipped it is the name of the GUARD that fired — a
+	// without going to the logs. For Skipped it is the name of the GUARD that fired - a
 	// stable token from internal/engine, not prose, so a UI can key off it. Done needs
 	// no excuse and leaves it "".
 	Reason string
@@ -172,7 +172,7 @@ type Outcome struct {
 	FailureClass FailureClass
 
 	// Encoder is the encoder key (cpu / svtav1 / nvenc / …) the job actually ran, set
-	// on every row that reached the encoder at all — a failure is as worth attributing
+	// on every row that reached the encoder at all - a failure is as worth attributing
 	// to its encoder as a success is.
 	Encoder string
 
@@ -975,7 +975,7 @@ type Store interface {
 	// fail_count (retry accounting); Done/Skipped do not.
 	//
 	// o is the proof of that outcome (TRANSCODE-13); nil records none. Finish always
-	// writes the FULL outcome column set, so a nil o — or a nil field within it —
+	// writes the FULL outcome column set, so a nil o - or a nil field within it -
 	// CLEARS the corresponding column. That is deliberate: a row's proof must always
 	// describe its CURRENT status. A file that failed (reason recorded), was retried,
 	// and then succeeded must not sit in the ledger as "done" with the old failure's
@@ -1070,14 +1070,14 @@ type Store interface {
 	Aggregates(ctx context.Context) Aggregates
 
 	// RecordSkip persists a Skipped row carrying reason for a guard that fires BEFORE
-	// Claim — today only the hardlink guard, whose decision must stay unclaimed (it
+	// Claim - today only the hardlink guard, whose decision must stay unclaimed (it
 	// never enters the encode pipeline) yet must still be visible as a skip in the history
 	// (TRANSCODE-14: "which guard fired"). It INSERTs a fresh skipped row, or converts
 	// a pending row; it deliberately does NOT overwrite a row that already carries a
 	// terminal outcome (done/failed/another skip), so a real proof is never clobbered
 	// by a mutable guard. Reports changed=true only when it actually inserted/converted
 	// a row (not on the idempotent re-run where the skipped row already exists), so a
-	// caller emits an event — and a metrics/notify observer counts the skip — exactly
+	// caller emits an event - and a metrics/notify observer counts the skip - exactly
 	// once, not once per scan.
 	//
 	// by is the library profile that decided the skip, recorded on the row for the same

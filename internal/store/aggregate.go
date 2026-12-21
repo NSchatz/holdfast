@@ -19,7 +19,7 @@ import (
 // WHY ONLY COUNT / MIN / AVG / MAX. A distributional figure wants a median or a
 // percentile, and SQLite's median() and percentile() are gated on version 3.51.0 AND a
 // build compiled with -DSQLITE_ENABLE_PERCENTILE (or a loadable extension before that)
-// — see https://www.sqlite.org/lang_aggfunc.html. Naming one would produce a query that
+// - see https://www.sqlite.org/lang_aggfunc.html. Naming one would produce a query that
 // resolves on whatever build the author happened to have and fails at RUNTIME, on a
 // user's image, inside the one surface whose job is to be trustworthy. The low/mean/high
 // triple answers "what is the spread" with functions every SQLite build has, and
@@ -77,7 +77,7 @@ func (s *SQLite) outcomeCounts(ctx context.Context) Breakdown {
 }
 
 // skipsByGuard breaks every skipped row in the table down by the guard token that
-// skipped it (internal/engine's Skip* constants — a closed vocabulary the API already
+// skipped it (internal/engine's Skip* constants - a closed vocabulary the API already
 // ships per row as `reason`).
 //
 // A skipped row with no recorded reason is EXCLUDED and counted, not filed under an
@@ -97,7 +97,7 @@ func (s *SQLite) skipsByGuard(ctx context.Context) Breakdown {
 	return b
 }
 
-// sizeRatio is the spread of output_bytes / source_bytes over done rows — 0.35 meaning
+// sizeRatio is the spread of output_bytes / source_bytes over done rows - 0.35 meaning
 // "the replacement is 35% of the original".
 //
 // A done row is excluded when it recorded no size pair at all (every row written before
@@ -191,7 +191,7 @@ func (s *SQLite) encodeDuration(ctx context.Context) Spread {
 }
 
 // vmafSpread is the spread of one pooled VMAF statistic over done rows. col is one of
-// the two VMAF columns — a package-internal constant, never a caller's string.
+// the two VMAF columns - a package-internal constant, never a caller's string.
 //
 // A done row with no score (the VMAF gate disabled, or a row older than the outcome
 // columns) is EXCLUDED and counted. It must never be read as 0: a VMAF of 0.0 is a
@@ -210,7 +210,7 @@ func (s *SQLite) vmafSpread(ctx context.Context, col string) Spread {
 // The subquery is what makes the two counts mean different things in one pass:
 // COUNT(v) counts the rows that produced a value, COUNT(*) counts every matching row,
 // and the difference is the exclusion count the criteria require. MIN/AVG/MAX over an
-// all-NULL column return NULL, which becomes nil pointers — "no data", never a zero.
+// all-NULL column return NULL, which becomes nil pointers - "no data", never a zero.
 //
 // expr and the status are package constants, never caller input; the status is bound as
 // a parameter anyway.

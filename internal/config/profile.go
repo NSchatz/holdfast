@@ -617,17 +617,17 @@ func (p Profile) warnings(root string) []string {
 	// warns below). Staying silent about the dangerous one while nagging about the safer
 	// one would be exactly backwards.
 	if !p.VmafGate() {
-		return []string{where + "vmaf_enable is false — there is NO perceptual gate. The structural checks " +
+		return []string{where + "vmaf_enable is false - there is NO perceptual gate. The structural checks " +
 			"(codec, duration/packet parity, size, stream counts, decode-integrity) all pass on an " +
 			"encode that decodes perfectly and looks terrible, and the source is then deleted. This is " +
 			"the weakest setting available; prefer lowering min_vmaf/vmaf_min_pool over disabling the gate."}
 	}
 	var w []string
 	if p.VmafMinPool <= 0 {
-		w = append(w, where+"vmaf_min_pool is 0 — the worst-frame floor is DISABLED, leaving the pooled "+
+		w = append(w, where+"vmaf_min_pool is 0 - the worst-frame floor is DISABLED, leaving the pooled "+
 			"harmonic mean as the only VMAF gate. A mean hides local damage: ~1% of frames can collapse "+
 			"to VMAF ~35 while the mean still clears min_vmaf, and the source is then deleted. "+
-			"If honest encodes are being rejected, LOWER the floor (e.g. 45) rather than setting it to 0 — "+
+			"If honest encodes are being rejected, LOWER the floor (e.g. 45) rather than setting it to 0 - "+
 			"a lower floor still bounds local damage; 0 bounds nothing.")
 	}
 	if p.VmafMinChroma <= 0 {
@@ -639,7 +639,7 @@ func (p Profile) warnings(root string) []string {
 			"a lower floor still bounds chroma damage; 0 bounds nothing.")
 	}
 	if p.VmafSubsample > 1 {
-		w = append(w, fmt.Sprintf("%svmaf_subsample is %d — VMAF measures only every %dth frame, so the "+
+		w = append(w, fmt.Sprintf("%svmaf_subsample is %d - VMAF measures only every %dth frame, so the "+
 			"vmaf_min_pool and vmaf_min_chroma worst-frame floors are a SAMPLE, not a guarantee: a "+
 			"damaged frame that is never sampled is never seen. Use vmaf_subsample: 1 on content you "+
 			"cannot re-acquire.",

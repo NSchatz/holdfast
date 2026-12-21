@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// tools fails loud (never skips) if ffmpeg is missing — a skip here would be a
+// tools fails loud (never skips) if ffmpeg is missing - a skip here would be a
 // false green for the capability-detection proof, mirroring the engine package's
 // own fixture-suite discipline.
 func tools(t *testing.T) (ffmpeg, ffprobe string) {
@@ -22,7 +22,7 @@ func tools(t *testing.T) (ffmpeg, ffprobe string) {
 	}
 	for _, b := range []string{ffmpeg, ffprobe} {
 		if _, err := exec.LookPath(b); err != nil {
-			t.Fatalf("::error:: %q not found — the capability-detection proof requires real ffmpeg+ffprobe: %v", b, err)
+			t.Fatalf("::error:: %q not found - the capability-detection proof requires real ffmpeg+ffprobe: %v", b, err)
 		}
 	}
 	return ffmpeg, ffprobe
@@ -115,7 +115,7 @@ func TestAvailable_CPURealEncoderIsTrue(t *testing.T) {
 		t.Fatal("Lookup(cpu) failed")
 	}
 	if c := Available(context.Background(), ffmpeg, ffprobe, spec, standIn(ffmpeg)); !c.EightBit || !c.TenBit {
-		t.Errorf("Available(cpu/libx265) = %+v, want usable at 8 and 10 bits — libx265 always works", c)
+		t.Errorf("Available(cpu/libx265) = %+v, want usable at 8 and 10 bits - libx265 always works", c)
 	}
 }
 
@@ -128,12 +128,12 @@ func TestAvailable_SVTAV1RealEncoderIsTrue(t *testing.T) {
 		t.Fatal("Lookup(svtav1) failed")
 	}
 	if c := Available(context.Background(), ffmpeg, ffprobe, spec, standIn(ffmpeg)); !c.EightBit || !c.TenBit {
-		t.Errorf("Available(svtav1/libsvtav1) = %+v, want usable at 8 and 10 bits — libsvtav1 runs on CPU", c)
+		t.Errorf("Available(svtav1/libsvtav1) = %+v, want usable at 8 and 10 bits - libsvtav1 runs on CPU", c)
 	}
 }
 
 // TestAvailable_BogusCodecIsFalse proves Available says no for a codec name
-// ffmpeg has never heard of — the base case a naive exit-code check would also
+// ffmpeg has never heard of - the base case a naive exit-code check would also
 // catch, kept here as the negative control for the two real-encoder positives
 // above.
 func TestAvailable_BogusCodecIsFalse(t *testing.T) {

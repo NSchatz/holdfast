@@ -67,7 +67,7 @@ var uriPathEscaper = strings.NewReplacer("%", "%25", "#", "%23", "?", "%3F")
 //
 // db.SetMaxOpenConns(1) is the key line: it serializes every access to the
 // database through a single connection, which is what actually prevents "database
-// is locked" errors under concurrent workers — WAL allows concurrent readers, but
+// is locked" errors under concurrent workers - WAL allows concurrent readers, but
 // with only ever one open connection there is never a second connection to
 // contend with in the first place, so every Claim/Advance/Finish call is
 // naturally atomic without needing an explicit transaction.
@@ -83,7 +83,7 @@ func Open(path string) (*SQLite, error) {
 	// database is never corrupted), it only relaxes the guarantee that the very
 	// latest commit(s) survive an OS-level power loss immediately after they
 	// return. The job store is a resumability/dedup aid, not the safety invariant
-	// itself (that's the atomic rename in internal/engine) — losing the last
+	// itself (that's the atomic rename in internal/engine) - losing the last
 	// in-flight job's state on a hard power-cut just means it's reprocessed next
 	// run, which is always safe. Default (FULL) fsyncs every single commit, which
 	// under concurrent workers serializes on disk latency badly enough to make the
@@ -111,7 +111,7 @@ func Open(path string) (*SQLite, error) {
 // through the current schema must have the current schema. A READER is the opposite
 // case, and `holdfast export` is the reader this exists for. An export that opened the
 // store the daemon's way would silently upgrade the operator's ledger as a side effect
-// of reading it — and migrate() then REFUSES that file to the older holdfast that wrote
+// of reading it - and migrate() then REFUSES that file to the older holdfast that wrote
 // it, because its user_version is ahead of that build. So the one command whose whole
 // job is to preserve the record would be the command that made the record unreadable to
 // the daemon still running against it.
@@ -120,7 +120,7 @@ func Open(path string) (*SQLite, error) {
 //
 //   - mode=ro makes it a physical property of the handle rather than a promise about
 //     the code above it: SQLite itself refuses every write, so no future caller can
-//     quietly reintroduce one. Nothing is created either — a path that does not exist
+//     quietly reintroduce one. Nothing is created either - a path that does not exist
 //     is an error, never a fresh empty database.
 //   - requireCurrentSchema refuses a version mismatch in BOTH directions instead of
 //     repairing one. Ahead of this build was already a refusal (migrate's rule, for the
@@ -131,8 +131,8 @@ func Open(path string) (*SQLite, error) {
 //     serve` once, which is the path that has always owned the schema.
 //
 // SQLite may still create its own -wal/-shm sidecars beside the database while reading
-// one in WAL mode, as any reader does; the database file itself — its rows, its schema
-// and its version — is left exactly as it was found.
+// one in WAL mode, as any reader does; the database file itself - its rows, its schema
+// and its version - is left exactly as it was found.
 func OpenReadOnly(path string) (*SQLite, error) {
 	db, err := openReadOnlyDB(path)
 	if err != nil {
@@ -185,7 +185,7 @@ func OpenSnapshot(path string) (*SQLite, error) {
 // package gets mode=ro whatever it then decides about the schema it is looking at.
 func openReadOnlyDB(path string) (*sql.DB, error) {
 	// No MkdirAll and no create: a read that finds nothing to read says so. The
-	// pragmas are deliberately not Open's — journal_mode and synchronous are writes to
+	// pragmas are deliberately not Open's - journal_mode and synchronous are writes to
 	// the header, and a reader has no business setting either. query_only is belt and
 	// braces beside mode=ro, and it costs nothing.
 	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)", uriPath(path))
@@ -197,7 +197,7 @@ func openReadOnlyDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// New wraps an already-open *sql.DB (test seam — e.g. an in-memory database) and
+// New wraps an already-open *sql.DB (test seam - e.g. an in-memory database) and
 // migrates the schema up to date. The caller is responsible for any connection-limit
 // pragmas it wants (Open sets MaxOpenConns(1); New leaves db as given).
 func New(db *sql.DB) (*SQLite, error) {
@@ -213,12 +213,12 @@ func New(db *sql.DB) (*SQLite, error) {
 // Close releases the underlying database handle.
 func (s *SQLite) Close() error { return s.db.Close() }
 
-// now is a seam for tests; production always uses time.Now — the no-Date rule
+// now is a seam for tests; production always uses time.Now - the no-Date rule
 // applies to workflow scripts, not normal Go program code.
 var now = func() int64 { return time.Now().Unix() }
 
 // RecoverStale resets any job left in an active state back to pending. Call once
-// at startup before any scan — an active row is only ever left behind by a worker
+// at startup before any scan - an active row is only ever left behind by a worker
 // that crashed or was killed mid-job; the source file itself was never touched
 // (the swap is the only mutation and runs strictly after verify).
 func (s *SQLite) RecoverStale(ctx context.Context) (int, error) {
@@ -240,7 +240,7 @@ func (s *SQLite) RecoverStale(ctx context.Context) (int, error) {
 // explicit transaction: MaxOpenConns(1) guarantees there is only ever one
 // connection to the database, but database/sql can still interleave separate
 // pooled Query/Exec calls from different goroutines onto that one connection
-// between a plain SELECT and a follow-up INSERT/UPDATE — without a transaction two
+// between a plain SELECT and a follow-up INSERT/UPDATE - without a transaction two
 // concurrent Claim calls on the SAME fresh key can both observe "no row" and both
 // attempt to INSERT (one wins, one gets a UNIQUE-constraint error; worse, on an
 // existing row both could observe "pending" and both attempt to UPDATE, which
@@ -354,19 +354,19 @@ func (s *SQLite) Claim(ctx context.Context, path, fingerprint, worker string, ma
 	case st == Pending:
 		// fall through to claim
 	default:
-		// Unrecognized status: fail safe — do not claim.
+		// Unrecognized status: fail safe - do not claim.
 		return false, fmt.Errorf("store: claim: unrecognized status %q for %s", status, path)
 	}
 
 	// Claiming BEGINS A NEW ATTEMPT, so it clears the outcome columns. Only a retry of
 	// a Failed row can reach here with an outcome already on it, and that outcome
-	// describes the PREVIOUS attempt — an encode that was rejected and whose temp was
+	// describes the PREVIOUS attempt - an encode that was rejected and whose temp was
 	// deleted. Leaving it in place would mean a job sitting in probing/encoding/
 	// verifying (for hours) still carrying the failed attempt's reason and, worse, its
 	// VMAF score: /api/queue projects the same columns as /api/history, so an in-flight
 	// file would be served with a fidelity number belonging to an encode that no longer
 	// exists. A fabricated score is exactly what this schema exists to prevent, and the
-	// rule in Finish's doc — a row's proof always describes its CURRENT status — has to
+	// rule in Finish's doc - a row's proof always describes its CURRENT status - has to
 	// hold on the way IN as well as on the way out.
 	//
 	// The failure class is cleared with the rest of them, and note what that means: the
@@ -1139,7 +1139,7 @@ func (s *SQLite) Delete(ctx context.Context, path, fingerprint string) error {
 	return nil
 }
 
-// List is documented on the Store interface. It builds a parameterized query — the
+// List is documented on the Store interface. It builds a parameterized query - the
 // status filter is expanded to a placeholder list so a Status value can never be
 // interpolated into SQL text (the values are a closed internal vocabulary anyway,
 // but parameterizing keeps the read injection-proof by construction).
@@ -1371,7 +1371,7 @@ func (s *SQLite) DropRetained(ctx context.Context, sourcePath string) error {
 // row it converts to skipped (1 row); on a row that is already skipped/done/failed
 // the DO UPDATE's WHERE excludes it and nothing changes (0 rows). RowsAffected is
 // therefore exactly "did this call newly record the skip", which the caller uses to
-// emit — and count — the skip once, not once per scan. The outcome columns are
+// emit - and count - the skip once, not once per scan. The outcome columns are
 // cleared so a converted row carries no stale proof (the same discipline as Claim).
 //
 // The library profile and the encode profile are the ONLY outcome columns this write

@@ -2,15 +2,15 @@
 # Assert that every cross-file pin actually agrees. Part of `make check`.
 #
 # This branch was refuted four times for one failure: a value restated in several files
-# and kept in step by a COMMENT. It always looks fine — each file is internally
-# consistent, every checksum verifies, CI is green — while the thing the value describes
+# and kept in step by a COMMENT. It always looks fine - each file is internally
+# consistent, every checksum verifies, CI is green - while the thing the value describes
 # has silently detached from the thing that was proven. Prose cannot enforce an
 # invariant. So where a value genuinely MUST appear twice, the agreement is checked here
 # and the drift is loud.
 #
 # Where a value need NOT appear twice, it does not: the ffmpeg pin lives in the
 # Dockerfile's ARGs and scripts/install-ffmpeg.sh PARSES it. NOTICE is the exception that
-# forces this script to exist — it must literally name the ffmpeg build it ships, because
+# forces this script to exist - it must literally name the ffmpeg build it ships, because
 # it is the GPL corresponding-source record that travels inside the image and inside
 # every release tarball. It cannot point at a Dockerfile the user does not have.
 set -euo pipefail
@@ -88,7 +88,7 @@ no_version="$(sed -n 's/^ *Version *: *\(.*[^ ]\) *$/\1/p'  "$here/NOTICE" | hea
 if [ "$no_build" = "$df_build" ] && [ "$no_version" = "$df_version" ]; then
   note "ok: NOTICE names the ffmpeg the Dockerfile pins ($df_version, $df_build)"
 else
-  bad "NOTICE does not match the Dockerfile's ffmpeg pin — the image would redistribute GPL binaries whose source offer names a different build.
+  bad "NOTICE does not match the Dockerfile's ffmpeg pin - the image would redistribute GPL binaries whose source offer names a different build.
        Dockerfile: build=$df_build version=$df_version
        NOTICE:     build=$no_build version=$no_version"
 fi
@@ -265,7 +265,7 @@ fi
 # first tag because none of these surfaces can be redirected afterwards: Go has no
 # module-path rename primitive, nothing rewrites a container-image reference in a user's
 # compose file, and a renamed Prometheus metric silently breaks every dashboard built on
-# it. So a MISSED rename must fail LOUD here rather than ship — a half-renamed metric or
+# it. So a MISSED rename must fail LOUD here rather than ship - a half-renamed metric or
 # env var is not cosmetic, it is a permanent, unfixable break for whoever adopts it first.
 #
 # Scope is deliberately narrow: IDENTIFIERS only. Prose is NOT matched, because "transcode"
@@ -275,10 +275,10 @@ fi
 # Hyphen = history, underscore = identifier. Only the underscore forms are a bug.
 #
 # The allowlist is line-level, never file-level, and git applies it (`--and --not -e`) rather
-# than this script post-processing git grep's `path:lineno:content` output — which was tried
+# than this script post-processing git grep's `path:lineno:content` output - which was tried
 # twice and was a file-level exemption by accident both times (a PATH containing the allow
 # term exempted every line in the file). A line may name a banned identifier only to PROHIBIT
-# it — the rule in docs/development.md has to quote what it forbids — and must carry this marker, which
+# it - the rule in docs/development.md has to quote what it forbids - and must carry this marker, which
 # keeps every exemption greppable. Exactly one line in the repo does.
 allow='rename-guard-allow'
 
@@ -286,13 +286,13 @@ allow='rename-guard-allow'
 # no exemption to scan itself. `-a` is load-bearing and `-I` must not come back: they are
 # opposites (`-I` SKIPS binary files, `-a` searches them), and with `-I` this check went green
 # over a tracked 18MB binary carrying the old auth-token env var. git's exit status is checked,
-# not swallowed — grep exits 0=found, 1=none, >1=error, and an error must be RED (`fatal:
+# not swallowed - grep exits 0=found, 1=none, >1=error, and an error must be RED (`fatal:
 # detected dubious ownership` is routine in containerised CI, and swallowing it turned this
 # guard into a no-op that printed "ok").
 env_ns='TRANSCODE''_'                        # the old env prefix        (composed)
 met_ns='transcode''_'                        # the old metric namespace  (composed)
 old_mod='github\.com/NSchatz/transcode'      # regex: the backslash means this line is not its own match
-old_img='ghcr\.io/[Nn][Ss]chatz/transcode'   # ditto — the old image ref, equally unredirectable
+old_img='ghcr\.io/[Nn][Ss]chatz/transcode'   # ditto - the old image ref, equally unredirectable
 pat="${env_ns}|${met_ns}|${old_mod}|${old_img}"
 
 # BOTH the worktree and the index are scanned; a hit in either is a leak. `git grep` with no
@@ -300,7 +300,7 @@ pat="${env_ns}|${met_ns}|${old_mod}|${old_img}"
 # disk, and a worktree-only scan prints "ok" over an identifier that is about to ship. The
 # worktree pass catches what you are about to stage; the --cached pass catches what you
 # already staged. Neither alone is the thing that gets committed.
-scan() {  # <extra-git-grep-args…> — prints matches, returns git's own exit status
+scan() {  # <extra-git-grep-args…> - prints matches, returns git's own exit status
   git -C "$here" grep -naE "$@" -e "$pat" --and --not -e "$allow" -- . 2>&1
 }
 set +e
@@ -310,14 +310,14 @@ set -e
 if [ "$rc_wt" -gt 1 ] || [ "$rc_idx" -gt 1 ]; then
   # Do NOT fall through to the "ok" note: a check that could not run has not passed, and
   # printing an attestation beside its own error is how a gate comes to be believed.
-  bad "git grep could not run (worktree exit $rc_wt, index exit $rc_idx) — the rename guard did NOT execute. Refusing to report green.
+  bad "git grep could not run (worktree exit $rc_wt, index exit $rc_idx) - the rename guard did NOT execute. Refusing to report green.
 $(printf '%s\n%s\n' "$wt" "$idx" | sed 's/^/       /')"
 else
   leaks="$(printf '%s\n%s\n' "$wt" "$idx" | grep -v '^$' | sort -u || true)"
   if [ -z "$leaks" ]; then
     note "ok: no pre-rename identifier survives, in the worktree OR the index"
   else
-    bad "pre-rename identifier(s) survived the holdfast rename — these CANNOT be redirected after the first tag:
+    bad "pre-rename identifier(s) survived the holdfast rename - these CANNOT be redirected after the first tag:
 $(printf '%s\n' "$leaks" | sed 's/^/       /')"
   fi
 fi
@@ -1315,6 +1315,41 @@ fi
 
 if [ "$ui_bad" -eq 0 ]; then
   note "ok: the web UI is built on Node $ui_node (web/.node-version, and the Dockerfile's node:$ui_from_tag stage) with ${ui_pm%%+*} pinned by sha512, all $ui_dep_count packages in web/package.json are exact versions under a committed lockfile, and NOTICE names svelte $ui_svelte"
+fi
+
+# --- 13. Plain hyphens only: no en or em dash in a tracked file ----------------------
+# CLAUDE.md's style rule, "Plain hyphens only, no en or em dashes", held by a check rather
+# than by a sentence: a clause break is " - " and a range is "1-5". The two characters are
+# COMPOSED from their UTF-8 bytes, so this file does not contain what it bans, and matched
+# as fixed bytes (`-F`, LC_ALL=C), so the check needs no PCRE build of git.
+#
+# The allowlist is two whole files, by pathspec, and nothing else: LICENSE and NOTICE hold
+# licence and copyright text that must stay exactly as its upstream wrote it. A test that
+# needs a dash as INPUT writes it as a Go escape (\u2014), which keeps the source plain.
+#
+# Like section 4, BOTH the worktree and the index are scanned, with `-a` (binary files too),
+# and git's own exit status is checked: grep exits 0=found, 1=none, >1=error, and an error
+# is RED, never a silent "ok".
+en_dash="$(printf '\342\200\223')"   # U+2013, composed
+em_dash="$(printf '\342\200\224')"   # U+2014, composed
+dash_scan() {  # <extra-git-grep-args...> - prints matches, returns git's own exit status
+  LC_ALL=C git -C "$here" grep -naF "$@" -e "$en_dash" -e "$em_dash" -- . ':(exclude)LICENSE' ':(exclude)NOTICE' 2>&1
+}
+set +e
+dash_wt="$(dash_scan)";            rc_dash_wt=$?
+dash_idx="$(dash_scan --cached)";  rc_dash_idx=$?
+set -e
+if [ "$rc_dash_wt" -gt 1 ] || [ "$rc_dash_idx" -gt 1 ]; then
+  bad "git grep could not run (worktree exit $rc_dash_wt, index exit $rc_dash_idx) - the plain-hyphen check did NOT execute. Refusing to report green.
+$(printf '%s\n%s\n' "$dash_wt" "$dash_idx" | sed 's/^/       /')"
+else
+  dashes="$(printf '%s\n%s\n' "$dash_wt" "$dash_idx" | grep -v '^$' | sort -u || true)"
+  if [ -z "$dashes" ]; then
+    note "ok: no tracked file but LICENSE and NOTICE carries an en or em dash, in the worktree OR the index"
+  else
+    bad "EN OR EM DASH in a tracked file - plain hyphens only (CLAUDE.md): write \" - \" for a clause break and \"1-5\" for a range, or a Go escape (\\u2014) where a test needs the character as input:
+$(printf '%s\n' "$dashes" | head -20 | sed 's/^/       /')"
+  fi
 fi
 
 [ "$fail" -eq 0 ] || exit 1

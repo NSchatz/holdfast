@@ -1,16 +1,16 @@
-# holdfast — example configuration (config-as-code).
+# holdfast - example configuration (config-as-code).
 #
 # Copy to config.yaml (gitignored) and edit. Validate it any time with:
 #   holdfast validate --config config.yaml
 #
 # Every knob below has a sensible default and may be omitted. Any value can be
 # overridden by an environment variable named HOLDFAST_<KEY> (e.g. HOLDFAST_CRF=20,
-# HOLDFAST_LOG_LEVEL=debug) — env wins over the file. An unknown key here is a hard
+# HOLDFAST_LOG_LEVEL=debug) - env wins over the file. An unknown key here is a hard
 # error (typo protection).
 #
 # Running in a container? Three keys change: library_roots and state_dir become the
 # paths you MOUNTED, and server_addr must be 0.0.0.0 (127.0.0.1 inside a container
-# namespace is unreachable from the host — publish the port on loopback instead).
+# namespace is unreachable from the host - publish the port on loopback instead).
 # See docs/docker.md.
 
 # Directory trees to scan and re-encode files under. This is the ONLY place holdfast
@@ -293,7 +293,7 @@ dry_run: false
 #                         # and the row records which mode ran).
 
 # --- codec / quality: the codec matrix (TRANSCODE-6) ---
-# encoder: cpu           # cpu (libx265/hevc) is the ARCHIVAL DEFAULT — best
+# encoder: cpu           # cpu (libx265/hevc) is the ARCHIVAL DEFAULT - best
 #                         # quality-per-bit, always available, no external device.
 #                         # Everything else is opt-in, for draining a backlog
 #                         # faster at a lower quality-per-bit:
@@ -332,10 +332,10 @@ dry_run: false
 #                         # CAPABILITY CHECK: at `run` startup the configured
 #                         # encoder is actually exercised against a tiny real clip,
 #                         # at 8 and at 10 bits, through the command line a job
-#                         # runs (not just an exit-code check — a hardware encoder can
+#                         # runs (not just an exit-code check - a hardware encoder can
 #                         # exit 0 while writing nothing when no device is
 #                         # present). If it's not available in this ffmpeg build /
-#                         # on this host, `run` FAILS LOUD and exits non-zero —
+#                         # on this host, `run` FAILS LOUD and exits non-zero -
 #                         # it never silently falls back to cpu.
 #                         #
 #                         # Whichever encoder produces the output, it is verified
@@ -343,7 +343,7 @@ dry_run: false
 #                         # codec, duration/packet parity, strictly-smaller,
 #                         # stream-count parity, full decode-integrity, and VMAF.
 #                         # A hardware/av1 encode that fails any gate is rejected
-#                         # and the source is kept — no encoder is special-cased.
+#                         # and the source is kept - no encoder is special-cased.
 # hw_fallback: skip      # what a job does where its hardware encoder (the one
 #                         # named, or every one `auto` may choose) is missing or
 #                         # fails. skip (default): nothing else encodes it, the
@@ -439,13 +439,13 @@ dry_run: false
 # MaxCLL block) is carried through the encode ONLY for cpu (libx265's
 # -x265-params mechanism). svtav1 and every hardware encoder still carry the
 # colour PRIMARIES/TRANSFER/MATRIX/RANGE tags (via the universal -color_* flags)
-# but NOT the mastering-display block — AV1 static-metadata carriage would need
+# but NOT the mastering-display block - AV1 static-metadata carriage would need
 # svt-av1-params mastering-display/content-light options, which is out of scope
 # here. This mirrors the pre-existing NVENC limitation the original bash
 # transcoder already documented; a source needing full HDR10 static-metadata
 # carriage should stay on encoder: cpu.
 
-# pixel_format: auto     # "auto" (default): derive per source — preserve chroma
+# pixel_format: auto     # "auto" (default): derive per source - preserve chroma
 #                         # subsampling (4:2:0/4:2:2/4:4:4), floor bit-depth at 10
 #                         # (8-bit -> 10-bit; 10/12/16-bit sources keep their own
 #                         # depth). An exotic/unrecognized source pix_fmt is
@@ -478,7 +478,7 @@ dry_run: false
 #                         # types don't round-trip elsewhere (e.g. an MP4 with
 #                         # mov_text subtitles into MKV, which can't carry them).
 #                         # Set a literal value (e.g. mkv) to force that extension
-#                         # for every source instead — the collision guard (never
+#                         # for every source instead - the collision guard (never
 #                         # clobber a distinct existing file at the target name)
 #                         # still applies whenever the effective extension differs
 #                         # from the source's own.
@@ -610,15 +610,15 @@ dry_run: false
 #     priority: -5         # offered after the rest of the library
 
 # --- HDR / colour + source-property fidelity (TRANSCODE-3; not separately
-# configurable — always on) ---
+# configurable - always on) ---
 # SKIPPED, never silently converted:
-#   - an interlaced source (field_order tt/bb/tb/bt) — this tool never deinterlaces
+#   - an interlaced source (field_order tt/bb/tb/bt) - this tool never deinterlaces
 #   - Dolby Vision (codec tag dvhe/dvh1/dvav/dav1, or a DOVI configuration record)
 #     - the RPU cannot survive a generic re-encode. DEFERRED, not permanent
 #   - HDR10+ (SMPTE2094-40 dynamic metadata) - cannot survive a generic re-encode.
 #     DEFERRED, not permanent
 #   - an HDR10 source whose mastering-display or content-light block is PRESENT
-#     but unparseable — re-encoding would silently drop metadata that IS there
+#     but unparseable - re-encoding would silently drop metadata that IS there
 #   - a source with an exotic/unrecognized pixel format (see pixel_format above)
 #
 #   Those two dynamic-HDR skips are deferred rather than settled, and both halves of
@@ -631,7 +631,7 @@ dry_run: false
 #   metadata can be verified. The README says the same under "Non-goals".
 # PRESERVED through the encode, never flattened or invented:
 #   - HDR10 static metadata (mastering-display SMPTE ST 2086 + MaxCLL/FALL) and the
-#     colour primaries/transfer/matrix/range tags — an SDR source is never wrongly
+#     colour primaries/transfer/matrix/range tags - an SDR source is never wrongly
 #     tagged HDR, and an HDR source never has metadata invented that it didn't signal
 #   - 4:2:2 / 4:4:4 chroma subsampling (not flattened to 4:2:0)
 #   - variable frame-rate timing (`-fps_mode passthrough -enc_time_base:v demux`: not forced
@@ -639,7 +639,7 @@ dry_run: false
 #     whose frames are not)
 
 # --- data-safety guards (do not loosen without understanding them) ---
-# min_bitrate_kbps: 2500     # skip sources below this — re-encoding them only bloats
+# min_bitrate_kbps: 2500     # skip sources below this - re-encoding them only bloats
 # min_savings_percent: 0     # accept only if output <= input*(1-this/100); 0 = strictly smaller
 # duration_tolerance_sec: 1  # reject if output duration drifts more than this
 # max_failures: 3            # attempts to spend on a failure that MAY come out differently
@@ -679,7 +679,7 @@ dry_run: false
 # --- VMAF perceptual-quality gate (the last no-loss layer) ---
 # After the structural checks pass, VMAF compares the output against the source and
 # REJECTS an encode that decodes fine but looks worse. When enabled and libvmaf is
-# unavailable (or the measurement fails), the encode is rejected — never accept an
+# unavailable (or the measurement fails), the encode is rejected - never accept an
 # unmeasured output. VMAF is a second full decode, and it is the slowest phase of a job:
 # it runs on a thread count derived from the CPU quota this process is allowed, divided
 # across the files being processed at once, so a big library is paid for in CPU rather
@@ -691,10 +691,10 @@ dry_run: false
 #   min_vmaf        bounds the AVERAGE quality of the encode.
 #   vmaf_min_pool   bounds the WORST part of it.
 #   vmaf_min_chroma bounds its COLOUR, which the other two cannot see at all.
-# An average hides local damage — Netflix says so outright: mean pooling "has the risk
+# An average hides local damage - Netflix says so outright: mean pooling "has the risk
 # of hiding poor quality frames". Measured on real libvmaf against these defaults: an
 # encode with ~1% of its frames destroyed (VMAF ~35) still pools to a harmonic mean
-# above 95 and PASSES. In a 2-hour film that is over a minute of ruined video — and it
+# above 95 and PASSES. In a 2-hour film that is over a minute of ruined video - and it
 # passes every structural check too, because a destroyed segment still decodes cleanly
 # and still carries the right duration, packets and streams. The source is then deleted.
 # vmaf_min_pool is what catches that. Turning it off restores the blind spot.
@@ -724,14 +724,14 @@ dry_run: false
 #
 # If honest encodes are being rejected: LOWER the floor, do not switch it off. The worst
 # frame of a faithful encode sits far above 60 even on the content VMAF handles worst
-# (dark, grainy) — but grain and very dark scenes are where a legitimate encode dips
+# (dark, grainy) - but grain and very dark scenes are where a legitimate encode dips
 # lowest, so 45 is a reasonable retreat if your library is full of them. `vmaf_min_pool:
 # 45` still bounds how bad any single frame may get. `vmaf_min_pool: 0` bounds nothing,
 # and hands you back the blind spot described above. The same applies to the chroma
 # floor: 25 is a reasonable retreat, 0 bounds nothing.
 #
 # What the score does NOT mean: VMAF is a regression onto a subjective opinion scale, not
-# a measure of signal identity — 100 is a scale anchor, not "identical to the source", and
+# a measure of signal identity - 100 is a scale anchor, not "identical to the source", and
 # a bit-identical file is not guaranteed to score it. A pass means "no worse than this
 # against your source, under this model" and nothing stronger. The VMAF model is
 # LUMA-ONLY - vmaf_min_chroma above is what covers colour - and it is documented-weak on
@@ -1039,7 +1039,7 @@ dry_run: false
 # never touches a media file.
 # server_addr: 127.0.0.1:8080  # bind address. LOCALHOST by default (fail-safe: the
 #                              #   control surface is not network-exposed unless you
-#                              #   opt in — then front it with a reverse proxy).
+#                              #   opt in - then front it with a reverse proxy).
 # server_auth_token: ""        # A SECRET REFERENCE to the bearer token the MUTATING
 #                              #   endpoints (rescan/pause/resume) require. Empty = those
 #                              #   endpoints are DISABLED (read-only). See THE FOUR

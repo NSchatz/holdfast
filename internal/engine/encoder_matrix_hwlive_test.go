@@ -29,7 +29,7 @@ import (
 // TestHardwareEncoders_AvailabilityTable proves, for every registered hardware
 // Spec, that internal/encoder.Available reports the truth about this host. In
 // THIS container there is no GPU/device of any kind, so every hardware encoder is
-// expected to be unavailable — asserted explicitly (not just skipped) so the test
+// expected to be unavailable - asserted explicitly (not just skipped) so the test
 // REDS if Available ever starts lying (e.g. reporting a hardware encoder available
 // when it demonstrably is not, which would be the exact false-green the
 // temp-file-and-ffprobe design in Available exists to prevent). When an encoder
@@ -57,11 +57,11 @@ func TestHardwareEncoders_AvailabilityTable(t *testing.T) {
 			available := encoder.Available(context.Background(), ffmpeg, ffprobe, spec,
 				ProbeEncode(config.Config{CRF: 23, Preset: "medium", PixelFormat: "auto"}, ffmpeg, prober, hwdevice.Assign(nodes)))
 			if !available.Usable() {
-				t.Skipf("%s (%s) not available on this host (no matching GPU/device) — honest skip, not a false green", key, spec.FFmpegCodec)
+				t.Skipf("%s (%s) not available on this host (no matching GPU/device) - honest skip, not a false green", key, spec.FFmpegCodec)
 				return
 			}
 
-			// A real device IS present (not the case in this container today) — run
+			// A real device IS present (not the case in this container today) - run
 			// the actual encoder end-to-end through the engine, same happy-path shape
 			// as the SVT-AV1 proof above.
 			d := t.TempDir()

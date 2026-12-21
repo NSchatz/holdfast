@@ -1,4 +1,4 @@
-// Package engine is the data-safety core of the transcoder — a faithful Go port of
+// Package engine is the data-safety core of the transcoder - a faithful Go port of
 // the bash orchestrator (media/transcoder/transcode.sh). Its whole purpose is the
 // invariant the design defends: NEVER destroy a source until a replacement is
 // proven good. The only filesystem mutation is an atomic same-directory rename that
@@ -986,7 +986,7 @@ func sourceDuration(props *probe.VideoProps) *float64 {
 // progressSink builds the per-job ProgressSink handed to a ProgressEncoder. It is called
 // only from the single goroutine draining that job's progress pipe, so the throttle state
 // needs no lock; and all it does is emit, which the Observer contract already requires to
-// be non-blocking — the reporting path must never be able to slow an encode.
+// be non-blocking - the reporting path must never be able to slow an encode.
 func (e *Engine) progressSink(worker, path string, dur *float64) ProgressSink {
 	var last time.Time
 	return func(p Progress) {
@@ -1385,7 +1385,7 @@ func (e *Engine) sweepStaleTemps(ctx context.Context, pass *listings) {
 	for _, root := range e.Cfg.LibraryRoots {
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
-				return nil // unreadable entry — skip, never abort the sweep
+				return nil // unreadable entry - skip, never abort the sweep
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -2122,7 +2122,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 
 	// The half of that answer this daemon says out loud, in the place it has always said it.
 	if door.declined {
-		e.Log.Info("skip (path contains a tab/newline — unsupported)", "file", f)
+		e.Log.Info("skip (path contains a tab/newline - unsupported)", "file", f)
 		return nil
 	}
 
@@ -2238,7 +2238,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// record), never assumed from the count, so a foreign extra link still skips.
 	if prof.HardlinkSkip() {
 		if links := probe.NLinkOf(fi); links > 1 && links > 1+e.retainedLinks(ctx, f, key) {
-			e.Log.Info("skip (hardlinked — swap would break a seed and reclaim nothing)", "file", f, "links", links)
+			e.Log.Info("skip (hardlinked - swap would break a seed and reclaim nothing)", "file", f, "links", links)
 			// As at the withholding above: the snapshot already taken, or nothing.
 			changed, err := e.Store.RecordSkip(ctx, f, key, SkipHardlinked, by, ts.Profile, sourceFactsOf(pre))
 			if err != nil {
@@ -2390,7 +2390,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	dir := filepath.Dir(f)
 	base := filepath.Base(f)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	// tmp is local to this call (and thus to this worker) — TRANSCODE-5 runs N
+	// tmp is local to this call (and thus to this worker) - TRANSCODE-5 runs N
 	// workers concurrently, each on a different source. Correctness does not depend on
 	// tracking it in the Engine: every failure path below removes tmp directly, and a
 	// ctx-cancel leaves it orphaned for cleanStaleTemps to sweep on the next startup. The
@@ -2780,7 +2780,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		}
 	}
 	if err != nil {
-		if ctx.Err() != nil { // interrupted: discard temp, DON'T finish — leave active for RecoverStale
+		if ctx.Err() != nil { // interrupted: discard temp, DON'T finish - leave active for RecoverStale
 			_ = os.Remove(tmp)
 			return ctx.Err()
 		}
@@ -2813,7 +2813,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			e.Log.Warn("FAIL (encode error, source untouched)", "file", f, "err", err)
 		}
 		_ = os.Remove(tmp)
-		out.Reason = err.Error() // the failure error — previously computed and dropped
+		out.Reason = err.Error() // the failure error - previously computed and dropped
 		e.fail(ctx, f, key, GateEncode, out)
 		return nil
 	}
@@ -2930,9 +2930,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		unlockTarget := e.lockSwapTarget(final)
 		defer unlockTarget()
 		if _, err := os.Lstat(final); err == nil {
-			e.Log.Warn("FAIL (target appeared during encode — refusing to clobber)", "file", f, "target", final)
+			e.Log.Warn("FAIL (target appeared during encode - refusing to clobber)", "file", f, "target", final)
 			_ = os.Remove(tmp)
-			out.Reason = "target appeared during encode — refused to clobber " + final
+			out.Reason = "target appeared during encode - refused to clobber " + final
 			e.fail(ctx, f, key, GateSwap, out)
 			return nil
 		}
@@ -3064,7 +3064,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		u := e.undo()
 		r, rerr := u.retain(ctx, f, key)
 		if rerr != nil {
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone — source untouched)",
+			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
 				"file", f, "err", rerr)
 			_ = os.Remove(tmp)
 			e.finish(ctx, f, key, store.Skipped, e.because(SkipUndoRetentionFailed, by, prof, ts, props))
@@ -3115,10 +3115,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	out.GuardResidualWindow = residualWindowFor(guardClass)
 
 	if cur := probe.Fingerprint(f); cur != key {
-		e.Log.Warn("FAIL (source changed during encode — refusing to overwrite the newer content)", "file", f, "entry", key, "now", cur)
+		e.Log.Warn("FAIL (source changed during encode - refusing to overwrite the newer content)", "file", f, "entry", key, "now", cur)
 		abandon()
 		_ = os.Remove(tmp)
-		out.Reason = "source changed during encode (fingerprint " + key + " -> " + cur + ") — refused to overwrite newer content"
+		out.Reason = "source changed during encode (fingerprint " + key + " -> " + cur + ") - refused to overwrite newer content"
 		e.fail(ctx, f, key, GateSwap, out)
 		return nil
 	}
@@ -3171,13 +3171,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if dirErr != nil {
 			// The rename is not provably durable. Removing the source now would risk a
 			// power-loss window where the rename is lost AND the source removal persists,
-			// leaving the library entry pointing at nothing — the exact hazard this phase
+			// leaving the library entry pointing at nothing - the exact hazard this phase
 			// closes. Leave BOTH files (a duplicate, never a loss), identical to a crash
 			// in this window (fixture 3): the store row stays active for the next
 			// RunOneshot's RecoverStale, and the collision guard reconciles the duplicate
-			// on the next scan. Return a non-context error — it is logged and the scan
+			// on the next scan. Return a non-context error - it is logged and the scan
 			// continues; the source is never removed under an unproven rename.
-			e.Log.Warn("swap durability unproven (parent dir fsync failed) — leaving both files for the next scan to reconcile", "file", f, "final", final, "err", dirErr)
+			e.Log.Warn("swap durability unproven (parent dir fsync failed) - leaving both files for the next scan to reconcile", "file", f, "final", final, "err", dirErr)
 			// The source is still on disk, so there is nothing for the undo window to
 			// hold: drop the retention rather than leave an unreferenced link raising
 			// the source's link count while the next scan reconciles the duplicate.
@@ -3189,7 +3189,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if e.hookAfterRename != nil {
 			if err := e.hookAfterRename(); err != nil {
 				// Both files are on disk now (final = the new encode, f = the original):
-				// a duplicate, never a loss. Abort exactly as a crashed process would —
+				// a duplicate, never a loss. Abort exactly as a crashed process would -
 				// the store row stays active for the next RunOneshot's RecoverStale, and
 				// the collision guard reconciles the duplicate on the next scan.
 				return err
@@ -3206,10 +3206,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		}
 	} else if dirErr != nil {
 		// In-place swap: the rename already atomically replaced the source, so a reader
-		// always sees either the old or the new file, never nothing — a dir-fsync failure
+		// always sees either the old or the new file, never nothing - a dir-fsync failure
 		// here cannot lose data, it only means the swap's durability isn't guaranteed
 		// across a power loss. There is nothing to roll back; log and proceed.
-		e.Log.Warn("swap durability unproven (parent dir fsync failed) — in-place swap already applied", "file", f, "err", dirErr)
+		e.Log.Warn("swap durability unproven (parent dir fsync failed) - in-place swap already applied", "file", f, "err", dirErr)
 	}
 	// The swap has committed, so the gated sidecars may now appear under their own names.
 	if sidecars != nil {
@@ -3382,7 +3382,7 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 	// target is a deliberate non-goal, so a symlinked source is SKIPPED.
 	if probe.IsSymlink(f) {
 		return nil, sourceVerdict{guard: SkipSymlink,
-			log: "skip (symlinked source — swap would replace the link, orphaning its target)"}
+			log: "skip (symlinked source - swap would replace the link, orphaning its target)"}
 	}
 
 	// One probe snapshot of the source, shared by every skip guard below AND handed to the
@@ -3530,7 +3530,7 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 		}
 		if incomplete(props.FrameSideData()) {
 			return props, sourceVerdict{guard: SkipIncompleteHDRMetadata, codec: codec,
-				log: "skip (HDR10 static metadata present but incomplete/unparseable — refusing to re-encode and drop it)"}
+				log: "skip (HDR10 static metadata present but incomplete/unparseable - refusing to re-encode and drop it)"}
 		}
 	}
 
@@ -3543,7 +3543,7 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 	if !ok {
 		return props, sourceVerdict{guard: SkipExoticPixelFormat, codec: codec,
 			inputs:  []string{InputPixelFormat},
-			log:     "skip (unrecognized/exotic pixel format — refusing to silently subsample)",
+			log:     "skip (unrecognized/exotic pixel format - refusing to silently subsample)",
 			logArgs: []any{"pix_fmt", props.PixFmt()}}
 	}
 	// The same guard, for the encoder: the output pixel format - derived or forced - must be
@@ -3615,7 +3615,7 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 		if _, err := os.Lstat(final); err == nil {
 			return props, sourceVerdict{guard: SkipTargetExists, codec: codec,
 				inputs:  []string{InputContainerExt},
-				log:     "skip (target already exists as a distinct file — refusing to clobber)",
+				log:     "skip (target already exists as a distinct file - refusing to clobber)",
 				logArgs: []any{"target", final}}
 		}
 	}
@@ -3723,7 +3723,7 @@ func (e *Engine) interlacedVerdict(ctx context.Context, f string, prof config.Pr
 	return sourceVerdict{}, false
 }
 
-// advance is a small logged wrapper around Store.Advance — a store error here is
+// advance is a small logged wrapper around Store.Advance - a store error here is
 // never fatal to the pipeline (the encode/verify still proceeds), it just means the
 // store's picture of this job's sub-state may lag; RecoverStale's active-state
 // sweep still eventually reconciles it via the next Claim/Finish call.
@@ -3853,7 +3853,7 @@ func (e *Engine) finishStore(ctx context.Context, path, key string, s store.Stat
 	e.countTerminalRow(s)
 }
 
-// finish records a terminal outcome AND emits an event carrying the SAME proof — used
+// finish records a terminal outcome AND emits an event carrying the SAME proof - used
 // for the skipped/failed terminal transitions (the Done swap path uses finishStore +
 // its own rich emit, so Done is emitted exactly once).
 func (e *Engine) finish(ctx context.Context, path, key string, s store.Status, o *store.Outcome) {
@@ -3987,14 +3987,14 @@ func failureReason(class store.FailureClass, text string) string {
 	return text
 }
 
-// ptr takes the address of a value — the Outcome's numeric fields are pointers so that
+// ptr takes the address of a value - the Outcome's numeric fields are pointers so that
 // "not recorded" (nil) stays distinct from a recorded zero, and Go has no way to take
 // the address of a method call's result without this.
 func ptr[T any](v T) *T { return &v }
 
 // logScore renders an optional VMAF score for a log line: the number, or "not recorded"
 // when the gate did not run. Handing slog the *float64 directly would print the POINTER
-// — `vmaf=0xc000012120` — because slog formats an unknown type with %v and a pointer's
+// - `vmaf=0xc000012120` - because slog formats an unknown type with %v and a pointer's
 // %v is its address. That would silently gut the one operator-facing line that reports
 // what a swap was worth.
 func logScore(p *float64) any {

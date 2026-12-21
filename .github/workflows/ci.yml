@@ -30,7 +30,7 @@ env:
   # staticcheck/govulncheck are NOT pinned here: the gate below is `make check`, so the
   # Makefile owns those versions. They used to be pinned in both places, which meant a
   # Makefile bump left the PR gate and the release gate (which has always gone through
-  # `make check`) silently running different tools — the same "duplicated and held in
+  # `make check`) silently running different tools - the same "duplicated and held in
   # step by hope" failure as the ffmpeg pin. One gate, defined once, run by CI, by the
   # release, and by a human typing `make check`.
   GO_VERSION: "1.27.5"
@@ -63,14 +63,14 @@ jobs:
           check-latest: false
           package-manager-cache: false
 
-      # The engine safety proof drives REAL ffmpeg fixtures — it fails loud if
+      # The engine safety proof drives REAL ffmpeg fixtures - it fails loud if
       # ffmpeg/ffprobe (or, for the VMAF gate, libvmaf) are missing (a skip would be a
       # false green). Ubuntu's apt ffmpeg does NOT ship libvmaf, so install the static
       # build that carries libx265 + libvmaf.
       #
       # The pin is READ OUT OF THE DOCKERFILE, never restated here. VMAF is the gate that
       # catches an encode which decodes fine but LOOKS worse, so the measuring instrument
-      # drifting away from the one in the shipped image is not cosmetic — it is the proof
+      # drifting away from the one in the shipped image is not cosmetic - it is the proof
       # detaching from the artifact. Duplicating the pin and asking the next person to
       # keep the two in step is not a pin; parsing it is.
       - name: install ffmpeg (the pin the image ships; libx265 + libvmaf)
@@ -98,7 +98,7 @@ jobs:
       # here: `gate-full` is the standard name for the Makefile's `check:` target, which is
       # the definition, so CI, the release workflow
       # and a human run the identical gate, and adding to it lands in one file. (Restating
-      # what it contains would just be one more copy to drift — the mistake this repo has
+      # what it contains would just be one more copy to drift - the mistake this repo has
       # made with the ffmpeg pin, the tool pins, and the base image.)
       - name: make gate-full (the gate)
         run: make gate-full
@@ -122,12 +122,12 @@ jobs:
         run: make mutation-selftest
 
       # Config schema self-test (anti-advisory-only), on top of the gate: the committed
-      # example must validate, and each known-invalid config must be REJECTED — one via
+      # example must validate, and each known-invalid config must be REJECTED - one via
       # the schema (unknown key), one via value validation (out-of-range crf), and two
       # more for the shapes a library_roots ENTRY can be wrong in: a key inside an entry
       # that describes the process rather than a library, and a pair of roots where one
       # contains the other. All four rejection paths are covered. Proves the `validate`
-      # subcommand + schema wire together end to end, and that the gate actually REDS —
+      # subcommand + schema wire together end to end, and that the gate actually REDS -
       # not just that tests passed.
       - name: config schema self-test
         run: |
@@ -137,7 +137,7 @@ jobs:
           for bad in testdata/config-invalid.yaml testdata/config-invalid-value.yaml \
                      testdata/config-invalid-profile-key.yaml testdata/config-invalid-nested-roots.yaml; do
             if /tmp/holdfast validate --config "$bad"; then
-              echo "::error::invalid config $bad was ACCEPTED — schema gate is broken"; exit 1
+              echo "::error::invalid config $bad was ACCEPTED - schema gate is broken"; exit 1
             fi
           done
           echo "config schema self-test OK (valid accepted; unknown-key, bad-value, daemon-level profile key and nested roots rejected)"
@@ -146,7 +146,7 @@ jobs:
   # the same script the release workflow runs before it pushes anything (scripts/smoke-image.sh), so the image a tag ships is the
   # image that has been gated all along.
   #
-  # It does NOT check that the image built — that proves nothing about the engine. It
+  # It does NOT check that the image built - that proves nothing about the engine. It
   # drives a REAL oneshot encode inside the built container with the bundled ffmpeg and
   # asserts the no-loss contract held: the source was replaced by a smaller HEVC file
   # that passed every gate, and no work-in-progress temp survived.
@@ -191,7 +191,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # An encode under QEMU would be glacial — but "does the cross-built arm64 image
+      # An encode under QEMU would be glacial - but "does the cross-built arm64 image
       # actually execute" (binary, glibc, bundled ffmpeg) is exactly what cross-building
       # gets wrong, and that is cheap to check.
       - name: smoke test the arm64 image (exec only, under QEMU)

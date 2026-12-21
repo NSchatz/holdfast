@@ -73,7 +73,7 @@ func TestObserver_EmitsTransitionsAndReclaimedBytesOnSwap(t *testing.T) {
 	}
 
 	// Exactly one event must carry the reclaimed-bytes payload (the post-swap Done),
-	// and it must be positive — the whole point of the transcode. The generic Done
+	// and it must be positive - the whole point of the transcode. The generic Done
 	// emit from the finish wrapper carries 0, so summing is double-count-free.
 	var byteEvents, doneEvents int
 	var totalReclaimed int64
@@ -91,14 +91,14 @@ func TestObserver_EmitsTransitionsAndReclaimedBytesOnSwap(t *testing.T) {
 				t.Fatalf("Done byte event missing worker: %+v", e)
 			}
 			// TRANSCODE-8: the rich Done event carries the encode duration for the
-			// metrics histogram — since TRANSCODE-13 on its Outcome, which is the same
+			// metrics histogram - since TRANSCODE-13 on its Outcome, which is the same
 			// value the ledger stores. A real libx265 encode always takes measurable time.
 			if e.Outcome == nil || e.Outcome.EncodeMs == nil || *e.Outcome.EncodeMs <= 0 {
 				t.Fatalf("Done event missing a positive EncodeMs: %+v", e.Outcome)
 			}
 		}
 	}
-	// Done must be emitted EXACTLY once (the rich event) — the store-only finish on
+	// Done must be emitted EXACTLY once (the rich event) - the store-only finish on
 	// the swap path does not emit, so a metrics consumer won't double-count done.
 	if doneEvents != 1 {
 		t.Fatalf("want exactly 1 Done event, got %d (%+v)", doneEvents, evs)
@@ -117,7 +117,7 @@ func TestObserver_EmitsTransitionsAndReclaimedBytesOnSwap(t *testing.T) {
 // duration were all computed and thrown away.
 //
 // This drives a REAL libx265 encode with the REAL VMAF gate on and asserts the Done
-// event carries the whole proof — and, crucially, that the SAME proof is what landed in
+// event carries the whole proof - and, crucially, that the SAME proof is what landed in
 // the ledger. (The event and the store row are the same *store.Outcome value by
 // construction; this pins that they stay so, because a fidelity number the dashboard
 // shows but the database does not have is worth nothing after a restart.)
@@ -138,7 +138,7 @@ func TestObserver_DoneEventAndLedgerCarryTheFullProof(t *testing.T) {
 	eng.Observer = col.observe
 	// Capture the engine's own logs: the DONE line is the operator-facing report of what
 	// a swap was worth, and the scores on it are *float64 now. slog formats an unknown
-	// type with %v, and a pointer's %v is its ADDRESS — so handing it the pointer prints
+	// type with %v, and a pointer's %v is its ADDRESS - so handing it the pointer prints
 	// `vmaf=0xc000012120` and silently guts the line. Asserted below.
 	var logs bytes.Buffer
 	eng.Log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -158,7 +158,7 @@ func TestObserver_DoneEventAndLedgerCarryTheFullProof(t *testing.T) {
 	}
 	o := done.Outcome
 	if o == nil {
-		t.Fatal("Done event carries no Outcome — the proof was computed and thrown away")
+		t.Fatal("Done event carries no Outcome - the proof was computed and thrown away")
 	}
 
 	// The VMAF pair AND the model that produced it. The min is the whole point: it is
@@ -172,10 +172,10 @@ func TestObserver_DoneEventAndLedgerCarryTheFullProof(t *testing.T) {
 	if o.VmafMin != nil && o.VmafMean != nil && *o.VmafMin > *o.VmafMean {
 		t.Errorf("worst frame (%v) cannot beat the mean (%v)", *o.VmafMin, *o.VmafMean)
 	}
-	// A score without its model is not an interpretable number — that is the honesty
+	// A score without its model is not an interpretable number - that is the honesty
 	// constraint the whole fidelity track rests on, so the model must be there.
 	if o.VmafModel == "" {
-		t.Error("VmafModel not recorded — a VMAF score without its model cannot be honestly displayed")
+		t.Error("VmafModel not recorded - a VMAF score without its model cannot be honestly displayed")
 	}
 
 	// The encoder, both sizes, and the duration.
@@ -207,7 +207,7 @@ func TestObserver_DoneEventAndLedgerCarryTheFullProof(t *testing.T) {
 		t.Errorf("the DONE log line does not carry the measured VMAF mean %v:\n%s", *o.VmafMean, line)
 	}
 
-	// And the ledger kept it — not just the live event. This is the actual bug: the
+	// And the ledger kept it - not just the live event. This is the actual bug: the
 	// dashboard could not show fidelity because the store had none of this.
 	rows, err := eng.Store.List(context.Background(), []store.Status{store.Done}, 0)
 	if err != nil {
@@ -256,7 +256,7 @@ func TestObserver_SkippedJobRecordsWhichGuardFired(t *testing.T) {
 	if got := rows[0].Outcome.Reason; got != SkipLowBitrate {
 		t.Errorf("skipped row reason = %q, want %q", got, SkipLowBitrate)
 	}
-	// A skip records no fidelity data — nothing was encoded, so there is nothing to
+	// A skip records no fidelity data - nothing was encoded, so there is nothing to
 	// measure. It must read as "not recorded", never as a zero score.
 	if o := rows[0].Outcome; o.VmafMean != nil || o.VmafMin != nil || o.SourceBytes != nil {
 		t.Errorf("a skipped row must record no measurements, got %+v", o)
@@ -275,7 +275,7 @@ func TestObserver_SkippedJobRecordsWhichGuardFired(t *testing.T) {
 }
 
 // TRANSCODE-13: a FAILED job must record the ERROR that failed it. The README documents
-// /api/history as returning terminal jobs "with reason" — this is the half of that claim
+// /api/history as returning terminal jobs "with reason" - this is the half of that claim
 // the engine has to supply.
 func TestObserver_FailedJobRecordsTheError(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
@@ -284,7 +284,7 @@ func TestObserver_FailedJobRecordsTheError(t *testing.T) {
 	mkH264(t, ffmpeg, src, "8M")
 	before := md5f(t, src)
 
-	// A deterministic encoder failure — the safety suite's standard seam, so the test
+	// A deterministic encoder failure - the safety suite's standard seam, so the test
 	// asserts the failure PATH rather than depending on codec luck.
 	enc := EncoderFunc(func(ctx context.Context, in, out string, _ *probe.VideoProps) error { return errFake })
 	eng := buildEngine(t, ffmpeg, ffprobe, root, enc, func(c *config.Config) {
@@ -314,7 +314,7 @@ func TestObserver_FailedJobRecordsTheError(t *testing.T) {
 	if o.Encoder != "cpu" {
 		t.Errorf("failed row encoder = %q, want %q", o.Encoder, "cpu")
 	}
-	// Nothing was verified, so there is no fidelity to record — "not recorded", not 0.
+	// Nothing was verified, so there is no fidelity to record - "not recorded", not 0.
 	if o.VmafMean != nil || o.SourceBytes != nil {
 		t.Errorf("a failed-at-encode row must record no measurements, got %+v", o)
 	}

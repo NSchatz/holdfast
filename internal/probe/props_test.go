@@ -16,9 +16,9 @@ import (
 // Prober method it replaces would return, so the skip guards, the HDR/DV classifier
 // and the encoder's colour derivation cannot see any difference.
 //
-// The engine's real-ffmpeg fixture suite (internal/engine, cases 1–22 + a–e + the
+// The engine's real-ffmpeg fixture suite (internal/engine, cases 1-22 + a-e + the
 // HDR/VMAF cases) proves that end-to-end in CI, because ProcessFile now reads every
-// guard off the snapshot — a divergence would red the HDR-classification, exotic-
+// guard off the snapshot - a divergence would red the HDR-classification, exotic-
 // pixfmt, interlace or colour-propagation fixtures. THIS test pins the same claim
 // deterministically and without a real ffprobe: it drives a canned ffprobe stub so
 // that batched and single-field queries return the same underlying data (exactly as a
@@ -97,7 +97,7 @@ frames.frame.0.side_data_list.side_data.1.max_average="400"
 // HDR10 file (PQ + mastering-display + content-light), a source with no stream
 // bit_rate (exercising the container fallback), ffprobe non-values that must
 // normalise to "", a Dolby-Vision stream-side-data block, and a container that reports
-// no duration at all (ffprobe's literal "N/A" — MPEG-TS's shape).
+// no duration at all (ffprobe's literal "N/A" - MPEG-TS's shape).
 var scenarios = map[string]cannedStream{
 	"sdr.mkv": {
 		codecName: "h264", streamBitRate: "8000000", fieldOrder: "progressive",
@@ -244,8 +244,8 @@ func fakeFFprobeMain() {
 			return s.colorRange
 		}
 		// Every other stream entry (notably stream=duration, Prober.DurationSec's
-		// fallback) is absent from these fixtures' streams — matroska carries no
-		// per-stream duration — so a real ffprobe would print nothing for it.
+		// fallback) is absent from these fixtures' streams - matroska carries no
+		// per-stream duration - so a real ffprobe would print nothing for it.
 		return ""
 	}
 	formatVal := func(field string) string {
@@ -343,7 +343,7 @@ func TestVideoProps_MatchesPerFieldProbes(t *testing.T) {
 
 // TestVideoProps_NormalisesNonValues pins the specific normalisation the guards depend
 // on: ffprobe's "unknown"/"reserved"/"N/A" for colour and field_order must read as ""
-// through the snapshot, exactly as through ColorField/FieldOrder — a guess here would
+// through the snapshot, exactly as through ColorField/FieldOrder - a guess here would
 // stamp a wrong colourspace onto the output.
 func TestVideoProps_NormalisesNonValues(t *testing.T) {
 	os.Setenv(fakeFFprobeEnv, "1")
@@ -364,7 +364,7 @@ func TestVideoProps_NormalisesNonValues(t *testing.T) {
 // TestVideoProps_DurationComesFromTheSnapshotAndIsNeverGuessed pins the source length a
 // live progress figure is measured against (S0030). Two properties matter and neither is
 // negotiable: the duration must ride the snapshot probe that was already being taken (no
-// second ffprobe per job), and a container that reports none must read as UNKNOWN — never
+// second ffprobe per job), and a container that reports none must read as UNKNOWN - never
 // as 0, which downstream would mean "a zero-length source", i.e. an instantly-finished
 // encode. It deliberately does NOT apply Prober.DurationSec's stream-level fallback,
 // because that fallback is a second subprocess on exactly the files that need it.
@@ -384,17 +384,17 @@ func TestVideoProps_DurationComesFromTheSnapshotAndIsNeverGuessed(t *testing.T) 
 	// The container reports ffprobe's literal "N/A".
 	sec, ok = p.VideoProps(ctx, "/lib/nodur.ts").DurationSec()
 	if ok {
-		t.Errorf("nodur.ts DurationSec() = (%v, true), want ok=false — an unknown duration must not be reported as known", sec)
+		t.Errorf("nodur.ts DurationSec() = (%v, true), want ok=false - an unknown duration must not be reported as known", sec)
 	}
 	if sec != 0 || ok {
 		// The zero is the Go zero value that accompanies ok=false, and callers are
 		// required to read ok, never the number. Stated here so the contract is explicit.
-		t.Logf("nodur.ts returns (%v, %v) — callers must branch on ok", sec, ok)
+		t.Logf("nodur.ts returns (%v, %v) - callers must branch on ok", sec, ok)
 	}
 }
 
 // TestVideoProps_BitrateContainerFallback pins that a source with no stream bit_rate
-// falls back to the container bit_rate (in kbps), identically to Prober.BitrateKbps —
+// falls back to the container bit_rate (in kbps), identically to Prober.BitrateKbps -
 // the low-bitrate skip must fire off the same number whether read from the snapshot or
 // a direct probe.
 func TestVideoProps_BitrateContainerFallback(t *testing.T) {
@@ -505,8 +505,8 @@ func TestVideoStreams_ReportsTheShapeOrSaysItCouldNotEstablishIt(t *testing.T) {
 }
 
 // TestVideoProps_FeedsHDRClassifierAndColourArgsIdentically proves the two consumers
-// that actually gate data-safety — the DV/HDR10+ classifier and the encoder's colour
-// derivation — get identical results from the snapshot and from the prober-backed
+// that actually gate data-safety - the DV/HDR10+ classifier and the encoder's colour
+// derivation - get identical results from the snapshot and from the prober-backed
 // path. If these diverged, a DV source could slip the skip guard or an HDR encode
 // could drop its colour signalling.
 func TestVideoProps_FeedsHDRClassifierAndColourArgsIdentically(t *testing.T) {
