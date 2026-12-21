@@ -37,6 +37,20 @@ func uploadBudget(declared, minRate int64, grace time.Duration) time.Duration {
 	return grace + time.Duration(declared/minRate)*time.Second
 }
 
+// uploadFits reports whether free bytes cover an upload of declared bytes plus the margin
+// it leaves free (job_min_free_gb), the rule a local job is admitted by (engine
+// reserveRoom). A sum too large to represent is more than any filesystem can report, so it
+// refuses outright rather than saturating to a figure a free space of MaxUint64 would meet.
+// declared is at least 1 here (serveUpload refuses an empty body first).
+func uploadFits(free uint64, declared int64, margin uint64) bool {
+	size := uint64(declared)
+	need := size + margin
+	if need < size {
+		return false
+	}
+	return free >= need
+}
+
 // serveUpload is PUT /leases/{id}/output.
 func (h *Hub) serveUpload(w http.ResponseWriter, r *http.Request) {
 	id, ok := leaseID(w, r)
@@ -94,8 +108,8 @@ func (h *Hub) serveUpload(w http.ResponseWriter, r *http.Request) {
 	// nothing, exactly as the engine's own check does not fail a job on one.
 	if h.o.FreeSpace != nil {
 		free, err := h.o.FreeSpace(filepath.Dir(cur.Temp))
-		if err == nil && free < uint64(declared) {
-			h.unavailable(w, errNoRoom, "the filesystem holding the working file cannot take the output")
+		if err == nil && !uploadFits(free, declared, h.o.MinFree) {
+			h.unavailable(w, errNoRoom, "the filesystem holding the working file cannot take the output and leave job_min_free_gb free")
 			return
 		}
 	}
