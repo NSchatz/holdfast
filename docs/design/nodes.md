@@ -98,8 +98,9 @@ source.
    strictly-smaller gate accepts nothing else, so anything larger could only be discarded.
 5. A transfer slot is free (`node_max_transfers`, which counts source streams and uploads
    together) and the filesystem holding the working file
-   has room for the declared length. Either refusal is `503` with `Retry-After`, and the lease
-   stays live. A failed free-space lookup refuses nothing, as the engine's own check does not.
+   has room for the declared length plus `job_min_free_gb`, the margin a local job leaves (a
+   length plus margin too large to represent refuses). Either refusal is `503` with
+   `Retry-After` (`transfers_full` or `no_room`), nothing is written, and the lease stays live. A failed free-space lookup refuses nothing, as the engine's own check does not.
 6. The body, hashed while it is written, has exactly the declared length and the declared
    digest. Otherwise the working file is deleted and the answer is a typed `digest_mismatch`;
    the node may send the body again within the lease, and the third mismatch (**ASSUMED** bound)
@@ -395,7 +396,9 @@ the file, exactly as an interrupted local encode does not.
 **Free space.** A feeder's job takes the same free-space reservation a local job takes, before
 anything is leased. A refusal skips the job `no-room`, exactly as it does a local job (re-decided
 on the next scan, never counted toward `max_failures`), and the node's poll is answered
-`503 no_room`. The upload re-checks the filesystem once its length is known.
+`503 no_room`. The upload re-checks the filesystem once its length is known, and is admitted
+only where the free space covers that length plus `job_min_free_gb`, so a node's output never
+takes the filesystem below the margin a local job leaves.
 
 <a id="gate-slots"></a>
 
