@@ -267,6 +267,76 @@ func (p *StreamPlan) MapArgs() []string {
 	return args
 }
 
+// DefaultDispositionArgs hands the `default` disposition on when this plan DROPS the track
+// that carried it, so a selection never leaves a type with no default track and a player
+// choosing at random (docs/profiles.md#stream-selection).
+//
+// For audio and then subtitles: when a dropped stream of the type carried `default` and no
+// intended stream of it does, the first intended stream of the type in output order that is
+// not commentary takes `+default`, preferring one the encode copies over one transformedInPlace
+// names (the source indexes of the carried tracks the audio plan re-encodes in their own
+// place). `+` adds the flag to the dispositions the stream already copies from the source,
+// so nothing else it carries is cleared. Nothing is written when the source's default survives,
+// when the source had none, or when every kept stream of the type is commentary: a commentary
+// track is never made the default one. An added track (a kept original's re-encode, a downmix)
+// is not an intended stream, so it is never chosen either.
+//
+// The flag is spelled out rather than left to ffmpeg: the pinned ffmpeg marks a default only
+// where a type has two or more output streams, none default, and the command line sets no
+// disposition at all, and its Matroska muxer passes the flag through as it is. A plan that
+// drops nothing writes nothing, so its command line is the one it always was.
+func (p *StreamPlan) DefaultDispositionArgs(transformedInPlace map[int]bool) []string {
+	if p == nil || len(p.dropped) == 0 {
+		return nil
+	}
+	var args []string
+	for _, kind := range []struct{ typ, spec string }{
+		{probe.TypeAudio, "a"},
+		{probe.TypeSubtitle, "s"},
+	} {
+		droppedDefault := false
+		for _, s := range p.dropped {
+			if s.Type == kind.typ && s.Default {
+				droppedDefault = true
+			}
+		}
+		if !droppedDefault {
+			continue
+		}
+		var kept []probe.Stream
+		keptDefault := false
+		for _, s := range p.intended {
+			if s.Type == kind.typ {
+				kept = append(kept, s)
+				keptDefault = keptDefault || s.Default
+			}
+		}
+		if keptDefault {
+			continue
+		}
+		pick := -1
+		for i, s := range kept {
+			if !s.Commentary && !transformedInPlace[s.Index] {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 {
+			for i, s := range kept {
+				if !s.Commentary {
+					pick = i
+					break
+				}
+			}
+		}
+		if pick < 0 {
+			continue
+		}
+		args = append(args, "-disposition:"+kind.spec+":"+strconv.Itoa(pick), "+default")
+	}
+	return args
+}
+
 // AttachedPictureIndexes are the OUTPUT video-relative indexes (the N of `v:N`) of the
 // attached pictures this plan carries - the streams a blanket `-c:v` would re-encode and
 // which must be pinned back to copy by their own per-stream option.
