@@ -145,6 +145,51 @@ func TestStreamSelection_HandsOnADroppedDefaultTrack(t *testing.T) {
 			wantAudio: []bool{false, false},
 			wantSubs:  []bool{},
 		},
+		{
+			// default_audio_language moves the default from the source's track to the first
+			// kept track in that language that is not commentary; subtitles are untouched.
+			name: "language/moves-the-default",
+			specs: []streamSpec{asDefault(audioStream("jpn")), commentaryAudio("eng"), audioStream("eng"),
+				audioStream("eng"), asDefault(subtitleStream("jpn")), subtitleStream("eng")},
+			root:      "    default_audio_language: eng\n",
+			wantAudio: []bool{false, false, true, false},
+			wantSubs:  []bool{true, false},
+		},
+		{
+			// A source with no default audio track gains the one the key names.
+			name:      "language/no-default-in-the-source",
+			specs:     []streamSpec{asNotDefault(audioStream("jpn")), asNotDefault(audioStream("eng"))},
+			root:      "    default_audio_language: eng\n",
+			wantAudio: []bool{false, true},
+			wantSubs:  []bool{},
+		},
+		{
+			// A track re-encoded in its own place is passed over for the copied one; the added
+			// downmix is never the default.
+			name:      "language/copied-over-re-encoded",
+			specs:     []streamSpec{asDefault(surroundAudio("jpn")), surroundAudio("eng"), audioStream("eng")},
+			root:      "    default_audio_language: eng\n    audio_reencode: on\n    audio_codec: ac3\n",
+			wantAudio: []bool{false, false, true},
+			wantSubs:  []bool{},
+		},
+		{
+			// No kept track in the language: exactly what the unset key does, here the
+			// hand-on to the first kept track once the selection dropped the default.
+			name:      "language/none-kept-hand-on",
+			specs:     []streamSpec{asDefault(audioStream("jpn")), audioStream("eng"), audioStream("fre")},
+			root:      "    audio_languages: [eng, fre]\n    default_audio_language: ger\n",
+			wantAudio: []bool{true, false},
+			wantSubs:  []bool{},
+		},
+		{
+			// No kept track in the language and nothing dropped: the source's flags, unchanged.
+			name:          "language/none-kept-unchanged",
+			specs:         []streamSpec{asDefault(audioStream("jpn")), audioStream("eng")},
+			root:          "    default_audio_language: ger\n",
+			wantAudio:     []bool{true, false},
+			wantSubs:      []bool{},
+			noDisposition: []string{"a"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -218,6 +263,33 @@ func TestStreamPlan_DefaultDispositionArgs(t *testing.T) {
 			"    keep_commentary: false\n", nil, nil},
 		{"never-a-silent-file fallback", []probe.Stream{v, a(1, "jpn", true, false), s(2, "jpn", false)},
 			"    audio_languages: [eng]\n    subtitle_languages: [eng]\n", nil, nil},
+		// default_audio_language.
+		{"language: the default moves to it", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)},
+			"    default_audio_language: eng\n", nil, []string{"-disposition:a:0", "-default", "-disposition:a:1", "+default"}},
+		{"language: already the default", []probe.Stream{v, a(1, "eng", true, false), a(2, "jpn", false, false)},
+			"    default_audio_language: ENG\n", nil, []string{"-disposition:a:0", "+default"}},
+		{"language: commentary skipped", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, true), a(3, "eng", false, false)},
+			"    default_audio_language: eng\n", nil,
+			[]string{"-disposition:a:0", "-default", "-disposition:a:2", "+default"}},
+		{"language: the first of two", []probe.Stream{v, a(1, "eng", false, false), a(2, "jpn", true, false), a(3, "jpn", true, false)},
+			"    default_audio_language: jpn\n", nil,
+			[]string{"-disposition:a:1", "+default", "-disposition:a:2", "-default"}},
+		{"language: re-encoded in place is passed over", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), a(3, "eng", false, false)},
+			"    default_audio_language: eng\n", map[int]bool{2: true},
+			[]string{"-disposition:a:0", "-default", "-disposition:a:2", "+default"}},
+		{"language: only re-encoded in place, as if unset", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)},
+			"    default_audio_language: eng\n", map[int]bool{2: true}, nil},
+		{"language: only commentary, as if unset", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, true)},
+			"    default_audio_language: eng\n", nil, nil},
+		{"language: none kept, hand-on as if unset", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), a(3, "fre", false, false)},
+			"    audio_languages: [eng, fre]\n    default_audio_language: ger\n", nil, []string{"-disposition:a:0", "+default"}},
+		{"language: dropped by the selection, hand-on as if unset", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false)},
+			"    audio_languages: [eng]\n    default_audio_language: jpn\n", nil, []string{"-disposition:a:0", "+default"}},
+		{"language: with the subtitle hand-on", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), s(3, "jpn", true), s(4, "eng", false)},
+			"    subtitle_languages: [eng]\n    default_audio_language: eng\n", nil,
+			[]string{"-disposition:a:0", "-default", "-disposition:a:1", "+default", "-disposition:s:0", "+default"}},
+		{"language: an untagged track is not in it", []probe.Stream{v, a(1, "", true, false), a(2, "eng", false, false)},
+			"    default_audio_language: eng\n", nil, []string{"-disposition:a:0", "-default", "-disposition:a:1", "+default"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

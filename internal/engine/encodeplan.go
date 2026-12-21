@@ -1058,8 +1058,8 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 }
 
 // dispositionArgs is every disposition option the plan writes past the ones in body (an added
-// track's `0`): the default track handed on where the selection dropped it
-// (StreamPlan.DefaultDispositionArgs), and, where the command line would otherwise set no
+// track's `0`): the default audio track default_audio_language names, or the default track
+// handed on where the selection dropped it (StreamPlan.DefaultDispositionArgs), and, where the command line would otherwise set no
 // disposition at all, the one option per type that keeps the pinned ffmpeg from marking a
 // default the source never had (StreamPlan.NoInferredDefaultArgs). Any disposition option
 // already switches that inference off for the whole command line, so where one is written
@@ -1077,7 +1077,7 @@ func (p *EncodePlan) dispositionArgs(body []string) []string {
 	return p.Streams.NoInferredDefaultArgs(len(p.coverArt.attached) > 0)
 }
 
-// defaultDispositionArgs is the intended map's default-track hand-on, told which carried
+// defaultDispositionArgs is the intended map's default-track decision, told which carried
 // audio tracks the audio plan re-encodes in their own place, so a copied track is preferred.
 func (p *EncodePlan) defaultDispositionArgs() []string {
 	inPlace := map[int]bool{}

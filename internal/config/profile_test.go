@@ -396,6 +396,10 @@ func TestProfileKnobSetIsClosedAndSingleSourced(t *testing.T) {
 		// streams survive - so they are knobs and the digest covers them, unlike the path
 		// filters below, which decide whether a file is looked at at all.
 		"audio_languages", "subtitle_languages", "keep_commentary", "remux_only",
+		// The language whose first kept audio track is made the default one. It decides which
+		// track a replacement marks default, so it is a knob; digested only where set, so a
+		// root that does not set it digests as it always did.
+		"default_audio_language",
 		// The deinterlace knob. It decides what is done to a file in the strongest sense
 		// this configuration has - the replacement is no longer the same content as the
 		// source - so it is a knob and the digest covers it, conditionally: see Digest.

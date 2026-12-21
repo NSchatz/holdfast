@@ -31,7 +31,7 @@
 # A root may override ONLY these: encoder, crf, preset, pixel_format, container_ext,
 # min_bitrate_kbps, min_savings_percent, skip_hardlinked, vmaf_enable, min_vmaf,
 # vmaf_min_pool, vmaf_min_chroma, vmaf_subsample, vmaf_model, audio_languages,
-# subtitle_languages, keep_commentary, remux_only, deinterlace, max_height,
+# subtitle_languages, keep_commentary, remux_only, default_audio_language, deinterlace, max_height,
 # downscale_acknowledged, keep_bit_depth, playability_cold_starts, playability_segments, the audio
 # keys below. Anything else inside an entry refuses to start: workers,
 # cores_per_worker, x265_cpus, state_dir, server_*, undo_window_hours, undo_retain_*,
@@ -256,10 +256,17 @@ dry_run: false
 #
 # Whatever is kept is stream-copied, unless the audio keys below say otherwise.
 #
+# default_audio_language: eng makes the first kept English audio track that is neither
+# commentary nor re-encoded in its own place the default one, and takes the flag from every
+# other kept audio track. Unset (the default), or where no kept track qualifies, each track
+# keeps the source's flag, and a selection that drops the default track hands it to the
+# first kept track that is not commentary.
+#
 # audio_languages: [eng, jpn]
 # subtitle_languages: [eng]
 # keep_commentary: true
 # remux_only: false
+# default_audio_language: eng
 
 # --- audio: re-encode, downmix and loudness (docs/design/audio.md) ---
 # Every key is OFF by default, so every carried audio track is stream-copied as it always

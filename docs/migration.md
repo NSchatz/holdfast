@@ -126,7 +126,8 @@ replacement of it. Read this before you switch.
 - **Filters as a pipeline.** No aspect-ratio changes and no library management; black bars are
   cut only under `crop: auto` ([docs/design/crop.md](design/crop.md)). What a root CAN say about streams is which to carry:
   `audio_languages`, `subtitle_languages` and `keep_commentary` select streams and
-  `remux_only` copies the video as well, and whatever is kept is stream-copied untouched
+  `remux_only` copies the video as well, `default_audio_language` picks the default audio
+  track by language, and whatever is kept is stream-copied untouched
   unless an audio key says otherwise ([docs/profiles.md](profiles.md#stream-selection)). The
   transformations this tool will make on request are deinterlacing, an output height ceiling,
   cropping black bars (`crop: auto`) and the audio keys - re-encoding lossless audio tracks, an added stereo downmix and two-pass EBU R128

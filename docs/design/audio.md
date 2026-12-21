@@ -52,7 +52,9 @@ default because a kept original reclaims nothing; `keep_original_audio: true` is
 for a library that wants both, and the re-encode is then added after every carried track and is
 never the default track: its `-disposition:a:N 0` is written explicitly, as a downmix's is. A
 track re-encoded in its own place keeps the source track's dispositions, so it stays the default
-where the source's was; where a language selection dropped the default track, the default passes
+where the source's was, except where `default_audio_language` names a language: then the first
+kept track in it that is neither commentary nor re-encoded is the default and every other kept
+track loses the flag, a re-encoded one included. Where a language selection dropped the default track, the default passes
 to the first kept track that is not commentary, a copied track before a re-encoded one. Every
 other track keeps the `default` flag its source track had: where nothing else on the command line
 sets a disposition, the one ffmpeg would mark by inference is named with `-default`, so a source

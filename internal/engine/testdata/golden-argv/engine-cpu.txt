@@ -184,6 +184,15 @@ row: failed temp missing or empty
 == streams/default-kept/audio-jpn
 -hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0:0 -map 0:1 -map 0:3 -map 0:4 -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -x265-params log-level=error -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
+== streams/default-audio-language/eng
+-hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -x265-params log-level=error -disposition:a:0 -default -disposition:a:1 +default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
+row: failed temp missing or empty
+== streams/default-audio-language/top-level
+-hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -x265-params log-level=error -disposition:a:0 -default -disposition:a:1 +default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
+row: failed temp missing or empty
+== streams/default-audio-language/none-kept
+-hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -x265-params log-level=error -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
+row: failed temp missing or empty
 == streams/mov-text
 -hide_banner -nostdin -loglevel error -y -i <library>/subs.mp4 -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -x265-params log-level=error -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/subs.__transcoding__.mp4.holdfast-part
 row: failed temp missing or empty
@@ -198,6 +207,9 @@ row: failed temp missing or empty
 row: failed temp missing or empty
 == remux-only/default-dropped/audio-eng
 -hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0:0 -map 0:2 -map 0:3 -map 0:4 -c copy -disposition:a:0 +default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
+row: failed temp missing or empty
+== remux-only/default-audio-language/eng
+-hide_banner -nostdin -loglevel error -y -i <library>/default-jpn.mkv -map 0 -map -0:d? -c copy -disposition:a:0 -default -disposition:a:1 +default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/default-jpn.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
 == remux-only/pictures-font
 -hide_banner -nostdin -loglevel error -y -i <library>/pictures-font.mkv -map 0:10 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- ./pictures-font.__transcoding__.mkv.holdfast-part.picture0
