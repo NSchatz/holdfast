@@ -796,6 +796,51 @@ func TestNodeFixture_TheCapsHoldInsideTheGrantAndForReservedTickets(t *testing.T
 	is503(t, "the other poll at shutdown", <-second, "draining")
 }
 
+// TestNodeFixture_AReservedTicketCountsAgainstItsOwnNodesCap: with room under the global
+// cap, a node's ticket that is out still holds that node's per-node cap, so a second poll
+// from the SAME node is not reserved beside it. The test above holds only the global cap
+// against a ticket (its second poll is another node's); this one reaches the per-node half
+// of the count. It kills hub.go nodeLoadLocked's `onNode++` in the ticket loop
+// (INCREMENT_DECREMENT), which the scheduled mutation run reported NOT COVERED: with it
+// decremented the second poll is reserved and the node is handed more work than its cap.
+func TestNodeFixture_AReservedTicketCountsAgainstItsOwnNodesCap(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(o *Options) { o.MaxLeases = 9; o.MaxLeasesPerNode = 1 })
+	ctx := context.Background()
+
+	first := make(chan reply, 1)
+	go func() { first <- f.acquire("node-a") }()
+	eventually(t, "node-a's first poll", func() bool { return f.queuedPolls() == 1 })
+	second := make(chan reply, 1)
+	go func() { second <- f.acquire("node-a") }()
+	eventually(t, "node-a's second poll", func() bool { return f.queuedPolls() == 2 })
+
+	tk, err := f.hub.WaitDemand(ctx)
+	if err != nil || tk.Node() != "node-a" {
+		t.Fatalf("WaitDemand returned %v, %v; want node-a's first poll", tk, err)
+	}
+	short, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+	if tk2, err := f.hub.WaitDemand(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("with node-a's one ticket out, WaitDemand reserved %v (%v) - a second poll of the "+
+			"same node, past its per-node cap of one", tk2, err)
+	}
+	stop()
+
+	// The control: released, the ticket no longer counts, and the same node's poll is
+	// reserved again, so what refused above was the ticket and nothing else.
+	f.hub.Release(tk, nil)
+	short, stop = context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	tk, err = f.hub.WaitDemand(short)
+	if err != nil || tk.Node() != "node-a" {
+		t.Fatalf("after the release WaitDemand returned %v, %v; want a poll of node-a", tk, err)
+	}
+	f.hub.Release(tk, nil)
+	f.stop()
+	<-first
+	<-second
+}
+
 // TestNodeFixture_TheLongPollReturnsWhenTheBaseContextIsCancelled: a draining server does
 // not wait out a long-poll, and WaitDemand is released with it.
 func TestNodeFixture_TheLongPollReturnsWhenTheBaseContextIsCancelled(t *testing.T) {

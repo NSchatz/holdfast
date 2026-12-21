@@ -27,6 +27,20 @@ type streamSpec struct {
 	kind     string // "audio" or "subtitle"
 	language string
 	comment  bool
+	// dflt marks the stream with the container's `default` disposition. A fixture that marks
+	// none writes the dispositions it always did.
+	dflt bool
+	// surround writes an audio stream as a 5.1 FLAC track, the shape the audio keys
+	// re-encode and downmix, rather than a mono AAC one.
+	surround bool
+}
+
+// asDefault is spec marked with the container's `default` disposition.
+func asDefault(spec streamSpec) streamSpec { spec.dflt = true; return spec }
+
+// surroundAudio is a 5.1 FLAC audio stream in lang.
+func surroundAudio(lang string) streamSpec {
+	return streamSpec{kind: "audio", language: lang, surround: true}
 }
 
 func audioStream(lang string) streamSpec { return streamSpec{kind: "audio", language: lang} }
@@ -60,6 +74,11 @@ func mkSourceWithStreams(t *testing.T, ffmpeg, path string, specs ...streamSpec)
 	args := []string{"-hide_banner", "-loglevel", "error", "-y",
 		"-f", "lavfi", "-i", "testsrc2=duration=2:size=320x240:rate=10"}
 	for i, s := range specs {
+		if s.kind == "audio" && s.surround {
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("anoisesrc=c=pink:r=48000:a=0.1:d=2:seed=%d,"+
+				"aformat=channel_layouts=5.1", 7+i))
+			continue
+		}
 		if s.kind == "audio" {
 			args = append(args, "-f", "lavfi", "-i",
 				fmt.Sprintf("sine=frequency=%d:duration=2", 300+80*i))
@@ -86,8 +105,18 @@ func mkSourceWithStreams(t *testing.T, ffmpeg, path string, specs ...streamSpec)
 		if s.language != "" {
 			args = append(args, "-metadata:s:"+spec, "language="+s.language)
 		}
+		if s.surround {
+			args = append(args, "-c:"+spec, "flac")
+		}
+		var disp []string
+		if s.dflt {
+			disp = append(disp, "default")
+		}
 		if s.comment {
-			args = append(args, "-disposition:"+spec, "comment")
+			disp = append(disp, "comment")
+		}
+		if len(disp) > 0 {
+			args = append(args, "-disposition:"+spec, strings.Join(disp, "+"))
 		}
 	}
 	args = append(args, "--", path)

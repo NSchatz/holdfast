@@ -352,6 +352,10 @@ func goldenFixtures(t *testing.T, ffmpeg, ffprobe, dir string) map[string]string
 		audioStream("eng"), audioStream("jpn"), commentaryAudio("eng"),
 		subtitleStream("eng"), subtitleStream("fre"), subtitleStream(""))
 	mkSourceWithStreams(t, ffmpeg, filepath.Join(dir, "jpn-only.mkv"), audioStream("jpn"), subtitleStream("jpn"))
+	// The default audio and subtitle tracks are Japanese, so an English selection drops both
+	// and the kept English tracks take the default disposition on.
+	mkSourceWithStreams(t, ffmpeg, filepath.Join(dir, "default-jpn.mkv"), asDefault(audioStream("jpn")),
+		audioStream("eng"), asDefault(subtitleStream("jpn")), subtitleStream("eng"))
 	mkMP4WithSubs(t, ffmpeg, filepath.Join(dir, "subs.mp4"), "8M")
 
 	// Sources in every codec family and outside them, for the codec-family guard: an H.264
@@ -977,10 +981,16 @@ func engineArgvCases() []engineArgvCase {
 		root: "keep_commentary: false\naudio_languages: [eng]\nsubtitle_languages: [eng]"})
 	add(engineArgvCase{name: "streams/no-audio-left-fallback", source: "jpn-only.mkv",
 		root: "audio_languages: [eng]\nsubtitle_languages: [eng]"})
+	add(engineArgvCase{name: "streams/default-dropped/audio-eng/subtitles-eng", source: "default-jpn.mkv",
+		root: "audio_languages: [eng]\nsubtitle_languages: [eng]"})
+	add(engineArgvCase{name: "streams/default-kept/audio-jpn", source: "default-jpn.mkv",
+		root: "audio_languages: [jpn]"})
 	add(engineArgvCase{name: "streams/mov-text", source: "subs.mp4"})
 	add(engineArgvCase{name: "streams/mov-text/into-mkv", source: "subs.mp4", root: "container_ext: mkv"})
 	add(engineArgvCase{name: "remux-only", root: "remux_only: true", core: true})
 	add(engineArgvCase{name: "remux-only/audio-eng", source: "streams.mkv", root: "remux_only: true\naudio_languages: [eng]"})
+	add(engineArgvCase{name: "remux-only/default-dropped/audio-eng", source: "default-jpn.mkv",
+		root: "remux_only: true\naudio_languages: [eng]"})
 	add(engineArgvCase{name: "remux-only/pictures-font", source: "pictures-font.mkv", root: "remux_only: true"})
 
 	// Attached pictures.
