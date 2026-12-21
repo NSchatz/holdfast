@@ -649,18 +649,20 @@ func TestTargetsFor_BuildsOnlyTheEnabledTargetsInOrder(t *testing.T) {
 	radarr := newFake(t, arrList("/api/v3/movie", `[{"id": 5, "path": "/r/Film"}]`))
 	sonarr := newFake(t, arrList("/api/v3/series", `[{"id": 6, "path": "/s/Film"}]`))
 	plex := newFake(t, plexSectionsHandler(`{"MediaContainer": {"Directory": [{"key": "4", "Location": [{"path": "/p"}]}]}}`))
+	jellyfin := newFake(t, jellyfinHandler(`[{"Name": "Films", "Locations": ["/j"]}]`, nil))
 	cfg := &config.Config{
 		RadarrURL: radarr.srv.URL + "/", RadarrAPIKey: "file:/x", RadarrPathMap: config.PathMap{{From: "/lib", To: "/r"}},
 		SonarrURL: sonarr.srv.URL, SonarrAPIKey: "file:/x", SonarrPathMap: config.PathMap{{From: "/lib", To: "/s"}},
 		PlexURL: plex.srv.URL, PlexToken: "file:/x", PlexPathMap: config.PathMap{{From: "/lib", To: "/p"}},
+		JellyfinURL: jellyfin.srv.URL, JellyfinAPIKey: "file:/x", JellyfinPathMap: config.PathMap{{From: "/lib", To: "/j"}},
 	}
 	targets := TargetsFor(cfg, resolved)
 	var names []string
 	for _, target := range targets {
 		names = append(names, target.Name())
 	}
-	if strings.Join(names, ",") != "radarr,sonarr,plex" {
-		t.Fatalf("built %v, want radarr, sonarr, plex", names)
+	if strings.Join(names, ",") != "radarr,sonarr,plex,jellyfin" {
+		t.Fatalf("built %v, want radarr, sonarr, plex, jellyfin", names)
 	}
 	_, log := newRecorder()
 	run(t, targets, log, swapped("/lib/Film/film.mkv"))
@@ -668,9 +670,10 @@ func TestTargetsFor_BuildsOnlyTheEnabledTargetsInOrder(t *testing.T) {
 		f           *fake
 		header, key string
 	}{
-		"radarr": {radarr, "X-Api-Key", "radarr_api_key"},
-		"sonarr": {sonarr, "X-Api-Key", "sonarr_api_key"},
-		"plex":   {plex, "X-Plex-Token", "plex_token"},
+		"radarr":   {radarr, "X-Api-Key", "radarr_api_key"},
+		"sonarr":   {sonarr, "X-Api-Key", "sonarr_api_key"},
+		"plex":     {plex, "X-Plex-Token", "plex_token"},
+		"jellyfin": {jellyfin, "X-Emby-Token", "jellyfin_api_key"},
 	} {
 		posts := tc.f.posts()
 		if len(posts) != 1 {

@@ -1,6 +1,6 @@
 # Media-server clients
 
-What holdfast says to Radarr, Sonarr and Plex, when, and why it is shaped the way it is. This
+What holdfast says to Radarr, Sonarr, Plex and Jellyfin, when, and why it is shaped the way it is. This
 document is that argument's single home: the [design index](README.md) names the rule and links here rather than
 restating it. The keys, the requests and the deployment warning are in
 [`docs/post-swap-hook.md`](../post-swap-hook.md); the code is `internal/mediaclient`, the path
@@ -12,11 +12,12 @@ the wiring is `cmd/holdfast/mediaclients.go`.
 <a id="media-clients"></a>
 
 **A media server is told about a swap only after it has committed, once, by directory; and a
-file being played is held, which only ever delays.** Radarr, Sonarr and Plex are each asked one
-time, off the engine's workers, to rescan the one movie, series or directory the swapped file
-belongs to, and a request that fails is a `warn` record and nothing else. With Plex configured,
-a file Plex is playing is not started and is not swapped until it stops; when Plex cannot be
-asked, nothing is held. All of it is off until a target's address and credential are both set.
+file being played is held, which only ever delays.** Radarr, Sonarr, Plex and Jellyfin are each
+asked one time, off the engine's workers, to rescan the one movie, series or directory the
+swapped file belongs to, and a request that fails is a `warn` record and nothing else. With Plex
+or Jellyfin configured, a file either is playing is not started and is not swapped until it
+stops; when a server cannot be asked, it holds nothing. All of it is off until a target's
+address and credential are both set.
 
 ## After the commit, as an observer
 
@@ -71,9 +72,15 @@ Every request names exactly one thing:
   rescans every section. The one function that builds a refresh takes a section number - never
   `all` - and a non-empty absolute directory, or it refuses.
 
-A file that sits directly in a Plex section's location has that location as its directory, and
-a refresh restricted to a location is a scan of all of it. That request is not sent either; an
-`info` record says why, with a reason of its own.
+- Jellyfin's `POST /Library/Media/Updated` names paths, not libraries, and Jellyfin refreshes
+  the nearest item it knows at or above each one. A path below no library would be walked up to
+  whatever the server does know, so the directory is first placed below a library folder read
+  from `GET /Library/VirtualFolders`, and the one function that builds the body takes one
+  absolute, clean directory other than `/`, or it refuses.
+
+A file that sits directly in a Plex section's location, or a Jellyfin library's folder, has that
+location as its directory, and a refresh restricted to a location is a scan of all of it. That
+request is not sent either; an `info` record says why, with a reason of its own.
 
 A request holdfast cannot make specific is not sent. Triggering a whole-library rescan on every
 swap would be the kind of load on a household's services that makes an operator turn the
@@ -97,7 +104,10 @@ two entries share a side is refused at start, since one direction would then hav
 Replacing a file under a player is at best a stalled stream. On a local filesystem `rename(2)`
 leaves a reader's open descriptor on the old inode, so playback often continues; a player that
 re-opens by path, or a network filesystem, gets the new file mid-stream or an error. So with
-Plex configured holdfast asks what is being played and stays away from those files.
+Plex or Jellyfin configured holdfast asks what is being played and stays away from those files.
+With both, each is asked and a file is held when either names it: the hold is
+`mediaclient.AnyHeld` over one `PlayHold` per server, each with its own cache and its own
+fail-open state.
 
 It asks at two points, and both are outside the gates:
 
@@ -142,15 +152,59 @@ The argument against it is real: an operator who enabled the hold expects it to 
 why the outage is a `warn`, why it is said again after every recovery, and why this choice is
 recorded as **awaiting the owner's ratification** rather than as settled.
 
+Jellyfin's hold fails open on the same terms and the same figures, and each server fails open
+alone: one server's outage holds nothing and leaves the other's hold in force. Whether a hold
+over two servers should fail closed while ONE of them answers is part of the same open choice.
+
 ## Credentials
 
-The three credentials are references, in `config.SecretBearingKeys`, resolved once at start to a
+The four credentials are references, in `config.SecretBearingKeys`, resolved once at start to a
 `secret.Value` and handed to one client each. Each travels in a request header - `X-Api-Key`,
-`X-Plex-Token` - and never in a URL, so no request URL is credential-bearing. A failed request
+`X-Plex-Token`, and for Jellyfin `Authorization: MediaBrowser Token="..."` beside `X-Emby-Token`
+- and never in a URL, so no request URL is credential-bearing. Jellyfin accepts `X-Emby-Token`
+only while its `EnableLegacyAuthorization` is on, which v12 turns off by default; it is sent too
+because it is the header Emby documents, and Jellyfin reads `Authorization` first. A Jellyfin key
+holding a character that would break the quoted value is not rendered into `Authorization`, so
+such a request is answered as unauthorized rather than carrying something other than the key. A failed request
 is still never logged as its error text, because a Go `*url.Error` quotes the request URL and an
 operator may have put something into an address that does not belong there: a record carries a
 target name and a failure class from a closed vocabulary. The clients follow no redirect, so a
 credential header cannot be carried to an address the operator did not configure.
+
+<a id="jellyfin"></a>
+
+## Jellyfin and Emby
+
+The Jellyfin client is the Plex client's shape over Jellyfin's API, and it serves Emby too,
+which shares that API: one target, `jellyfin_url`, `jellyfin_api_key` and `jellyfin_path_map`.
+
+- **After a swap**: `GET /Library/VirtualFolders` for the libraries' folders, then, for a
+  directory that lies below one of them and is not one of them, one
+  `POST /Library/Media/Updated` with `{"Updates": [{"Path": <dir>, "UpdateType": "Modified"}]}`.
+  Jellyfin hands the path to its library monitor, which refreshes the nearest item it knows at or
+  above that directory after its own delay. The controller does not read `UpdateType`;
+  `Modified` is sent because it is what happened.
+- **The play hold**: `GET /Sessions`, and each session's `NowPlayingItem.Path`. An API key sees
+  every session; a session that plays nothing has no `NowPlayingItem` and holds nothing. The path
+  is the server's after its own network-path substitution, so the path map is written against
+  that spelling.
+- **PascalCase.** Jellyfin writes its JSON with PascalCase names, so those are the names read and
+  sent; an answer that is not the documented array is `unparseable-response`.
+
+**Sources** (read 2026-12-21), Jellyfin at tag `v12.4`
+(<https://github.com/jellyfin/jellyfin/tree/v12.4>, commit `83d0d0e7f76e`):
+`Jellyfin.Api/Controllers/LibraryController.cs` (`PostUpdatedMedia`, `[Authorize]`, 204),
+`Jellyfin.Api/Models/LibraryDtos/MediaUpdateInfoDto.cs` and `MediaUpdateInfoPathDto.cs`,
+`Emby.Server.Implementations/IO/LibraryMonitor.cs` and `FileRefresher.cs`,
+`Jellyfin.Api/Controllers/LibraryStructureController.cs` (`FirstTimeSetupOrElevated`),
+`MediaBrowser.Model/Entities/VirtualFolderInfo.cs`, `Jellyfin.Api/Controllers/SessionController.cs`,
+`Emby.Server.Implementations/Session/SessionManager.cs`, `MediaBrowser.Model/Dto/SessionInfoDto.cs`,
+`Emby.Server.Implementations/Dto/DtoService.cs`, `src/Jellyfin.Extensions/Json/JsonDefaults.cs`,
+`Jellyfin.Server.Implementations/Security/AuthorizationContext.cs`,
+`MediaBrowser.Model/Configuration/ServerConfiguration.cs` and
+`Jellyfin.Api/Auth/CustomAuthenticationHandler.cs`. Emby: the REST reference at
+<https://dev.emby.media/reference/RestAPI.html> (`postLibraryMediaUpdated`, `getSessions`) and
+<https://dev.emby.media/doc/restapi/API-Key-Authentication.html>.
 
 <a id="webhook-intake"></a>
 
@@ -246,11 +300,15 @@ path is given:
 
 ## What is not established
 
-No goal of this program contacts a real Plex, Sonarr or Radarr, so everything above is proved
-against fakes built from the documented shapes. Marked `ASSUMED` in `internal/mediaclient` and
+No goal of this program contacts a real Plex, Jellyfin, Emby, Sonarr or Radarr, so everything
+above is proved against fakes built from the documented shapes. Marked `ASSUMED` in `internal/mediaclient` and
 left for the owner's live check: that a real Plex session carries `Media[].Part[].file`; that
 the refresh path's `sectionId` is the section's `key`; the camelCase spelling of `seriesId` and
-`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder.
+`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder. For Jellyfin: that Emby answers
+the same three requests with the same shapes, fills `NowPlayingItem.Path`, and where its base path
+is; that Jellyfin's refresher may merge reports for sibling directories up to their common parent,
+which can be a whole library folder; and how Jellyfin's ignore rules treat `.holdfast-undo`. The
+live check (`scripts/client-report.sh`) does not cover Jellyfin yet.
 
 The webhook intake is proved against fixtures written by hand from the payload classes cited
 above, not against payloads captured from a running arr. `ASSUMED`, for the same live check: that

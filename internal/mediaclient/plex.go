@@ -282,3 +282,8 @@ func decodeObject(r io.Reader, v any) error {
 	}
 	return nil
 }
+
+// holdLabel is Plex's name in a hold record, the request Playing sends, and its hold reason.
+func (p *Plex) holdLabel() (display, attempted, reason string) {
+	return "Plex", "GET /status/sessions", HoldReason
+}
