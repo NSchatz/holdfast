@@ -53,7 +53,10 @@ for a library that wants both, and the re-encode is then added after every carri
 never the default track: its `-disposition:a:N 0` is written explicitly, as a downmix's is. A
 track re-encoded in its own place keeps the source track's dispositions, so it stays the default
 where the source's was; where a language selection dropped the default track, the default passes
-to the first kept track that is not commentary, a copied track before a re-encoded one
+to the first kept track that is not commentary, a copied track before a re-encoded one. Every
+other track keeps the `default` flag its source track had: where nothing else on the command line
+sets a disposition, the one ffmpeg would mark by inference is named with `-default`, so a source
+with no default audio track does not gain one from ffmpeg
 ([profiles.md](../profiles.md#stream-selection)).
 
 ## Why every layout is named, and 7.1 into AC-3 is copied

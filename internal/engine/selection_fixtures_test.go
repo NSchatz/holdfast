@@ -30,6 +30,10 @@ type streamSpec struct {
 	// dflt marks the stream with the container's `default` disposition. A fixture that marks
 	// none writes the dispositions it always did.
 	dflt bool
+	// notDefault writes the stream's dispositions out as none at all (`-disposition 0`), so
+	// the command line that makes the fixture sets a disposition and ffmpeg infers no default
+	// for it: a source with two or more tracks of a type and no default among them.
+	notDefault bool
 	// surround writes an audio stream as a 5.1 FLAC track, the shape the audio keys
 	// re-encode and downmix, rather than a mono AAC one.
 	surround bool
@@ -37,6 +41,9 @@ type streamSpec struct {
 
 // asDefault is spec marked with the container's `default` disposition.
 func asDefault(spec streamSpec) streamSpec { spec.dflt = true; return spec }
+
+// asNotDefault is spec written with no disposition at all, and so not the default one.
+func asNotDefault(spec streamSpec) streamSpec { spec.notDefault = true; return spec }
 
 // surroundAudio is a 5.1 FLAC audio stream in lang.
 func surroundAudio(lang string) streamSpec {
@@ -114,6 +121,9 @@ func mkSourceWithStreams(t *testing.T, ffmpeg, path string, specs ...streamSpec)
 		}
 		if s.comment {
 			disp = append(disp, "comment")
+		}
+		if len(disp) == 0 && s.notDefault {
+			disp = append(disp, "0")
 		}
 		if len(disp) > 0 {
 			args = append(args, "-disposition:"+spec, strings.Join(disp, "+"))

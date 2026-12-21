@@ -337,6 +337,58 @@ func (p *StreamPlan) DefaultDispositionArgs(transformedInPlace map[int]bool) []s
 	return args
 }
 
+// NoInferredDefaultArgs keeps the pinned ffmpeg from marking a default track the source
+// never had, on a command line that sets no disposition of its own (the caller asks it only
+// then). picturesAttached says the plan's attached pictures travel as Matroska attachments
+// rather than through the map (MapArgsWithoutPictures), so they are not output video streams.
+//
+// ffmpeg copies every input stream's dispositions, and then (fftools/ffmpeg_mux_init.c
+// set_dispositions) for each type with two or more output streams and none of them default it
+// marks the first one that is not an attached picture as the default, unless a `-disposition`
+// option appears anywhere on the command line. That inference would make the replacement
+// differ from the source in a flag a player chooses its track by, and whether it ran would
+// turn on options unrelated to it (an added track's disposition switches it off). So for each
+// type it would fire on, the stream it would mark is named with `-disposition:<v|a|s>:N
+// -default`: `-` takes away only the flag that stream does not carry, so every stream keeps
+// exactly the dispositions it copies from the source, and the option's presence switches the
+// inference off for the whole command line. A type with one stream, or with a default, writes
+// nothing, so the command line of a source whose every type has a default or a single stream
+// is the one it always was.
+func (p *StreamPlan) NoInferredDefaultArgs(picturesAttached bool) []string {
+	if p == nil {
+		return nil
+	}
+	aside := map[int]bool{}
+	if picturesAttached {
+		for _, s := range p.Pictures() {
+			aside[s.Index] = true
+		}
+	}
+	var args []string
+	for _, kind := range []struct{ typ, spec string }{
+		{probe.TypeVideo, "v"},
+		{probe.TypeAudio, "a"},
+		{probe.TypeSubtitle, "s"},
+	} {
+		n, pick, hasDefault := 0, -1, false
+		for _, s := range p.intended {
+			if s.Type != kind.typ || aside[s.Index] {
+				continue
+			}
+			hasDefault = hasDefault || s.Default
+			if pick < 0 && !s.AttachedPicture {
+				pick = n
+			}
+			n++
+		}
+		if n < 2 || hasDefault || pick < 0 {
+			continue
+		}
+		args = append(args, "-disposition:"+kind.spec+":"+strconv.Itoa(pick), "-default")
+	}
+	return args
+}
+
 // AttachedPictureIndexes are the OUTPUT video-relative indexes (the N of `v:N`) of the
 // attached pictures this plan carries - the streams a blanket `-c:v` would re-encode and
 // which must be pinned back to copy by their own per-stream option.
