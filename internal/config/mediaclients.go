@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// The media-server client keys (docs/design/media-clients.md#media-clients): three targets,
+// The media-server client keys (docs/design/media-clients.md#media-clients): four targets,
 // each an address, a credential reached by reference and an optional path map. Every one is
 // off until its address and its credential are both set.
 const (
@@ -19,15 +19,19 @@ const (
 	plexURLKey       = "plex_url"
 	plexTokenKey     = "plex_token"
 	plexPathMapKey   = "plex_path_map"
+
+	jellyfinURLKey     = "jellyfin_url"
+	jellyfinAPIKeyKey  = "jellyfin_api_key"
+	jellyfinPathMapKey = "jellyfin_path_map"
 )
 
-// pathMapKeys are the path-map keys, in the order Load parses them: the three media-server
+// pathMapKeys are the path-map keys, in the order Load parses them: the four media-server
 // maps and the worker's.
-var pathMapKeys = []string{radarrPathMapKey, sonarrPathMapKey, plexPathMapKey, workerPathMapKey}
+var pathMapKeys = []string{radarrPathMapKey, sonarrPathMapKey, plexPathMapKey, jellyfinPathMapKey, workerPathMapKey}
 
 // MediaTarget is one media-server target as the configuration states it.
 type MediaTarget struct {
-	// Name is the target's name in every log record: radarr, sonarr or plex.
+	// Name is the target's name in every log record: radarr, sonarr, plex or jellyfin.
 	Name string
 	// URLKey, CredentialKey and PathMapKey are the three configuration keys it is read from.
 	URLKey, CredentialKey, PathMapKey string
@@ -41,7 +45,7 @@ type MediaTarget struct {
 	credential string
 }
 
-// MediaTargets is the three targets in a fixed order: radarr, sonarr, plex.
+// MediaTargets is the four targets in a fixed order: radarr, sonarr, plex, jellyfin.
 func (c *Config) MediaTargets() []MediaTarget {
 	targets := []MediaTarget{
 		{Name: "radarr", URLKey: radarrURLKey, CredentialKey: radarrAPIKeyKey, PathMapKey: radarrPathMapKey,
@@ -50,6 +54,8 @@ func (c *Config) MediaTargets() []MediaTarget {
 			URL: c.SonarrURL, credential: c.SonarrAPIKey, PathMap: c.SonarrPathMap},
 		{Name: "plex", URLKey: plexURLKey, CredentialKey: plexTokenKey, PathMapKey: plexPathMapKey,
 			URL: c.PlexURL, credential: c.PlexToken, PathMap: c.PlexPathMap},
+		{Name: "jellyfin", URLKey: jellyfinURLKey, CredentialKey: jellyfinAPIKeyKey, PathMapKey: jellyfinPathMapKey,
+			URL: c.JellyfinURL, credential: c.JellyfinAPIKey, PathMap: c.JellyfinPathMap},
 	}
 	for i := range targets {
 		t := &targets[i]

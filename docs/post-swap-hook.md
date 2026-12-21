@@ -1,13 +1,13 @@
-# After a swap: Radarr, Sonarr and Plex
+# After a swap: Radarr, Sonarr, Plex and Jellyfin
 
-When holdfast replaces a file, Radarr, Sonarr and Plex keep describing the file that is gone -
-the old codec, the old size, the old streams - until their own scheduled rescan. This document
-is the deployment reference for the three optional clients that close that gap, and for the Plex
-play hold that comes with the Plex client. The reasoning behind their shape is in
-[`docs/design/media-clients.md`](design/media-clients.md#media-clients).
+When holdfast replaces a file, Radarr, Sonarr, Plex and Jellyfin keep describing the file that is
+gone - the old codec, the old size, the old streams - until their own scheduled rescan. This
+document is the deployment reference for the four optional clients that close that gap, and for
+the play hold that comes with the Plex and Jellyfin clients. The reasoning behind their shape is
+in [`docs/design/media-clients.md`](design/media-clients.md#media-clients).
 
-**Everything here is off by default.** With none of the nine keys below written, holdfast makes
-no request to any of the three services, and decides, encodes and swaps exactly as it did before
+**Everything here is off by default.** With none of the twelve keys below written, holdfast makes
+no request to any of the four services, and decides, encodes and swaps exactly as it did before
 they existed.
 
 Read [the warning](#x265-warning) before you enable `radarr_url` or `sonarr_url`.
@@ -19,6 +19,7 @@ Read [the warning](#x265-warning) before you enable `radarr_url` or `sonarr_url`
 | Radarr | `radarr_url` + `radarr_api_key` | `RescanMovie` for the one movie that owns the file's directory | nothing |
 | Sonarr | `sonarr_url` + `sonarr_api_key` | `RescanSeries` for the one series that owns the file's directory | nothing |
 | Plex | `plex_url` + `plex_token` | a partial scan of the file's directory | a file being played is held ([the play hold](#play-hold)) |
+| Jellyfin | `jellyfin_url` + `jellyfin_api_key` | the file's directory is reported as modified | a file being played is held ([the play hold](#play-hold)) |
 
 A target is enabled when its address and its credential are both set. One without the other
 refuses to start, naming the key.
@@ -38,7 +39,15 @@ plex_url: http://plex:32400
 plex_token: file:/run/secrets/plex-token
 plex_path_map:
   - {from: /media, to: /data/media}
+
+jellyfin_url: http://jellyfin:8096
+jellyfin_api_key: file:/run/secrets/jellyfin-api-key
+jellyfin_path_map:
+  - {from: /media, to: /data/media}
 ```
+
+Plex and Jellyfin may both be configured: each is told about every swap, and a file either of them
+is playing is held.
 
 The hook acts when a job ends `done` or `applied-despite-error` - the two states in which the
 file at the path is the replacement - under both `holdfast run` and `holdfast serve`. It does
@@ -64,6 +73,14 @@ puts an original back (restore is a local command and stays network-free).
   (`/movies/Film.mkv` with the location `/movies`), its directory IS the location, and a scan
   restricted to it would be a scan of the whole location. holdfast sends nothing to Plex for
   that swap and says so in one `info` record; Plex's own scheduled scan picks the file up.
+- **Jellyfin**: `GET /Library/VirtualFolders`, then `POST /Library/Media/Updated` with
+  `{"Updates": [{"Path": "<directory>", "UpdateType": "Modified"}]}`, once the directory is known
+  to lie below one of the libraries' folders (the longest, on whole components). Jellyfin walks up
+  from that directory to the nearest item it knows and refreshes it. The API key travels in the
+  `Authorization: MediaBrowser Token="..."` header only, never in a
+  URL. A directory no library folder owns sends nothing, because Jellyfin would walk up from it to
+  whatever it does know. **A flat Jellyfin library is not refreshed** either: a directory that is
+  a library's folder itself sends nothing, for the reason a flat Plex library does not.
 
 Sources, read 2026-10-02: the Plex Media Server API reference at <https://developer.plex.tv/pms/>
 (API version 1.2.3: `POST /library/sections/{sectionId}/refresh` with `path`, "Restrict refresh
@@ -73,6 +90,19 @@ header scheme); the Sonarr and Radarr v3 API descriptions
 <https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json>) and
 their `RescanSeriesCommand.cs` and `RescanMovieCommand.cs`, checked at the releases v4.0.20.3014
 and v6.4.4.10685.
+
+Jellyfin sources, read 2026-12-21, at the release tag v12.4
+(<https://github.com/jellyfin/jellyfin/tree/v12.4>) and the stable OpenAPI document
+(<https://api.jellyfin.org/openapi/jellyfin-openapi-stable.json>, 12.4.0):
+`Jellyfin.Api/Controllers/LibraryController.cs` (`PostUpdatedMedia`, answering 204),
+`Jellyfin.Api/Models/LibraryDtos/MediaUpdateInfoDto.cs` and `MediaUpdateInfoPathDto.cs`,
+`Emby.Server.Implementations/IO/LibraryMonitor.cs` and `FileRefresher.cs` (a path is refreshed as
+its nearest known ancestor), `LibraryStructureController.cs` (`GET /Library/VirtualFolders`,
+`Locations`), `SessionController.cs` and `SessionManager.cs` (`GET /Sessions`; an API key sees
+every session), `MediaBrowser.Model/Dto/SessionInfoDto.cs` (`NowPlayingItem`) and
+`Jellyfin.Server.Implementations/Security/AuthorizationContext.cs` (the `MediaBrowser` scheme;
+the legacy `X-Emby-Token` only while `EnableLegacyAuthorization` is on, off by default from v12,
+so holdfast does not send it). Emby shares much of this API, but it is untested and unsupported.
 
 ### What a failure does
 
@@ -86,7 +116,8 @@ Nothing, to the job. The hook observes a swap that has already been committed:
 - one target failing does not stop the others being asked;
 - the job's status, the replacement, the undo window's retained original and the exit code are
   what they would have been with no target configured;
-- a directory no movie, series or section owns sends nothing and is one `info` record.
+- a directory no movie, series, section or library folder owns sends nothing and is one `info`
+  record.
 
 The requests are sent off the engine's workers, from a queue of 64 swaps. If a target hangs for
 long enough that the queue fills, the next swap is dropped from it with one `warn` record.
@@ -113,11 +144,13 @@ holdfast sees it, `to` is the same directory as that service sees it.
 - Two entries with the same `from`, or the same `to`, refuse to start: one path would map two
   ways.
 - A path map is written in the config file. It has no environment form, and
-  `HOLDFAST_PLEX_PATH_MAP` (or either of the other two) refuses to start.
+  `HOLDFAST_PLEX_PATH_MAP` (or any of the other three) refuses to start.
 - Both sides use `/`. A service that reports Windows paths is not supported by a path map.
 
-The Plex play hold uses `plex_path_map` in the other direction, to turn the file Plex says it is
-playing back into the path holdfast knows it by.
+The play hold uses `plex_path_map` and `jellyfin_path_map` in the other direction, to turn the
+file Plex or Jellyfin says it is playing back into the path holdfast knows it by. Jellyfin names
+the file after its own path substitution (Dashboard, Libraries, shared network folders) where one
+is set, so `jellyfin_path_map` is written against that spelling.
 
 Playback evidence (`playback_source: tautulli`) reads `plex_path_map` in that direction too: Tautulli
 names a played file as Plex sees it, so the map turns it back into the path holdfast swapped
@@ -181,11 +214,14 @@ negated `ResolutionSpecification` of 2160.
 
 <a id="play-hold"></a>
 
-## The Plex play hold
+## The play hold (Plex and Jellyfin)
 
 With the Plex target configured, holdfast does not replace a file that Plex is playing. It
 asks `GET /status/sessions`, maps each file a session names back to its own view with
-`plex_path_map`, and checks twice:
+`plex_path_map`, and checks twice. With the Jellyfin target configured it does the same with
+Jellyfin: `GET /Sessions`, each session's `NowPlayingItem.Path`, mapped back with
+`jellyfin_path_map`. With both configured a file either of them is playing is held. The two
+checks:
 
 - **Before a job starts.** A file being played is not started: it is not encoded, and no ledger
   row is written for it, so it stays a candidate and the next scan (or the next `run`) offers it
@@ -210,15 +246,18 @@ after Plex does.
 **It fails open.** When Plex cannot be asked - the connection refused, a non-2xx answer, an
 answer that does not parse, no answer in time - no file is held, and one `warn` record says so.
 Nothing more is said until Plex answers again. This mirrors the Tautulli pause, which also fails
-open, and it is **awaiting the owner's ratification**: the alternative, holding every file while
-Plex is unreachable, would stop all work for as long as Plex is down.
+open, and the owner has **ratified** it: the alternative, holding every file while
+Plex is unreachable, would stop all work for as long as Plex is down. Jellyfin's hold is the same,
+with the same 2 and 60 second figures, and each server fails open on its own: Plex being down
+neither holds a file nor stops Jellyfin's hold, and the other way round.
 
 With `plex_path_map` written, a file Plex names that no entry's `to` covers is ignored: it is
 outside what the map says the two share. With no map, Plex's path is taken as holdfast's.
 
-What it does not see: a session whose file Plex does not name (the hold then knows no path), a
-file played through a path that only matches after resolving a symbolic link, and any player
-that is not Plex. The Tautulli pause (`tautulli_url`) is separate and unchanged: it pauses the
+What it does not see: a session whose file Plex or Jellyfin does not name (the hold then knows no
+path), a file played through a path that only matches after resolving a symbolic link, and any
+player that is neither Plex nor Jellyfin. A paused Jellyfin session still names its item, so it
+holds it, as a paused Plex session does. The Tautulli pause (`tautulli_url`) is separate and unchanged: it pauses the
 feed of new files while anything at all is streaming, and it runs under `serve` only.
 
 ## The token and the keys
@@ -227,9 +266,12 @@ feed of new files while anything at all is streaming, and it runs under `serve` 
   sessions list are admin-scoped in the Plex API; a token without that scope is answered `401`
   or `403`, which holdfast reports as `unauthorized`.
 - `radarr_api_key` and `sonarr_api_key` are each application's API key (Settings > General).
-- All three are **references**, never values: `file:<path>` or `cmd:<argv>`. A literal in the
-  config file or in `HOLDFAST_PLEX_TOKEN`, `HOLDFAST_SONARR_API_KEY` or
-  `HOLDFAST_RADARR_API_KEY` refuses to start. See [`docs/secrets.md`](secrets.md).
+- **`jellyfin_api_key` is an API key** made in Jellyfin's Dashboard under API Keys. Jellyfin gives
+  an API key the administrator role, which the library-folder list needs, and lets it see every
+  session.
+- All four are **references**, never values: `file:<path>` or `cmd:<argv>`. A literal in the
+  config file or in `HOLDFAST_PLEX_TOKEN`, `HOLDFAST_JELLYFIN_API_KEY`, `HOLDFAST_SONARR_API_KEY`
+  or `HOLDFAST_RADARR_API_KEY` refuses to start. See [`docs/secrets.md`](secrets.md).
 - Each address is a plain `http://` or `https://` URL: a scheme, a host and an optional base
   path. Userinfo, a query or a fragment in it - or a bare `?` or `#` - refuses to start.
 - No log record carries a credential or a request URL. A failed request is reported as a target
@@ -245,8 +287,8 @@ feed of new files while anything at all is streaming, and it runs under `serve` 
   sub-folders whose name starts with a dot (`ExcludedSubFoldersRegex` in each
   `DiskScanService.cs` includes `\.[^\\/]+`), so an arr rescan does not import what is in it.
   How Plex treats a dot-prefixed folder during a partial scan is **not established** by any
-  source read here (`ASSUMED` ignored, unverified): if retained originals appear in Plex as
-  duplicates, that is where to look. The folder exists with or without these clients; they only
+  source read here (`ASSUMED` ignored, unverified), and neither is how Jellyfin's ignore rules
+  treat it: if retained originals appear in Plex or Jellyfin as duplicates, that is where to look. The folder exists with or without these clients; they only
   make the scan sooner.
 - **An arr re-download** - [the warning above](#x265-warning).
 - **The whole-library list.** Finding the owner reads `GET /api/v3/movie` or
@@ -254,4 +296,8 @@ feed of new files while anything at all is streaming, and it runs under `serve` 
 - **What the services then do** is theirs. The tests here prove the requests holdfast sends
   against fakes; only a live check against your own services shows their reaction.
   `scripts/client-report.sh` is that check: it sends these requests to your own Plex, Sonarr or
-  Radarr and writes a redacted report ([`docs/client-reports.md`](client-reports.md)).
+  Radarr and writes a redacted report ([`docs/client-reports.md`](client-reports.md)). It does not
+  cover Jellyfin yet.
+- **Jellyfin coalesces.** Reports that arrive inside Jellyfin's library-monitor delay for sibling
+  directories may be merged by Jellyfin into one refresh of their common parent, which can be a
+  whole library folder. That merging is Jellyfin's own, and holdfast cannot prevent it.

@@ -36,12 +36,14 @@ const (
 	radarrKeySentinel = "RESOLVED-RADARR-KEY-MUST-NEVER-BE-EMITTED"
 	sonarrKeySentinel = "RESOLVED-SONARR-KEY-MUST-NEVER-BE-EMITTED"
 	plexTokenSentinel = "RESOLVED-PLEX-TOKEN-MUST-NEVER-BE-EMITTED"
+	jellyfinSentinel  = "RESOLVED-JELLYFIN-KEY-MUST-NEVER-BE-EMITTED"
 )
 
 func assertNoMediaCredential(t *testing.T, where, text string) {
 	t.Helper()
 	for key, value := range map[string]string{
 		"radarr_api_key": radarrKeySentinel, "sonarr_api_key": sonarrKeySentinel, "plex_token": plexTokenSentinel,
+		"jellyfin_api_key": jellyfinSentinel,
 	} {
 		if strings.Contains(text, value) {
 			t.Errorf("%s LEAKED the resolved value of %s:\n%s", where, key, text)
@@ -116,6 +118,8 @@ const (
 	radarrDir = "/movies/Synthetic Film"
 	sonarrDir = "/tv/Synthetic Show/Season 1"
 	plexDir   = "/data/movies/Synthetic Film"
+	// jellyfinDir lies below the fake Jellyfin's "/jf/movies" library folder.
+	jellyfinDir = "/jf/movies/Synthetic Film"
 )
 
 // fakeArr answers the list endpoint with list and accepts every command.
@@ -177,6 +181,35 @@ func plexSessionsJSON(files []string) string {
 	return string(b)
 }
 
+// fakeJellyfin answers GET /Library/VirtualFolders, accepts every POST
+// /Library/Media/Updated with 204, and answers GET /Sessions from playing(): the files being
+// played, in Jellyfin's own view, each as a session's NowPlayingItem.Path.
+func fakeJellyfin(t *testing.T, playing func() []string) *mediaFake {
+	t.Helper()
+	return newMediaFake(t, func(w http.ResponseWriter, r mediaRequest, _ <-chan struct{}) {
+		switch {
+		case r.Method == http.MethodGet && r.Path == "/Library/VirtualFolders":
+			_, _ = io.WriteString(w, `[{"Name": "Films", "Locations": ["/jf/movies"], "CollectionType": "movies"},
+			  {"Name": "Shows", "Locations": ["/jf/tv"], "CollectionType": "tvshows"}]`)
+		case r.Method == http.MethodGet && r.Path == "/Sessions":
+			type item struct {
+				Path string `json:"Path"`
+			}
+			sessions := []map[string]any{{"Id": "idle", "Client": "Synthetic Web"}}
+			for _, f := range playing() {
+				sessions = append(sessions, map[string]any{"Id": "synthetic", "PlayState": map[string]any{"IsPaused": false},
+					"NowPlayingItem": item{Path: f}})
+			}
+			b, _ := json.Marshal(sessions)
+			_, _ = w.Write(b)
+		case r.Method == http.MethodPost && r.Path == "/Library/Media/Updated":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
 func nothingPlaying() []string { return nil }
 
 // credentialFile writes one resolved credential to a file and returns its reference.
@@ -203,6 +236,11 @@ func sonarrConfig(t *testing.T, addr string) string {
 func plexConfig(t *testing.T, addr string) string {
 	return "plex_url: " + addr + "\nplex_token: " + credentialFile(t, "plex", plexTokenSentinel) +
 		"\nplex_path_map:\n  - {from: LIB, to: \"" + plexDir + "\"}\n"
+}
+
+func jellyfinConfig(t *testing.T, addr string) string {
+	return "jellyfin_url: " + addr + "\njellyfin_api_key: " + credentialFile(t, "jellyfin", jellyfinSentinel) +
+		"\njellyfin_path_map:\n  - {from: LIB, to: \"" + jellyfinDir + "\"}\n"
 }
 
 // mediaLibrary is the smallest swapping fixture (preflightLibrary, the perceptual gate off:
@@ -351,6 +389,89 @@ func TestMediaClients_AfterASwapPlexGetsAPartialRefreshOfTheSectionPath(t *testi
 		t.Errorf("the run does not record that the partial scan was requested:\n%s", output)
 	}
 	assertNoMediaCredential(t, "the run's output", output)
+}
+
+// TestMediaClients_JellyfinIsToldTheDirectoryAndAFileItPlaysIsHeld: through the real `run`,
+// a file the fake Jellyfin reports as playing is held at the door - no row, no swap, no
+// update - and once it stops the same file is swapped and Jellyfin receives exactly one POST
+// /Library/Media/Updated naming the file's directory as Jellyfin sees it. The key travels in
+// its headers and reaches no stream.
+func TestMediaClients_JellyfinIsToldTheDirectoryAndAFileItPlaysIsHeld(t *testing.T) {
+	shortMediaIntervals(t, mediaDrainBound, time.Millisecond, 50*time.Millisecond)
+	var mu sync.Mutex
+	var playing []string
+	jellyfin := fakeJellyfin(t, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return playing
+	})
+	cfgPath, _, state, src := mediaLibrary(t, jellyfinConfig(t, jellyfin.srv.URL))
+	before := sha256File(t, src)
+	mu.Lock()
+	playing = []string{jellyfinDir + "/" + filepath.Base(src)}
+	mu.Unlock()
+
+	type result struct {
+		code   int
+		output string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, output := runCaptured(t, cfgPath)
+		done <- result{code, output}
+	}()
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(45 * time.Second):
+		mu.Lock()
+		playing = nil
+		mu.Unlock()
+		r = <-done
+		t.Fatalf("the run did not return while Jellyfin was playing the file: it was STARTED rather than held.\n%s", r.output)
+	}
+	if r.code != 0 {
+		t.Fatalf("run exited %d with the file being played:\n%s", r.code, r.output)
+	}
+	if got := sha256File(t, src); got != before {
+		t.Fatal("the source changed while Jellyfin was playing it")
+	}
+	if j, ok := jobFor(t, state, src); ok {
+		t.Fatalf("a ledger row was written for a file that was only held: %+v", j)
+	}
+	if len(jellyfin.writes()) != 0 {
+		t.Errorf("an update was sent for a file that was never swapped: %+v", jellyfin.writes())
+	}
+	if !strings.Contains(r.output, "being played in Jellyfin") {
+		t.Errorf("the hold record does not name Jellyfin:\n%s", r.output)
+	}
+
+	mu.Lock()
+	playing = nil
+	mu.Unlock()
+	code, output := runCaptured(t, cfgPath)
+	if code != 0 {
+		t.Fatalf("the run after the playback stopped exited %d:\n%s", code, output)
+	}
+	requireSwapped(t, state, src, before)
+	writes := jellyfin.writes()
+	if len(writes) != 1 || writes[0].Method != http.MethodPost || writes[0].Path != "/Library/Media/Updated" {
+		t.Fatalf("jellyfin received %+v, want exactly one POST /Library/Media/Updated", writes)
+	}
+	want := `{"Updates":[{"Path":"` + jellyfinDir + `","UpdateType":"Modified"}]}`
+	if writes[0].Body != want {
+		t.Errorf("the update body is %s, want %s", writes[0].Body, want)
+	}
+	for _, req := range jellyfin.seen() {
+		if req.Header.Get("Authorization") != `MediaBrowser Token="`+jellyfinSentinel+`"` ||
+			req.Header.Get("X-Emby-Token") != "" || strings.Contains(req.RawQuery, jellyfinSentinel) {
+			t.Errorf("%s %s did not carry the key in its headers only", req.Method, req.Path)
+		}
+	}
+	if !strings.Contains(output, "post-swap rescan requested") || !strings.Contains(output, "target=jellyfin") {
+		t.Errorf("the run does not record that Jellyfin was told:\n%s", output)
+	}
+	assertNoMediaCredential(t, "the run's output", r.output+output)
 }
 
 // TestMediaClients_AfterASwapSonarrGetsRescanSeriesAndRadarrGetsRescanMovie: a real swap
@@ -789,8 +910,10 @@ func TestPostSwapHook_AC14_NoCredentialInAnyStartupRecord(t *testing.T) {
 	radarr := fakeArr(t, "/api/v3/movie", `[{"id": 41, "path": "/movies/Synthetic Film"}]`)
 	sonarr := fakeArr(t, "/api/v3/series", `[{"id": 52, "path": "/tv/Synthetic Show"}]`)
 	plex := fakePlex(t, nothingPlaying)
+	jellyfin := fakeJellyfin(t, nothingPlaying)
 	cfgPath, _, state, src := mediaLibrary(t, "log_level: debug\nserver_addr: 127.0.0.1:0\n"+
-		radarrConfig(t, radarr.srv.URL)+sonarrConfig(t, sonarr.srv.URL)+plexConfig(t, plex.srv.URL))
+		radarrConfig(t, radarr.srv.URL)+sonarrConfig(t, sonarr.srv.URL)+plexConfig(t, plex.srv.URL)+
+		jellyfinConfig(t, jellyfin.srv.URL))
 	before := sha256File(t, src)
 
 	// validate: the configuration is accepted, and nothing it prints is a credential.
@@ -809,10 +932,11 @@ func TestPostSwapHook_AC14_NoCredentialInAnyStartupRecord(t *testing.T) {
 	assertNoMediaCredential(t, "run at debug", output)
 	if !strings.Contains(output, "media-server clients") || !strings.Contains(output, "radarr=true") ||
 		!strings.Contains(output, "sonarr=true") || !strings.Contains(output, "plex=true") ||
-		!strings.Contains(output, "plex_play_hold=true") {
+		!strings.Contains(output, "plex_play_hold=true") || !strings.Contains(output, "jellyfin=true") ||
+		!strings.Contains(output, "jellyfin_play_hold=true") {
 		t.Errorf("the start-up record does not say which targets are on:\n%s", output)
 	}
-	for name, f := range map[string]*mediaFake{"radarr": radarr, "sonarr": sonarr, "plex": plex} {
+	for name, f := range map[string]*mediaFake{"radarr": radarr, "sonarr": sonarr, "plex": plex, "jellyfin": jellyfin} {
 		if len(f.writes()) != 1 {
 			t.Errorf("%s did not receive its request, so the run proves nothing about it: %+v", name, f.seen())
 		}
@@ -912,7 +1036,7 @@ func TestPostSwapHook_AC15_TheDeploymentDocumentStatesTheWarningAndTheFigures(t 
 		"asking again every 15 seconds", "reused for 2 seconds", ".holdfast-undo",
 		"every 10 minutes", "reused for 60 seconds", "A flat Plex library is not refreshed",
 		"a session left paused pins a worker",
-		"must be an admin token", "It fails open", "awaiting the owner's ratification",
+		"must be an admin token", "It fails open", "the owner has **ratified** it",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/post-swap-hook.md does not state %q", want)
@@ -928,7 +1052,8 @@ func TestPostSwapHook_AC15_TheDeploymentDocumentStatesTheWarningAndTheFigures(t 
 	}
 	example := string(readAll(t, filepath.Join("..", "..", "config.example.yaml")))
 	for _, want := range []string{"docs/post-swap-hook.md", "radarr_url", "radarr_api_key", "radarr_path_map",
-		"sonarr_url", "sonarr_api_key", "sonarr_path_map", "plex_url", "plex_token", "plex_path_map"} {
+		"sonarr_url", "sonarr_api_key", "sonarr_path_map", "plex_url", "plex_token", "plex_path_map",
+		"jellyfin_url", "jellyfin_api_key", "jellyfin_path_map"} {
 		if !strings.Contains(example, want) {
 			t.Errorf("config.example.yaml does not name %q", want)
 		}

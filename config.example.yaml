@@ -1133,9 +1133,9 @@ dry_run: false
 # playback_played_fraction: 0.9  # how far into a file a session must get to have
 #                              #   played it through (0.5-1; 0 means the default of 0.9).
 
-# --- RADARR, SONARR AND PLEX (docs/post-swap-hook.md) ---------------------------
-# All OFF by default: with none of these nine keys written holdfast sends no request to
-# any of the three and decides exactly as it always did. A target is ON when its address
+# --- RADARR, SONARR, PLEX AND JELLYFIN (docs/post-swap-hook.md) ------------------
+# All OFF by default: with none of these twelve keys written holdfast sends no request to
+# any of the four and decides exactly as it always did. A target is ON when its address
 # and its credential are BOTH set; one without the other refuses to start.
 #
 # READ docs/post-swap-hook.md BEFORE ENABLING radarr_url OR sonarr_url: with the TRaSH
@@ -1161,6 +1161,13 @@ dry_run: false
 #                              #   cannot be asked, nothing is held (it fails open) and one
 #                              #   warning says so. plex_token is a SECRET REFERENCE and
 #                              #   must be an ADMIN token (the server owner's).
+# jellyfin_url: ""             # e.g. http://jellyfin:8096. After a swap,
+# jellyfin_api_key: ""         #   Jellyfin is told the file's DIRECTORY was modified, only
+# jellyfin_path_map: []        #   when it lies below a library folder (never the folder
+#                              #   itself). A file Jellyfin is PLAYING is held, exactly as
+#                              #   with Plex; with both on, either one playing holds it.
+#                              #   jellyfin_api_key is a SECRET REFERENCE to an API key
+#                              #   (Dashboard > API Keys).
 #
 # One attempt per target per swap, off the encode workers, 10s per request, no retry: a
 # failure is one warning and changes nothing about the job, the swap, the undo window or
@@ -1247,15 +1254,16 @@ dry_run: false
 #                              #   unmapped name; a worker with the server's own paths maps
 #                              #   the directory to itself. No HOLDFAST_* form.
 
-# --- THE NINE SECRET KEYS (secrets K1) ----------------------------------------
+# --- THE ELEVEN SECRET KEYS (secrets K1) --------------------------------------
 # server_auth_token, server_read_token, notify_url, tautulli_api_key, radarr_api_key,
-# sonarr_api_key, plex_token, webhook_token and node_token carry a REFERENCE
+# sonarr_api_key, plex_token, jellyfin_api_key, webhook_token, node_token and
+# server_tls_key carry a REFERENCE
 # to a credential, never a credential. Two forms, and deliberately no third:
 #
 #   file:/run/secrets/holdfast-token     the file's CONTENTS are the value
 #   cmd:/usr/local/bin/fetch-my-secret   the command's STDOUT is the value
 #
-# A LITERAL credential in any of those nine keys - in this file OR in the matching
+# A LITERAL credential in any of those eleven keys - in this file OR in the matching
 # HOLDFAST_* environment variable - REFUSES TO START, naming the key and how to convert
 # it. That is deliberate, and the reason is the encoder: holdfast starts ffmpeg and
 # ffprobe as child processes, and a child inherits its parent's environment, so a

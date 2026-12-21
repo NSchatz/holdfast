@@ -1237,9 +1237,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// interrupt silences it at once.
 	stopProgress := startRunProgress(ctx, eng, stderr)
 	// The media-server clients, beside the reporter and only where one is configured: the
-	// post-swap rescan observes what the pass commits, and the Plex play hold stands at the
-	// door of each job and in front of each swap. The drain runs once the pass is over,
-	// interrupted or not, for at most its bound, and never changes the exit code.
+	// post-swap rescan observes what the pass commits, and the Plex and Jellyfin play hold
+	// stands at the door of each job and in front of each swap. The drain runs once the pass
+	// is over, interrupted or not, for at most its bound, and never changes the exit code.
 	drainMediaClients := attachMediaClients(eng, cfg, secrets, log)
 	defer drainMediaClients()
 
@@ -1485,8 +1485,8 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	}
 	eng.Observer = fanout(observers) // live job-state → SSE + metrics + notifications
 	// The media-server clients, beside those and only where one is configured: the post-swap
-	// rescan joins the fan-out, and the Plex play hold stands at the door of each job and in
-	// front of each swap. They are drained at shutdown, after the engine has stopped.
+	// rescan joins the fan-out, and the Plex and Jellyfin play hold stands at the door of each
+	// job and in front of each swap. They are drained at shutdown, after the engine has stopped.
 	drainMediaClients := attachMediaClients(eng, cfg, secrets, log)
 
 	// Host-fair scheduler: run-window + CPU-load cap + optional Tautulli pause. It
