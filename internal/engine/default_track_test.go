@@ -195,3 +195,44 @@ func TestStreamPlan_DefaultDispositionArgs(t *testing.T) {
 		})
 	}
 }
+
+// TestPinnedFFmpeg_LeftAloneLosesOrMisplacesTheDefault pins the pinned ffmpeg's own
+// disposition handling that DefaultDispositionArgs exists for, on the command lines this
+// build wrote before it: a lone kept track is not made default, a command line that sets any
+// disposition (an added track's `0`) infers none, and two or more kept tracks with none
+// default get the FIRST marked, commentary or not. A pin whose ffmpeg stops doing any of this
+// reds here, and the rule in docs/profiles.md#stream-selection is then to be read again.
+func TestPinnedFFmpeg_LeftAloneLosesOrMisplacesTheDefault(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	// 0 video, 1 jpn (default), 2 eng commentary, 3 eng, 4 fre.
+	mkSourceWithStreams(t, ffmpeg, src, asDefault(audioStream("jpn")), commentaryAudio("eng"),
+		audioStream("eng"), audioStream("fre"))
+	if got := defaultsOf(t, ffprobe, src, "a"); !reflect.DeepEqual(got, []bool{true, false, false, false}) {
+		t.Fatalf("the fixture's audio default dispositions are %v, want only the first", got)
+	}
+	cases := []struct {
+		name string
+		args []string
+		want []bool
+	}{
+		{"lone kept track", []string{"-map", "0:0", "-map", "0:3", "-c", "copy"}, []bool{false}},
+		{"first kept is commentary", []string{"-map", "0:0", "-map", "0:2", "-map", "0:3", "-map", "0:4", "-c", "copy"},
+			[]bool{true, false, false}},
+		{"an added track's disposition", []string{"-map", "0:0", "-map", "0:3", "-map", "0:4", "-map", "0:3", "-c", "copy",
+			"-disposition:a:2", "0"}, []bool{false, false, false}},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := filepath.Join(dir, "out"+string(rune('0'+i))+".mkv")
+			args := append([]string{"-hide_banner", "-loglevel", "error", "-y", "-i", src}, c.args...)
+			ff(t, ffmpeg, append(args, "-f", "matroska", "--", out)...)
+			got := defaultsOf(t, ffprobe, out, "a")
+			t.Logf("pinned ffmpeg, %v: audio default dispositions %v", c.args, got)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("the pinned ffmpeg wrote audio default dispositions %v for %v, want %v", got, c.args, c.want)
+			}
+		})
+	}
+}
