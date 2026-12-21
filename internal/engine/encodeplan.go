@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -1001,7 +1002,7 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 		// The intended stream map and `-c copy`, and nothing else: every structural gate an
 		// encode is held to still runs against what it produces.
 		body = append(append(body, "-c", "copy"), p.AudioTracks.Args()...)
-		return nil, append(body, p.defaultDispositionArgs()...), nil
+		return nil, append(body, p.dispositionArgs(body)...), nil
 	}
 
 	// Every carried stream is copied - that is the whole of what this build does to audio,
@@ -1046,13 +1047,34 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	// nothing, so a job whose configuration sets no audio key builds the command line it
 	// always did.
 	body = append(body, p.AudioTracks.Args()...)
-	// The default track handed on where the selection dropped it, and nothing on a plan that
-	// drops nothing or keeps the source's default (StreamPlan.DefaultDispositionArgs).
-	body = append(body, p.defaultDispositionArgs()...)
+	// The default track handed on where the selection dropped it, or ffmpeg's own inference of
+	// one switched off where it would otherwise mark a default the source never had, and
+	// nothing on every other plan (dispositionArgs).
+	body = append(body, p.dispositionArgs(body)...)
 
 	// The device options are GLOBAL and must precede -i, so the hwupload filter (added by
 	// videoArgs for VAAPI) and the QSV encoder have a device to target.
 	return deviceArgs(p.Video), body, nil
+}
+
+// dispositionArgs is every disposition option the plan writes past the ones in body (an added
+// track's `0`): the default track handed on where the selection dropped it
+// (StreamPlan.DefaultDispositionArgs), and, where the command line would otherwise set no
+// disposition at all, the one option per type that keeps the pinned ffmpeg from marking a
+// default the source never had (StreamPlan.NoInferredDefaultArgs). Any disposition option
+// already switches that inference off for the whole command line, so where one is written
+// nothing more is. The output's `default` flags are then the source's, as the plan changes
+// them, and never ffmpeg's inference.
+func (p *EncodePlan) dispositionArgs(body []string) []string {
+	if args := p.defaultDispositionArgs(); len(args) > 0 {
+		return args
+	}
+	for _, a := range body {
+		if strings.HasPrefix(a, "-disposition") {
+			return nil
+		}
+	}
+	return p.Streams.NoInferredDefaultArgs(len(p.coverArt.attached) > 0)
 }
 
 // defaultDispositionArgs is the intended map's default-track hand-on, told which carried

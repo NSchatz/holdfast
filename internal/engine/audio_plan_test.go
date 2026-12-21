@@ -64,7 +64,9 @@ func TestAudio_KeysUnsetChangeNoArgvNoDecisionAndRunNoProbe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Join(body, " "); got != "-map 0 -map -0:d? -c copy" {
+		// audioStreams marks no track default, so the option that keeps ffmpeg from inferring
+		// one is there whatever the audio keys say (StreamPlan.NoInferredDefaultArgs).
+		if got := strings.Join(body, " "); got != "-map 0 -map -0:d? -c copy -disposition:a:0 -default" {
 			t.Errorf("%s: body = %s", name, got)
 		}
 	}

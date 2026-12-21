@@ -14,7 +14,8 @@ import (
 // The default track. A selection that drops the stream carrying the `default` disposition
 // hands the flag on to the first kept stream of that type that is not commentary, preferring
 // one the encode copies; a selection that keeps the source's default changes no disposition;
-// an added track (a downmix, a kept original's re-encode) is never the default one
+// an added track (a downmix, a kept original's re-encode) is never the default one; and a
+// source with no default track of a type gains none, whatever ffmpeg would infer
 // (docs/profiles.md#stream-selection).
 //
 // Each case runs a real source with real dispositions through the production encoder and
@@ -112,6 +113,38 @@ func TestStreamSelection_HandsOnADroppedDefaultTrack(t *testing.T) {
 			wantAudio: []bool{false, true},
 			wantSubs:  []bool{},
 		},
+		{
+			// No default in the source and nothing dropped: left to ffmpeg, two tracks of a type
+			// with none default get the first one marked. The replacement carries what the
+			// source did, no default of either type.
+			name: "none/nothing-dropped",
+			specs: []streamSpec{asNotDefault(audioStream("eng")), asNotDefault(audioStream("jpn")),
+				asNotDefault(subtitleStream("eng")), asNotDefault(subtitleStream("jpn"))},
+			root:      "",
+			wantAudio: []bool{false, false},
+			wantSubs:  []bool{false, false},
+		},
+		{
+			// No default in the source and a selection that keeps two of three tracks of each
+			// type: still none.
+			name: "none/two-kept",
+			specs: []streamSpec{asNotDefault(audioStream("eng")), asNotDefault(audioStream("jpn")),
+				asNotDefault(audioStream("fre")), asNotDefault(subtitleStream("eng")),
+				asNotDefault(subtitleStream("jpn")), asNotDefault(subtitleStream("fre"))},
+			root:      "    audio_languages: [eng, fre]\n    subtitle_languages: [eng, fre]\n",
+			wantAudio: []bool{false, false},
+			wantSubs:  []bool{false, false},
+		},
+		{
+			// The default dropped and only commentary kept, two of it: nothing may take the
+			// default, and left to ffmpeg the first commentary track would.
+			name: "dropped/two-commentary-kept",
+			specs: []streamSpec{asDefault(audioStream("jpn")), commentaryAudio("eng"),
+				commentaryAudio("fre")},
+			root:      "    audio_languages: [eng, fre]\n",
+			wantAudio: []bool{false, false},
+			wantSubs:  []bool{},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -196,6 +229,57 @@ func TestStreamPlan_DefaultDispositionArgs(t *testing.T) {
 	}
 }
 
+// TestStreamPlan_NoInferredDefaultArgs pins where ffmpeg's own default inference is switched
+// off: a type with two or more output streams and none default, naming the stream ffmpeg would
+// mark (the first that is not an attached picture).
+func TestStreamPlan_NoInferredDefaultArgs(t *testing.T) {
+	v := func(i int, dflt, pic bool) probe.Stream {
+		return probe.Stream{Index: i, Type: probe.TypeVideo, Default: dflt, AttachedPicture: pic}
+	}
+	a := func(i int, lang string, dflt bool) probe.Stream {
+		return probe.Stream{Index: i, Type: probe.TypeAudio, Language: lang, Default: dflt}
+	}
+	s := func(i int, lang string, dflt bool) probe.Stream {
+		return probe.Stream{Index: i, Type: probe.TypeSubtitle, Language: lang, Default: dflt}
+	}
+	att := probe.Stream{Index: 9, Type: probe.TypeAttachment}
+	att2 := probe.Stream{Index: 10, Type: probe.TypeAttachment}
+	cases := []struct {
+		name     string
+		streams  []probe.Stream
+		root     string
+		attached bool
+		want     []string
+	}{
+		{"one of each type", []probe.Stream{v(0, false, false), a(1, "eng", false), s(2, "eng", false)}, "", false, nil},
+		{"two audio, one default", []probe.Stream{v(0, false, false), a(1, "eng", false), a(2, "jpn", true)}, "", false, nil},
+		{"two audio, none default", []probe.Stream{v(0, false, false), a(1, "eng", false), a(2, "jpn", false)}, "", false,
+			[]string{"-disposition:a:0", "-default"}},
+		{"two subtitles, none default", []probe.Stream{v(0, true, false), a(1, "eng", true), s(2, "eng", false), s(3, "jpn", false)},
+			"", false, []string{"-disposition:s:0", "-default"}},
+		{"every type", []probe.Stream{v(0, false, false), v(1, false, false), a(2, "eng", false), a(3, "jpn", false),
+			s(4, "eng", false), s(5, "jpn", false)}, "", false,
+			[]string{"-disposition:v:0", "-default", "-disposition:a:0", "-default", "-disposition:s:0", "-default"}},
+		{"selection leaves one", []probe.Stream{v(0, false, false), a(1, "eng", false), a(2, "jpn", false)},
+			"    audio_languages: [eng]\n", false, nil},
+		{"selection leaves two", []probe.Stream{v(0, false, false), a(1, "eng", false), a(2, "jpn", false), a(3, "fre", false)},
+			"    audio_languages: [jpn, fre]\n", false, []string{"-disposition:a:0", "-default"}},
+		{"picture first in the map", []probe.Stream{v(0, false, true), v(1, false, false), a(2, "eng", false)}, "", false,
+			[]string{"-disposition:v:1", "-default"}},
+		{"pictures carried as attachments", []probe.Stream{v(0, false, false), v(1, false, true), a(2, "eng", false)}, "", true, nil},
+		{"only pictures besides none", []probe.Stream{v(0, false, true), v(1, false, true)}, "", false, nil},
+		{"attachments are not a type it reads", []probe.Stream{v(0, false, false), a(1, "eng", false), att, att2}, "", false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := DeriveStreamPlan(c.streams, selectionProfile(t, c.root), "h264").NoInferredDefaultArgs(c.attached)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("NoInferredDefaultArgs = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // TestPinnedFFmpeg_LeftAloneLosesOrMisplacesTheDefault pins the pinned ffmpeg's own
 // disposition handling that DefaultDispositionArgs exists for, on the command lines this
 // build wrote before it: a lone kept track is not made default, a command line that sets any
@@ -222,6 +306,10 @@ func TestPinnedFFmpeg_LeftAloneLosesOrMisplacesTheDefault(t *testing.T) {
 			[]bool{true, false, false}},
 		{"an added track's disposition", []string{"-map", "0:0", "-map", "0:3", "-map", "0:4", "-map", "0:3", "-c", "copy",
 			"-disposition:a:2", "0"}, []bool{false, false, false}},
+		// What NoInferredDefaultArgs relies on: `-default` on the stream the inference would
+		// mark switches the inference off, and takes away nothing that stream carries.
+		{"-default on the stream it would mark", []string{"-map", "0:0", "-map", "0:2", "-map", "0:3", "-map", "0:4",
+			"-c", "copy", "-disposition:a:0", "-default"}, []bool{false, false, false}},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

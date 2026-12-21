@@ -56,7 +56,7 @@ row: failed temp missing or empty
 -hide_banner -nostdin -loglevel error -y -i <library>/tall-interlaced.mkv -map 0 -map -0:d? -c copy -c:v libsvtav1 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset 6 -crf 22 -vf yadif=mode=send_frame:parity=auto:deint=all,scale=320:240:flags=lanczos -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/tall-interlaced.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
 == streams/audio-eng
--hide_banner -nostdin -loglevel error -y -i <library>/streams.mkv -map 0:0 -map 0:1 -map 0:3 -map 0:4 -map 0:5 -map 0:6 -c copy -c:v libsvtav1 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset 6 -crf 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/streams.__transcoding__.mkv.holdfast-part
+-hide_banner -nostdin -loglevel error -y -i <library>/streams.mkv -map 0:0 -map 0:1 -map 0:3 -map 0:4 -map 0:5 -map 0:6 -c copy -c:v libsvtav1 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset 6 -crf 22 -disposition:a:0 -default -disposition:s:0 -default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/streams.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
 == remux-only
 -hide_banner -nostdin -loglevel error -y -i <library>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/sdr.__transcoding__.mkv.holdfast-part

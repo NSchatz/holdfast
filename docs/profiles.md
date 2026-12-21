@@ -731,9 +731,22 @@ the type is commentary none is marked. The flag is written on the encode's comma
 (`-disposition:a:N +default`, which adds it to whatever else the track carries) rather than
 left to ffmpeg: the pinned ffmpeg infers a default only for a type with two or more output
 streams and only on a command line that sets no disposition at all, and its Matroska muxer
-writes the flag through as it is. When the source's default track is kept, or the source has
-none, no disposition is written and the command line is the one it always was. This is the
-whole of the rule: there is no key choosing which language is the default.
+writes the flag through as it is. This is the whole of the rule: there is no key choosing
+which language is the default.
+
+**Otherwise every track keeps the `default` flag the source gave it**, and ffmpeg is not
+allowed to add one. Left to itself, the pinned ffmpeg marks the first track of a type as the
+default where the output has two or more of that type and none is the default, so a source
+with no default audio track, two tracks and nothing dropped would come back with a default it
+never had, and whether it did would turn on unrelated options (any disposition on the command
+line, such as an added downmix's, switches the inference off). So where the command line would
+otherwise set no disposition and a type (video, audio or subtitles) has two or more output
+streams with no default among them, the stream ffmpeg would mark is named with
+`-disposition:<v|a|s>:N -default`: the flag it does not carry is taken away, nothing else it
+carries is touched, and the inference is off for the whole command line. A source whose every
+type has a default track or a single stream writes nothing, and its command line is the one it
+always was. In an MP4 output the muxer has its own rule, which no option changes: the first
+track of a type with no default is enabled, and an enabled track reads back as the default one.
 
 `keep_commentary: false` drops only the streams the **container itself marks** as
 commentary. A title, a stream name or a filename is never read as such a mark: inferring
