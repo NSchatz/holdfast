@@ -801,6 +801,20 @@ type Retained struct {
 	Stamp SchemaStamp
 }
 
+// HeldPastWindow counts the live retentions among rows whose undo window closed at or before now,
+// and sums their bytes: what undo_retain_until_played is holding past the window
+// (docs/undo.md#retain-until-played). A retention is in it from the second the window's own
+// release would have released it.
+func HeldPastWindow(rows []Retained, now int64) (count, bytes int64) {
+	for _, r := range rows {
+		if r.RestoredAt == nil && r.ExpiresAt <= now {
+			count++
+			bytes += r.SourceBytes
+		}
+	}
+	return count, bytes
+}
+
 // PathExclusion is one path an operator has WITHHELD from the pipeline: runtime state this
 // daemon holds, recorded in its own store and never in the configuration file.
 //

@@ -144,6 +144,12 @@ type UndoWindow struct {
 	// has created it and before it links into it - the window in which a sibling's prune
 	// can remove it. Production leaves it nil.
 	afterArea func(area string)
+
+	// freeBytes and fsID are test seams for the free-space floor (undo_retain.go): the free
+	// space on the filesystem holding a path, and that filesystem's identity. Production leaves
+	// them nil and reads internal/diskfree.
+	freeBytes func(path string) (uint64, error)
+	fsID      func(path string) (string, error)
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -484,6 +490,19 @@ type ReleaseReport struct {
 	// reroot` carries such records to the new path.
 	Unrooted        int
 	UnrootedExample string
+
+	// The retention past the window (undo_retain.go), all zero while it is off. HeldPastWindow
+	// and HeldPastWindowBytes are the originals whose window has closed and that this pass KEPT;
+	// ReleasedPlayed, ReleasedCeiling and ReleasedFloor split Released by why each of those
+	// originals went: a recorded playback past the fraction, the ceiling, or the free-space floor.
+	HeldPastWindow      int
+	HeldPastWindowBytes int64
+	ReleasedPlayed      int
+	ReleasedCeiling     int
+	ReleasedFloor       int
+	// EvidenceUnread says why the playback evidence could not be read this pass, "" when it
+	// could. Every original past its window is then held to the ceiling.
+	EvidenceUnread string
 }
 
 // ReleaseExpired releases every retention whose window has closed. It runs at the
@@ -498,6 +517,11 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 		return rep
 	}
 	nowUnix := u.clock().Unix()
+	// With undo_retain_until_played written, an original whose window has closed is released
+	// only on the evidence's say-so or at the ceiling (undo_retain.go); nil leaves the window
+	// exactly as it always was.
+	hold := u.retentionHold(ctx, nowUnix)
+	var held []store.Retained
 	for _, r := range rows {
 		if ctx.Err() != nil {
 			break
@@ -505,30 +529,18 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 		if r.ExpiresAt > nowUnix {
 			continue
 		}
-		bytes, kind := u.releaseOne(r)
-		switch kind {
-		case releasedFreed, releasedShared:
-			rep.Released++
-			rep.BytesReturned += bytes
-			if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
-				u.Log.Warn("released the retained original but could not drop its record", "path", r.SourcePath, "err", err)
+		why := releaseWindowClosed
+		if hold != nil {
+			if why = hold.decide(r); why == releaseNotYet {
+				held = append(held, r)
+				continue
 			}
-		case releasedMissing:
-			rep.Unrestorable++
-			if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
-				u.Log.Warn("could not drop the record of a retained original that is no longer on disk", "path", r.SourcePath, "err", err)
-			}
-		case releasedUnrooted:
-			// Kept, deliberately: see ReleaseReport.Unrooted.
-			rep.Unrooted++
-			if rep.UnrootedExample == "" {
-				rep.UnrootedExample = r.RetainedPath
-			}
-		case releasedFailed:
-			// Left in place deliberately: the record still describes a real retained
-			// original, so the next pass tries again rather than forgetting a file the
-			// operator can still restore.
 		}
+		u.settle(ctx, r, why, &rep)
+	}
+	if hold != nil {
+		held = u.enforceFloor(ctx, held, &rep)
+		hold.report(u.Log, held, &rep)
 	}
 	if rep.Released > 0 || rep.Unrestorable > 0 {
 		u.Log.Info("undo window: released retained original(s)",
@@ -543,6 +555,43 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 				"if that library root moved, `holdfast reroot --from <old root> --to <new root>` carries them to it")
 	}
 	return rep
+}
+
+// settle releases one retention whose time has come, for the reason why, and records what that
+// did in rep: a released original's record is dropped, as is the record of one no longer on disk
+// under a configured root; every other outcome keeps the record for the next pass. It reports
+// what the release did.
+func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseReason, rep *ReleaseReport) releaseKind {
+	bytes, kind := u.releaseOne(r)
+	switch kind {
+	case releasedFreed, releasedShared:
+		rep.Released++
+		rep.BytesReturned += bytes
+		rep.count(why)
+		if why == releasePlayed || why == releaseCeiling {
+			u.Log.Info("undo retention: released an original held past its undo window",
+				"path", r.SourcePath, "reason", why.String(), "bytes_returned", bytes)
+		}
+		if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
+			u.Log.Warn("released the retained original but could not drop its record", "path", r.SourcePath, "err", err)
+		}
+	case releasedMissing:
+		rep.Unrestorable++
+		if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
+			u.Log.Warn("could not drop the record of a retained original that is no longer on disk", "path", r.SourcePath, "err", err)
+		}
+	case releasedUnrooted:
+		// Kept, deliberately: see ReleaseReport.Unrooted.
+		rep.Unrooted++
+		if rep.UnrootedExample == "" {
+			rep.UnrootedExample = r.RetainedPath
+		}
+	case releasedFailed:
+		// Left in place deliberately: the record still describes a real retained
+		// original, so the next pass tries again rather than forgetting a file the
+		// operator can still restore.
+	}
+	return kind
 }
 
 // the outcomes of releasing one retention.
