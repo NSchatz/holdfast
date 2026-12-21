@@ -50,7 +50,11 @@ fidelity is bounded by the encoder alone. Re-encoding a lossy track (AC-3, DTS c
 second generation of loss for a fraction of the bytes, so it is not offered. Replace is the
 default because a kept original reclaims nothing; `keep_original_audio: true` is the escape hatch
 for a library that wants both, and the re-encode is then added after every carried track and is
-never the default track.
+never the default track: its `-disposition:a:N 0` is written explicitly, as a downmix's is. A
+track re-encoded in its own place keeps the source track's dispositions, so it stays the default
+where the source's was; where a language selection dropped the default track, the default passes
+to the first kept track that is not commentary, a copied track before a re-encoded one
+([profiles.md](../profiles.md#stream-selection)).
 
 ## Why every layout is named, and 7.1 into AC-3 is copied
 
