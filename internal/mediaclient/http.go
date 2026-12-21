@@ -1,15 +1,17 @@
 // Package mediaclient is holdfast's native clients for the media servers that describe the
-// library it rewrites: Radarr, Sonarr and Plex.
+// library it rewrites: Radarr, Sonarr, Plex and Jellyfin.
 //
 // It does two things, and both are off until a target's address and credential are
 // configured (docs/design/media-clients.md#media-clients, docs/post-swap-hook.md):
 //
 //   - AFTER a swap has committed, Hook asks the Radarr movie or Sonarr series that owns the
-//     file's directory to rescan, and asks Plex for a partial scan of that directory. It is an
+//     file's directory to rescan, asks Plex for a partial scan of that directory, and tells
+//     Jellyfin that directory was modified. It is an
 //     engine.Observer of already-committed facts: one attempt per target, off the engine's
 //     workers, and a failure is one warn record that changes nothing about the job.
-//   - BEFORE a swap, PlayHold answers whether Plex is playing a file right now, so the engine
-//     can leave that file alone until it stops. It only ever delays, and it fails open.
+//   - BEFORE a swap, PlayHold answers whether Plex or Jellyfin is playing a file right now, so
+//     the engine can leave that file alone until it stops. It only ever delays, and it fails
+//     open.
 //
 // No request URL ever carries a credential: every key and token travels in a header. No log
 // record carries a resolved credential or the text of a request error either, because a Go
@@ -85,16 +87,30 @@ func (f *failure) String() string {
 // be formatted; it is exposed once per request, into that request's header and nowhere else.
 type caller struct {
 	base       string
-	authHeader string
+	auth       []authHeader
 	credential secret.Value
 	headers    map[string]string
 	client     *http.Client
 }
 
-func newCaller(base, authHeader string, credential secret.Value, headers map[string]string) *caller {
+// authHeader is one header the credential travels in. render, when not nil, turns the exposed
+// credential into the header's value (Jellyfin's `MediaBrowser Token="..."` scheme); nil
+// sends the credential as it is.
+type authHeader struct {
+	name   string
+	render func(credential string) string
+}
+
+func newCaller(base, authHeaderName string, credential secret.Value, headers map[string]string) *caller {
+	return newCallerAuth(base, []authHeader{{name: authHeaderName}}, credential, headers)
+}
+
+// newCallerAuth is newCaller for a target whose credential travels in more than one header,
+// or in a header that wraps it.
+func newCallerAuth(base string, auth []authHeader, credential secret.Value, headers map[string]string) *caller {
 	return &caller{
 		base:       base,
-		authHeader: authHeader,
+		auth:       auth,
 		credential: credential,
 		headers:    headers,
 		client: &http.Client{
@@ -123,8 +139,15 @@ func (c *caller) send(ctx context.Context, method, pathAndQuery string, body io.
 	for k, v := range c.headers {
 		req.Header.Set(k, v)
 	}
-	if c.authHeader != "" {
-		req.Header.Set(c.authHeader, c.credential.Expose())
+	for _, a := range c.auth {
+		if a.name == "" {
+			continue
+		}
+		v := c.credential.Expose()
+		if a.render != nil {
+			v = a.render(v)
+		}
+		req.Header.Set(a.name, v)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

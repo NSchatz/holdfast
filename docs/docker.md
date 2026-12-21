@@ -368,8 +368,8 @@ A literal token in `config.yaml` **or** in `HOLDFAST_SERVER_AUTH_TOKEN` refuses 
 That is deliberate: holdfast starts `ffmpeg` as a child process, a child inherits its
 parent's environment, and a credential in the environment is readable from every encoder
 invocation's `/proc/<pid>/environ`. The same applies to `server_read_token`, `notify_url`,
-`tautulli_api_key`, `radarr_api_key`, `sonarr_api_key`, `plex_token`, `webhook_token`,
-`node_token` and `server_tls_key`.
+`tautulli_api_key`, `radarr_api_key`, `sonarr_api_key`, `plex_token`, `jellyfin_api_key`,
+`webhook_token`, `node_token` and `server_tls_key`.
 `docs/secrets.md` has the reference forms and the migration.
 
 ## Telling holdfast about one file: Sonarr / Radarr

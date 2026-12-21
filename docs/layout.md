@@ -31,7 +31,7 @@ Where each part of the repository lives and what it owns.
   pre-passes, the Dolby Vision VBV ceiling, and the dynamic-HDR gates' arithmetic.
 - `internal/queuekey` - the `savings_per_hour` ordering key: estimated bytes saved per hour of work.
 - `internal/health` - the report-only health sweep: its schedule, resumable full decode and read-API report.
-- `internal/mediaclient` - the Radarr, Sonarr and Plex clients: the post-swap rescan and the Plex play hold.
+- `internal/mediaclient` - the Radarr, Sonarr, Plex and Jellyfin clients: the post-swap rescan and the play hold.
 - `internal/playback` - playback evidence: reads Tautulli's session history, ties each session to the swapped file it
   played, and reports the files whose sessions stall at one point; it acts on nothing.
 - `internal/encoder` - the codec matrix registry.

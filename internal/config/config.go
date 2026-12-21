@@ -70,6 +70,7 @@ var knownKeys = map[string]bool{
 	radarrURLKey: true, radarrAPIKeyKey: true, radarrPathMapKey: true,
 	sonarrURLKey: true, sonarrAPIKeyKey: true, sonarrPathMapKey: true,
 	plexURLKey: true, plexTokenKey: true, plexPathMapKey: true,
+	jellyfinURLKey: true, jellyfinAPIKeyKey: true, jellyfinPathMapKey: true,
 	webhookTokenKey: true,
 	nodeTokenKey:    true, nodeLeaseTTLKey: true, nodeMaxLeasesKey: true, nodeMaxLeasesPerNodeKey: true,
 	nodeMaxTransfersKey: true, nodeGateSlotsKey: true,
@@ -176,6 +177,7 @@ func defaultLayer() map[string]any {
 		radarrURLKey: "", radarrAPIKeyKey: "",
 		sonarrURLKey: "", sonarrAPIKeyKey: "",
 		plexURLKey: "", plexTokenKey: "",
+		jellyfinURLKey: "", jellyfinAPIKeyKey: "",
 		// The webhook intake is OFF until its credential is written: with no webhook_token
 		// both intake endpoints answer 403 and queue nothing.
 		webhookTokenKey: "",
@@ -894,6 +896,14 @@ type Config struct {
 	PlexToken     string  `yaml:"plex_token"`
 	PlexPathMap   PathMap `yaml:"plex_path_map"`
 
+	// JellyfinURL + JellyfinAPIKey enable the Jellyfin target, only when
+	// BOTH are set (default off), on the same terms as Plex: after a swap Jellyfin is told the
+	// file's directory changed, and a file Jellyfin is playing is not replaced until it stops.
+	// With Plex and Jellyfin both enabled a file either of them is playing is held.
+	JellyfinURL     string  `yaml:"jellyfin_url"`
+	JellyfinAPIKey  string  `yaml:"jellyfin_api_key"`
+	JellyfinPathMap PathMap `yaml:"jellyfin_path_map"`
+
 	// WebhookToken is a SECRET REFERENCE (secrets K1) to the one credential the Sonarr and
 	// Radarr webhook intake accepts (docs/design/media-clients.md#webhook-intake). Empty
 	// (default) leaves both intake endpoints answering 403. It authorises those two endpoints
@@ -967,9 +977,9 @@ type Config struct {
 // what the AC-7 suite in cmd/holdfast enumerates, so a key added here is graded by the
 // literal-refusal cases without being named in them.
 //
-// The three media-server credentials (`radarr_api_key`, `sonarr_api_key`, `plex_token`) are
-// here on the same terms: each is sent in a request header and never in a URL, and a literal
-// one would be inherited by every ffmpeg child.
+// The four media-server credentials (`radarr_api_key`, `sonarr_api_key`, `plex_token`,
+// `jellyfin_api_key`) are here on the same terms: each is sent in a request header and never
+// in a URL, and a literal one would be inherited by every ffmpeg child.
 //
 // `webhook_token` is the credential a Sonarr or Radarr Webhook connection presents to the
 // intake endpoints. It is a bearer credential like the two server tokens, and is here for the
@@ -985,7 +995,7 @@ type Config struct {
 // readable from every ffmpeg child. `server_tls_cert` is a path to public certificates and
 // is not here.
 var SecretBearingKeys = []string{"server_auth_token", "server_read_token", "notify_url", "tautulli_api_key",
-	radarrAPIKeyKey, sonarrAPIKeyKey, plexTokenKey, webhookTokenKey, nodeTokenKey, serverTLSKeyKey}
+	radarrAPIKeyKey, sonarrAPIKeyKey, plexTokenKey, jellyfinAPIKeyKey, webhookTokenKey, nodeTokenKey, serverTLSKeyKey}
 
 // SecretRefs parses every secret-bearing key into a reference, and is the ONE place
 // that reading happens: Validate calls it so every subcommand refuses a literal at start,
@@ -996,7 +1006,7 @@ var SecretBearingKeys = []string{"server_auth_token", "server_read_token", "noti
 // naming the key and how to convert it, with no part of the value in the message.
 func (c *Config) SecretRefs() ([]secret.Ref, error) {
 	raw := []string{c.ServerAuthToken, c.ServerReadToken, c.NotifyURL, c.TautulliAPIKey,
-		c.RadarrAPIKey, c.SonarrAPIKey, c.PlexToken, c.WebhookToken, c.NodeToken, c.ServerTLSKey}
+		c.RadarrAPIKey, c.SonarrAPIKey, c.PlexToken, c.JellyfinAPIKey, c.WebhookToken, c.NodeToken, c.ServerTLSKey}
 	refs := make([]secret.Ref, 0, len(SecretBearingKeys))
 	for i, key := range SecretBearingKeys {
 		r, err := secret.ParseRef(key, raw[i])
@@ -1615,6 +1625,7 @@ func Load(path string) (*Config, error) {
 	c.VideoExts = normalizeExts(c.VideoExts)
 	c.Roots = roots
 	c.RadarrPathMap, c.SonarrPathMap, c.PlexPathMap = pathMaps[radarrPathMapKey], pathMaps[sonarrPathMapKey], pathMaps[plexPathMapKey]
+	c.JellyfinPathMap = pathMaps[jellyfinPathMapKey]
 	c.WorkerPathMap = pathMaps[workerPathMapKey]
 
 	if err := checkX265CPUs(c.X265CPUs); err != nil {

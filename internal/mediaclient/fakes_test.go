@@ -17,11 +17,12 @@ import (
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
-// The three resolved credentials every case configures. None may appear in any record.
+// The four resolved credentials every case configures. None may appear in any record.
 const (
-	radarrSecret = "RESOLVED-RADARR-KEY-MUST-NEVER-BE-LOGGED"
-	sonarrSecret = "RESOLVED-SONARR-KEY-MUST-NEVER-BE-LOGGED"
-	plexSecret   = "RESOLVED-PLEX-TOKEN-MUST-NEVER-BE-LOGGED"
+	radarrSecret   = "RESOLVED-RADARR-KEY-MUST-NEVER-BE-LOGGED"
+	sonarrSecret   = "RESOLVED-SONARR-KEY-MUST-NEVER-BE-LOGGED"
+	plexSecret     = "RESOLVED-PLEX-TOKEN-MUST-NEVER-BE-LOGGED"
+	jellyfinSecret = "RESOLVED-JELLYFIN-KEY-MUST-NEVER-BE-LOGGED"
 )
 
 // request is one request a fake received.
@@ -144,16 +145,44 @@ func plexSectionsHandler(body string) func(w http.ResponseWriter, r request) {
 	}
 }
 
+// jellyfinHandler answers GET /Library/VirtualFolders with folders, GET /Sessions with
+// sessions() (an empty array when nil), and POST /Library/Media/Updated with 204, as the
+// documented controller does.
+func jellyfinHandler(folders string, sessions func() string) func(w http.ResponseWriter, r request) {
+	return func(w http.ResponseWriter, r request) {
+		switch {
+		case r.Method == http.MethodGet && r.Path == "/Library/VirtualFolders":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, folders)
+		case r.Method == http.MethodGet && r.Path == "/Sessions":
+			w.Header().Set("Content-Type", "application/json")
+			body := "[]"
+			if sessions != nil {
+				body = sessions()
+			}
+			_, _ = io.WriteString(w, body)
+		case r.Method == http.MethodPost && r.Path == "/Library/Media/Updated":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, nil)
+		}
+	}
+}
+
 // The path maps every case uses: holdfast sees the library under /mnt/media.
 var (
-	radarrPaths = config.PathMap{{From: "/mnt/media/movies", To: "/movies"}}
-	sonarrPaths = config.PathMap{{From: "/mnt/media/tv", To: "/tv"}}
-	plexPaths   = config.PathMap{{From: "/mnt/media", To: "/data"}}
+	radarrPaths   = config.PathMap{{From: "/mnt/media/movies", To: "/movies"}}
+	sonarrPaths   = config.PathMap{{From: "/mnt/media/tv", To: "/tv"}}
+	plexPaths     = config.PathMap{{From: "/mnt/media", To: "/data"}}
+	jellyfinPaths = config.PathMap{{From: "/mnt/media", To: "/media"}}
 )
 
 func radarrAt(f *fake) *Arr { return NewRadarr(f.srv.URL, secret.NewValue(radarrSecret), radarrPaths) }
 func sonarrAt(f *fake) *Arr { return NewSonarr(f.srv.URL, secret.NewValue(sonarrSecret), sonarrPaths) }
 func plexAt(f *fake) *Plex  { return NewPlex(f.srv.URL, secret.NewValue(plexSecret), plexPaths) }
+func jellyfinAt(f *fake) *Jellyfin {
+	return NewJellyfin(f.srv.URL, secret.NewValue(jellyfinSecret), jellyfinPaths)
+}
 
 // record is one log record, flattened.
 type record struct {
@@ -219,7 +248,7 @@ func newRecorder() (*recorder, *slog.Logger) {
 func assertNoCredential(t *testing.T, h *recorder) {
 	t.Helper()
 	for _, r := range h.all() {
-		for _, secret := range []string{radarrSecret, sonarrSecret, plexSecret} {
+		for _, secret := range []string{radarrSecret, sonarrSecret, plexSecret, jellyfinSecret} {
 			if strings.Contains(r.text(), secret) {
 				t.Errorf("a %s record carries a resolved credential: %s", r.Level, r.text())
 			}
