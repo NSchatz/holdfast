@@ -199,6 +199,17 @@ func runWorker(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	return 0
 }
 
+// hubOptions is the node hub's configuration, taken from cfg. An upload's free-space
+// re-check leaves job_min_free_gb free, as a local job's admission does.
+func hubOptions(ctx context.Context, cfg *config.Config, ledger store.LeaseLedger, log *slog.Logger) node.Options {
+	return node.Options{
+		Ledger: ledger, BaseCtx: ctx, Version: version.Version, TTL: cfg.NodeLeaseTTL(),
+		MaxLeases: cfg.EffectiveNodeMaxLeases(), MaxLeasesPerNode: cfg.EffectiveNodeMaxLeasesPerNode(),
+		MaxTransfers: cfg.EffectiveNodeMaxTransfers(), FreeSpace: diskfree.Bytes,
+		MinFree: cfg.JobMinFreeBytes(), Log: log,
+	}
+}
+
 // startNodes wires the worker-node lease protocol into a `serve` (docs/design/nodes.md):
 // it builds the hub over the job store's lease ledger, recovers the leases a previous
 // process left live, takes each back through the engine - or abandons it - BEFORE the hub
@@ -211,11 +222,7 @@ func startNodes(ctx context.Context, cfg *config.Config, eng *engine.Engine, st 
 	if !ok {
 		return nil, fmt.Errorf("the job store keeps no lease ledger")
 	}
-	hub := node.New(node.Options{
-		Ledger: ledger, BaseCtx: ctx, Version: version.Version, TTL: cfg.NodeLeaseTTL(),
-		MaxLeases: cfg.EffectiveNodeMaxLeases(), MaxLeasesPerNode: cfg.EffectiveNodeMaxLeasesPerNode(),
-		MaxTransfers: cfg.EffectiveNodeMaxTransfers(), FreeSpace: diskfree.Bytes, Log: log,
-	})
+	hub := node.New(hubOptions(ctx, cfg, ledger, log))
 	eng.Nodes = hub
 	live, err := hub.Recover(ctx)
 	if err != nil {

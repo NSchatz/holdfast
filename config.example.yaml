@@ -875,7 +875,11 @@ dry_run: false
 #                            # free space covers its source PLUS this margin; 0 admits
 #                            # a source exactly the size of the free space. A job it
 #                            # refuses is skipped `no-room` and offered again on the
-#                            # next scan. Whole GiB, >= 0.
+#                            # next scan. A worker node's upload is held to the same
+#                            # margin: the server admits it only where the free space
+#                            # covers its declared length PLUS this margin, and answers
+#                            # 503 no_room otherwise (the node sends it again later).
+#                            # Whole GiB, >= 0.
 #
 # history_retention_rows: 0  # THE LEDGER'S SIZE BOUND, AND IT SHIPS DISABLED.
 #                            #   0 (the default, and what an absent key means) keeps EVERY
