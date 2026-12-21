@@ -270,8 +270,11 @@ func TestS0169_AC1_RootsInConfigurationOrderBesideEveryOldField(t *testing.T) {
 	if counts["done"] != 1 || counts["encoding"] != 1 || len(counts) != 2 {
 		t.Errorf("summary = %v, want done 1 and encoding 1", counts)
 	}
-	if len(top) != 9 {
-		t.Errorf("the summary carries %d top-level fields, want the 6 it had and 3 added: %v", len(top), top)
+	if _, ok := top["undo_retention"]; !ok {
+		t.Errorf("the summary no longer carries %q", "undo_retention")
+	}
+	if len(top) != 10 {
+		t.Errorf("the summary carries %d top-level fields, want the 6 it had, the 3 added here and undo_retention: %v", len(top), top)
 	}
 }
 
