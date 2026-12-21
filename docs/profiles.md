@@ -721,6 +721,20 @@ file, which is a loss nothing recovers once the source is gone. Only AUDIO has t
 a file with no subtitle track is watchable, and extending the guard would make
 `subtitle_languages: [eng]` silently a no-op on every foreign-language film.
 
+**If the selection drops the track the source marks as the default one** (its `default`
+disposition) and keeps no other default track of that type, the first kept track of the type
+that is not commentary is marked default in its place, for audio and for subtitles alike, so a
+player is never left to choose among tracks none of which is the default. A track the encode
+copies is preferred over one [`audio_reencode`](#audio) re-encodes in its own place, an added
+track (a downmix, a kept original's re-encode) is never chosen, and where every kept track of
+the type is commentary none is marked. The flag is written on the encode's command line
+(`-disposition:a:N +default`, which adds it to whatever else the track carries) rather than
+left to ffmpeg: the pinned ffmpeg infers a default only for a type with two or more output
+streams and only on a command line that sets no disposition at all, and its Matroska muxer
+writes the flag through as it is. When the source's default track is kept, or the source has
+none, no disposition is written and the command line is the one it always was. This is the
+whole of the rule: there is no key choosing which language is the default.
+
 `keep_commentary: false` drops only the streams the **container itself marks** as
 commentary. A title, a stream name or a filename is never read as such a mark: inferring
 one would drop a main track on a mislabelled file, on a configuration its operator

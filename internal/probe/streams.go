@@ -9,9 +9,10 @@ import (
 )
 
 // Stream is ONE stream of a container as a stream SELECTION needs to see it: where it
-// sits, what kind it is, what language the source tagged it with, and the two
-// dispositions that decide whether it is artwork or a commentary track - plus what an
-// encode needs to carry an attached picture into a Matroska output as an attachment.
+// sits, what kind it is, what language the source tagged it with, the two dispositions
+// that decide whether it is artwork or a commentary track and the one that says whether it
+// is the default track - plus what an encode needs to carry an attached picture into a
+// Matroska output as an attachment.
 //
 // It is what an intended stream map is derived from, so every field here is a FACT THE
 // SOURCE CARRIES and never an interpretation of one. In particular Commentary is the
@@ -42,6 +43,11 @@ type Stream struct {
 	// AttachedPicture is the container's own `attached_pic` disposition: cover art
 	// carried as a one-frame video stream.
 	AttachedPicture bool
+	// Default is the container's own `default` disposition: the track a player picks for
+	// its type when nobody chooses one. A selection does not decide on it; it is read so a
+	// selection that drops the default track can hand the flag on to a kept one
+	// (engine.StreamPlan.DefaultDispositionArgs) rather than leave the type with none.
+	Default bool
 	// Codec is ffprobe's codec_name verbatim ("mjpeg", "png", ...).
 	Codec string
 	// Filename, MimeType and Title are the `filename`, `mimetype` and `title` stream tags,
@@ -80,7 +86,7 @@ const (
 // probe (a test driving the unenumerable path, say) names THIS rather than a copy that
 // would go on matching after the probe itself moved.
 const StreamEntries = "stream=index,codec_type,codec_name,profile,channels,channel_layout,sample_rate:" +
-	"stream_disposition=attached_pic,comment:stream_tags=language,filename,mimetype,title"
+	"stream_disposition=default,attached_pic,comment:stream_tags=language,filename,mimetype,title"
 
 // probeStreams is the JSON shape ffprobe answers with. It is JSON and not the csv the
 // scalar probes use for one reason: a csv row omits an entry the stream does not carry,
@@ -98,6 +104,7 @@ type probeStreams struct {
 		// sample_rate is a JSON string in ffprobe's answer ("48000").
 		SampleRate  string `json:"sample_rate"`
 		Disposition struct {
+			Default     int `json:"default"`
 			AttachedPic int `json:"attached_pic"`
 			Comment     int `json:"comment"`
 		} `json:"disposition"`
@@ -143,6 +150,7 @@ func (p *Prober) Streams(ctx context.Context, f string) (streams []Stream, estab
 			SourceLanguageTag: tag,
 			Commentary:        s.Disposition.Comment == 1,
 			AttachedPicture:   s.Disposition.AttachedPic == 1,
+			Default:           s.Disposition.Default == 1,
 			Codec:             strings.TrimSpace(s.CodecName),
 			Filename:          strings.TrimSpace(s.Tags["filename"]),
 			MimeType:          strings.TrimSpace(s.Tags["mimetype"]),
