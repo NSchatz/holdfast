@@ -3688,8 +3688,9 @@ func writeSized(t *testing.T, path string, size int, mtimeUnix int64) {
 	}
 }
 
-// AC-2 and AC-3. The two MUTABLE guards. Each parks a file on a condition that later gets
-// fixed - a seed that finishes, a retention area that becomes writable - so a skip
+// AC-2 and AC-3. The MUTABLE guards. Each parks a file on a condition that later gets
+// fixed - a seed that finishes, a retention area that becomes writable, a filesystem that is
+// cleared - so a skip
 // recorded under either is re-opened the moment the condition resolves, and the file is
 // claimed on THAT scan rather than on some later one.
 //
@@ -3703,6 +3704,7 @@ func TestMutableGuard_StillClearsWhenTheConditionResolves(t *testing.T) {
 	}{
 		{"hardlink", SkipHardlinked},
 		{"undo_retention", SkipUndoRetentionFailed},
+		{"no_room", SkipNoRoom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

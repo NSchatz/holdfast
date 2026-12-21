@@ -166,10 +166,11 @@ func (e *Engine) free(path string) (uint64, error) {
 func (e *Engine) scratchRoomFor(ctx context.Context, scratch, source string, sourceBytes int64) (release func(), err error) {
 	return e.reserveRoom(ctx, source, sourceBytes, roomCheck{
 		dir: scratch,
-		refuse: func(avail, size uint64) error {
-			return fmt.Errorf("not enough room in the scratch directory %s for %s: %d byte(s) available, the source is %d byte(s). "+
-				"Free space there, point scratch_dir at a larger device, or unset scratch_dir to encode beside the source",
-				scratch, source, avail, size)
+		refuse: func(avail, size, margin uint64) error {
+			return fmt.Errorf("not enough room in the scratch directory %s for %s: %d byte(s) available, the source is %d byte(s) "+
+				"and job_min_free_gb leaves %d byte(s) free. Free space there, point scratch_dir at a larger device, or unset "+
+				"scratch_dir to encode beside the source; the file is checked again on the next scan",
+				scratch, source, avail, size, margin)
 		},
 		lookupFailed: func(err error) {
 			e.Log.Warn("could not establish the free space on the scratch filesystem (continuing: a scratch write that fails is an ordinary encode failure, and leaves the source untouched)",
