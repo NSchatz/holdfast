@@ -860,11 +860,22 @@ dry_run: false
 #                            # space but not beside what the other jobs in flight
 #                            # there have reserved WAITS for one of them to end and
 #                            # checks again (it says so once, and records no failure);
-#                            # one that will not fit even with nothing reserved fails
-#                            # THAT job (naming the path, the free space and the
-#                            # source size, source untouched). Ignored entirely when
-#                            # scratch_dir is unset (the same per-job check and
-#                            # reservation then run beside the source).
+#                            # one that will not fit even with nothing reserved is
+#                            # SKIPPED `no-room` (its log line names the path, the free
+#                            # space, the source size and the margin; source
+#                            # untouched), re-decided on every scan and never counted
+#                            # toward max_failures. Ignored entirely when scratch_dir
+#                            # is unset (the same per-job check and reservation then
+#                            # run beside the source).
+#
+# job_min_free_gb: 1         # the free space, in GiB, every job leaves on the
+#                            # filesystem its working file is written to (the scratch
+#                            # filesystem, or the source's own when scratch_dir is
+#                            # unset). The per-job check admits a job only where the
+#                            # free space covers its source PLUS this margin; 0 admits
+#                            # a source exactly the size of the free space. A job it
+#                            # refuses is skipped `no-room` and offered again on the
+#                            # next scan. Whole GiB, >= 0.
 #
 # history_retention_rows: 0  # THE LEDGER'S SIZE BOUND, AND IT SHIPS DISABLED.
 #                            #   0 (the default, and what an absent key means) keeps EVERY

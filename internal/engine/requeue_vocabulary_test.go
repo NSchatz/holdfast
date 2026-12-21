@@ -29,6 +29,10 @@ var mutableSkipGuards = map[string]bool{
 	// source needs is not installed. The lever is installing it, and the next pass re-decides
 	// the file whatever a requeue does (docs/design/dynamic-hdr.md#tools).
 	"SkipDynamicHDRToolMissing": true,
+	// A condition of this host: the filesystem the working file goes to has no room for the
+	// source and job_min_free_gb. The lever is freeing space, and the next pass re-checks it
+	// whatever a requeue does.
+	"SkipNoRoom": true,
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every
