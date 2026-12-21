@@ -130,10 +130,10 @@ fixture. A test that needs a full encode stays out of the slice; what it asserts
 covered by the fixture suite, not by this score.
 
 Measured on a hosted runner (run
-[50853224196](https://github.com/NSchatz/holdfast/actions/runs/50853224196), the whole
-domain): the `internal/engine` slice's 71 named tests take 14.7 seconds; its 367 mutants
-came out 273 KILLED, 0 LIVED, 94 NOT COVERED, 0 TIMED OUT (100%), and the slice took 12.5
-of the run's 39 minutes. A pull request pays for it only when it changes a slice file, and
+[50862488965](https://github.com/NSchatz/holdfast/actions/runs/50862488965), the whole
+domain): the `internal/engine` slice's 71 named tests take 17.9 seconds; its 372 mutants
+came out 277 KILLED, 0 LIVED, 95 NOT COVERED, 0 TIMED OUT (100%), and the slice took 14.5
+of the run's 43 minutes. A pull request pays for it only when it changes a slice file, and
 then only for the mutants on its changed lines.
 
 <!-- mutation-slices -->
