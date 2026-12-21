@@ -393,7 +393,8 @@ A cancelled pass, and a lease the server ended because it is stopping, record no
 the file, exactly as an interrupted local encode does not.
 
 **Free space.** A feeder's job takes the same free-space reservation a local job takes, before
-anything is leased. A refusal fails the job as it always did, and the node's poll is answered
+anything is leased. A refusal skips the job `no-room`, exactly as it does a local job (re-decided
+on the next scan, never counted toward `max_failures`), and the node's poll is answered
 `503 no_room`. The upload re-checks the filesystem once its length is known.
 
 <a id="gate-slots"></a>

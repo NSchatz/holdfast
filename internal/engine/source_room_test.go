@@ -44,23 +44,49 @@ func holdsNow(e *Engine) map[string]uint64 {
 	return out
 }
 
-// refusedBeforeEncoding asserts the AC-1 shape of a refusal: a failed row whose reason names
+// captureLogs points eng's log at a JSON capture and returns it, for a case that reads what a
+// refusal said: a no-room skip records only its token on the row, and the figures it was
+// refused on are in its log line.
+func captureLogs(eng *Engine) *lockedBuffer {
+	logs := &lockedBuffer{}
+	eng.Log = slog.New(slog.NewJSONHandler(logs, nil))
+	return logs
+}
+
+// refusedBeforeEncoding asserts the shape of a refusal: a SKIPPED row under the mutable
+// no-room guard with no failure counted against it, a warn record for src whose error names
 // each of want, the source byte-identical to sum, and the encoder never asked about it.
-func refusedBeforeEncoding(t *testing.T, ts *testStore, rec *realEncode, src, sum string, want ...string) {
+//
+// It was a failed row once, which counted toward max_failures and parked the file past the
+// moment the disk was cleared; the status and the zero fail count are what red on that.
+func refusedBeforeEncoding(t *testing.T, ts *testStore, rec *realEncode, logs *lockedBuffer, src, sum string, want ...string) {
 	t.Helper()
 	if encoded(rec, src) {
-		t.Fatalf("the encoder was called for %s, a source that will not fit beside itself", src)
+		t.Fatalf("the encoder was called for %s, a source that will not fit", src)
 	}
 	if got := sha256f(t, src); got != sum {
 		t.Fatalf("the refused source %s was modified (sha256 %s, was %s)", src, got, sum)
 	}
-	out, status, ok := outcomeFor(t, ts, src)
-	if !ok || status != store.Failed {
-		t.Fatalf("%s: status = %q (found=%v), want failed", src, status, ok)
+	row, ok := ledgerRowFor(t, ts, src)
+	if !ok || row.Status != store.Skipped || row.Outcome.Reason != SkipNoRoom {
+		t.Fatalf("%s: status = %q reason = %q (found=%v), want skipped %q - a full disk is a condition "+
+			"the next scan re-checks, not a failure that parks the file", src, row.Status, row.Outcome.Reason, ok, SkipNoRoom)
+	}
+	if row.FailCount != 0 {
+		t.Fatalf("%s: fail count = %d, want 0 - a no-room refusal must never count toward max_failures", src, row.FailCount)
+	}
+	var said []string
+	for _, r := range jsonRecords(t, logs.String()) {
+		if r["level"] == "WARN" && r["file"] == src && r["reason"] == SkipNoRoom {
+			said = append(said, fmt.Sprint(r["err"]))
+		}
+	}
+	if len(said) != 1 {
+		t.Fatalf("%d warn record(s) for the no-room skip of %s, want exactly one: %v", len(said), src, said)
 	}
 	for _, w := range want {
-		if !strings.Contains(out.Reason, w) {
-			t.Errorf("the reason does not name %q: %q", w, out.Reason)
+		if !strings.Contains(said[0], w) {
+			t.Errorf("the refusal does not name %q: %q", w, said[0])
 		}
 	}
 }
@@ -89,6 +115,7 @@ func TestSourceRoom_AJobThatCannotFitIsRefusedBeforeEncodingAndTheScanContinues(
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
 	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
 	eng.Enc = rec
+	logs := captureLogs(eng)
 	eng.freeBytes = func(path string) (uint64, error) {
 		if path != root {
 			t.Errorf("the free-space lookup was asked about %s, want the source's directory %s", path, root)
@@ -99,7 +126,7 @@ func TestSourceRoom_AJobThatCannotFitIsRefusedBeforeEncodingAndTheScanContinues(
 		t.Fatalf("RunOneshot: %v", err)
 	}
 
-	refusedBeforeEncoding(t, ts, rec, big, bigSum, root, fmt.Sprint(avail), fmt.Sprint(bigSize))
+	refusedBeforeEncoding(t, ts, rec, logs, big, bigSum, root, fmt.Sprint(avail), fmt.Sprint(bigSize))
 	if got := listDir(t, root); !equalStrings(got, []string{"big.mkv", "small.mkv"}) {
 		t.Fatalf("the source's directory holds %v, want only the two sources - a file appeared beside the refused one", got)
 	}
@@ -133,11 +160,12 @@ func TestSourceRoom_TheHostsFiguresAreARefusal(t *testing.T) {
 		eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
 		rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
 		eng.Enc = rec
+		logs := captureLogs(eng)
 		eng.freeBytes = func(string) (uint64, error) { return hostAvail, nil }
 		if err := eng.RunOneshot(context.Background()); err != nil {
 			t.Fatalf("RunOneshot: %v", err)
 		}
-		refusedBeforeEncoding(t, ts, rec, src, sum, fmt.Sprint(hostAvail), fmt.Sprint(size))
+		refusedBeforeEncoding(t, ts, rec, logs, src, sum, fmt.Sprint(hostAvail), fmt.Sprint(size))
 	})
 
 	t.Run("3800000 available against a 21600000000-byte source is a refusal naming both", func(t *testing.T) {
@@ -181,6 +209,7 @@ func TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused(t *testing.T) 
 			eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
 			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
 			eng.Enc = rec
+			logs := captureLogs(eng)
 			eng.freeBytes = func(string) (uint64, error) { return avail, nil }
 			if err := eng.RunOneshot(context.Background()); err != nil {
 				t.Fatalf("RunOneshot: %v", err)
@@ -195,7 +224,7 @@ func TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused(t *testing.T) 
 				}
 				return
 			}
-			refusedBeforeEncoding(t, ts, rec, src, sum, fmt.Sprint(avail), fmt.Sprint(size))
+			refusedBeforeEncoding(t, ts, rec, logs, src, sum, fmt.Sprint(avail), fmt.Sprint(size))
 		})
 	}
 }
@@ -248,10 +277,11 @@ func TestSourceRoom_RetainedOriginalsAreNeverCreditedBack(t *testing.T) {
 		t.Fatalf("the figures do not place the source inside A < S <= A + R: A=%d S=%d R=%d", avail, size, retained)
 	}
 	sum := sha256f(t, second)
+	logs := captureLogs(eng)
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)
 	}
-	refusedBeforeEncoding(t, ts, rec, second, sum, fmt.Sprint(avail), fmt.Sprint(size))
+	refusedBeforeEncoding(t, ts, rec, logs, second, sum, fmt.Sprint(avail), fmt.Sprint(size))
 }
 
 // gatedEncode lets the FIRST job to reach it through to the real encoder, but only once the

@@ -612,7 +612,7 @@ func TestS0163_AC10_JobsOnOneFilesystemNeverOverlapAndOnTwoTheyDo(t *testing.T) 
 			}
 			for _, src := range []string{a, b} {
 				out, status, ok := outcomeFor(t, ts, src)
-				if !ok || !status.Terminal() || strings.Contains(out.Reason, "not enough room") {
+				if !ok || !status.Terminal() || out.Reason == SkipNoRoom || strings.Contains(out.Reason, "not enough room") {
 					t.Errorf("%s ended %q (%q), want a terminal outcome that is not the room failure", src, status, out.Reason)
 				}
 				if count.callsFor(src) != 1 {
@@ -626,12 +626,12 @@ func TestS0163_AC10_JobsOnOneFilesystemNeverOverlapAndOnTwoTheyDo(t *testing.T) 
 	}
 }
 
-// TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFitsFails grades
+// TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFitsIsSkipped grades
 // AC-11: the job that fits the free space but not beside the in-flight reservation is held
 // without encoding or a failure until the first job ends, is checked again, and says so in one
 // info record; one that does not fit even with nothing reserved fails exactly as before; and
 // one cancelled while it waits returns without encoding, without a failure, source untouched.
-func TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFitsFails(t *testing.T) {
+func TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFitsIsSkipped(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 
 	t.Run("waits, then is checked again", func(t *testing.T) {
@@ -705,7 +705,7 @@ func TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFi
 		}
 	})
 
-	t.Run("never fits: fails as before", func(t *testing.T) {
+	t.Run("never fits: skipped no-room, with no failure counted", func(t *testing.T) {
 		root := t.TempDir()
 		src := filepath.Join(root, "film.mkv")
 		s := s0163Copies(t, ffmpeg, src)
@@ -717,22 +717,25 @@ func TestS0163_AC11_AJobThatFitsOnlyWithoutTheReservationsWaitsAndOneThatNeverFi
 			return errFake
 		})
 		eng, ts := roomEngine(t, ffmpeg, ffprobe, root, enc, uint64(s)-1, func(string) string { return "fs:one" }, nil)
+		logs := captureLogs(eng)
 		waitedFor := false
 		eng.hookRoomWait = func(string) { waitedFor = true }
 		if err := eng.RunOneshot(context.Background()); err != nil {
 			t.Fatalf("RunOneshot: %v", err)
 		}
-		out, status, ok := outcomeFor(t, ts, src)
-		if !ok || status != store.Failed {
-			t.Fatalf("status %q (found %v), want failed", status, ok)
+		row, ok := ledgerRowFor(t, ts, src)
+		if !ok || row.Status != store.Skipped || row.Outcome.Reason != SkipNoRoom || row.FailCount != 0 {
+			t.Fatalf("status %q reason %q fail count %d (found %v), want skipped %q with no failure counted",
+				row.Status, row.Outcome.Reason, row.FailCount, ok, SkipNoRoom)
 		}
+		said := logs.String()
 		for _, want := range []string{root, fmt.Sprint(s - 1), fmt.Sprint(s)} {
-			if !strings.Contains(out.Reason, want) {
-				t.Errorf("the failure does not name %q: %q", want, out.Reason)
+			if !strings.Contains(said, want) {
+				t.Errorf("the refusal's log does not name %q: %s", want, said)
 			}
 		}
 		if waitedFor || count.callsFor(src) != 0 || sha256f(t, src) != sum {
-			t.Errorf("waited %v, encoded %d time(s), source intact %v: want a failure before anything",
+			t.Errorf("waited %v, encoded %d time(s), source intact %v: want a skip before anything",
 				waitedFor, count.callsFor(src), sha256f(t, src) == sum)
 		}
 	})
