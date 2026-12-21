@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Proves scripts/pr-shard.sh deals a pull request's tests safely and by weight. HERMETIC: it runs
+# only the `--plan` mode on fixture names and fixture weights files, never `go test`. Its silent
+# failures would be a test no shard runs, a test two shards run, or a weights file that breaks the
+# shard instead of falling back to round-robin. pr.yml runs it on every PR; `make check` runs it.
+set -euo pipefail
+export LC_ALL=C
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script="$here/scripts/pr-shard.sh"
+refresh="$here/scripts/pr-shard-weights-refresh.sh"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+fail=0
+ok()  { echo "  ok: $1"; }
+bad() { echo "::error::pr-shard selftest: $1"; fail=1; }
+
+n=4
+p=example.invalid/a; q=example.invalid/b
+# A skewed fixture: four heavy tests whose names sort together (round-robin piles TestA* on
+# one shard), many light ones, a name defined in two packages, and one with no weight.
+{
+  for t in TestAHeavy1 TestAHeavy2 TestAHeavy3 TestAHeavy4; do printf '%s\t%s\n' "$p" "$t"; done
+  for i in $(seq -w 1 28); do printf '%s\tTestLight%s\n' "$p" "$i"; done
+  printf '%s\tTestShared\n%s\tTestShared\n' "$p" "$q"
+  printf '%s\tTestUnweighted\n' "$q"
+  printf '%s\tExampleRun\n' "$q"
+} > "$tmp/names"
+{
+  echo "# fixture"
+  printf '%s\tTestAHeavy1\t60\n%s\tTestAHeavy2\t50\n%s\tTestAHeavy3\t40\n%s\tTestAHeavy4\t30\n' "$p" "$p" "$p" "$p"
+  for i in $(seq -w 1 28); do printf '%s\tTestLight%s\t1.5\n' "$p" "$i"; done
+  printf '%s\tTestShared\t10\n%s\tTestShared\t5\n%s\tExampleRun\t0.5\n' "$p" "$q" "$q"
+} > "$tmp/weights"
+all="$(cut -f2 "$tmp/names" | sort -u)"
+
+# plan <weights file>: the plan of the fixture names; a crash is recorded, not fatal here, so
+# every case still reports.
+plan() {
+  PR_SHARD_WEIGHTS="$1" "$script" --plan "$n" < "$tmp/names" 2>"$tmp/stderr" \
+    || echo "--plan with ${1##*/} exited $?: $(cat "$tmp/stderr")" >> "$tmp/crashes"
+}
+
+# check_plan <label> <plan output>: every name in exactly one shard; each shard's flag is the
+# shard's own names (-run) or, on the last, every other shard's names (-skip).
+check_plan() {
+  local label="$1" out="$2" dealt dup s want got
+  dealt="$(awk -F'\t' '$1 == "deal" { print $3 }' <<<"$out" | sort)"
+  dup="$(uniq -d <<<"$dealt")"
+  if [ "$dealt" = "$all" ] && [ -z "$dup" ]; then ok "$label: every name is dealt to exactly one shard"
+  else bad "$label: dealt names differ from the input (duplicates: ${dup:-none})"; fi
+  for ((s = 0; s < n; s++)); do
+    if [ "$s" -eq $((n - 1)) ]; then
+      want="-skip	^($(awk -F'\t' -v s="$s" '$1 == "deal" && $2 != s { print $3 }' <<<"$out" | sort | paste -sd'|'))\$"
+    else
+      want="-run	^($(awk -F'\t' -v s="$s" '$1 == "deal" && $2 == s { print $3 }' <<<"$out" | sort | paste -sd'|'))\$"
+    fi
+    got="$(awk -F'\t' -v s="$s" '$1 == "args" && $2 == s { print $3 "\t" $4 }' <<<"$out")"
+    [ "$got" = "$want" ] || { bad "$label: shard $s flag is '$got', want '$want'"; return; }
+  done
+  ok "$label: each shard runs its own names and the last skips every other shard's"
+  # Union of the -run lists plus the last shard's own names is every name, and the -skip list
+  # is exactly the union of the -run lists: nothing falls between the shards.
+  local runs skip
+  runs="$(awk -F'\t' '$1 == "args" && $3 == "-run" { gsub(/^\^\(|\)\$$/, "", $4); print $4 }' <<<"$out" | tr '|' '\n' | sort)"
+  skip="$(awk -F'\t' '$1 == "args" && $3 == "-skip" { gsub(/^\^\(|\)\$$/, "", $4); print $4 }' <<<"$out" | tr '|' '\n' | sort)"
+  if [ "$runs" = "$skip" ]; then ok "$label: the last shard's -skip list is exactly the other shards' -run lists"
+  else bad "$label: the last shard's -skip list differs from the other shards' -run lists"; fi
+}
+
+# max_load <plan output>: the heaviest shard under the fixture weights, whatever the plan used.
+max_load() {
+  awk -F'\t' 'FILENAME == ARGV[1] { if ($0 !~ /^#/) w[$2] += $3; next }
+    $1 == "deal" { l[$2] += w[$3] } END { m = 0; for (s in l) if (l[s] > m) m = l[s]; printf "%.1f", m }' \
+    "$tmp/weights" - <<<"$1"
+}
+
+# 1. Weighted: safe, balanced better than round-robin, the unweighted name still dealt.
+weighted="$(plan "$tmp/weights")"
+check_plan "weighted" "$weighted"
+grep -q "dealing 35 tests by weight, 1 not in the weights file" "$tmp/stderr" \
+  && ok "weighted: says it deals by weight and counts the unweighted name" \
+  || bad "weighted: stderr lacks the by-weight line ($(cat "$tmp/stderr"))"
+shared="$(awk -F'\t' '$1 == "deal" && $3 == "TestShared" { print $4 }' <<<"$weighted")"
+[ "$shared" = "15.000" ] && ok "a name in two packages weighs both (15 s)" || bad "TestShared weighs '$shared', want 15.000"
+
+rr="$(plan "$tmp/missing")"
+lw="$(max_load "$weighted")"; lr="$(max_load "$rr")"
+if awk -v a="$lw" -v b="$lr" 'BEGIN { exit !(a < b) }'; then ok "weighted deal's heaviest shard ${lw} s beats round-robin's ${lr} s"
+else bad "weighted deal's heaviest shard ${lw} s does not beat round-robin's ${lr} s"; fi
+# The four heavy tests land on four different shards.
+heavy="$(awk -F'\t' '$1 == "deal" && $3 ~ /^TestAHeavy/ { print $2 }' <<<"$weighted" | sort -u | wc -l)"
+[ "$heavy" -eq 4 ] && ok "the four heaviest tests go to four shards" || bad "the four heaviest tests share shards ($heavy distinct)"
+
+# 2. Determinism: the same inputs deal the same shards, whatever order the names arrive in.
+again="$(sort -r "$tmp/names" | PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" 2>/dev/null)"
+[ "$again" = "$weighted" ] && ok "the weighted deal is deterministic" || bad "the weighted deal changed between two runs"
+again="$(plan "$tmp/missing")"
+[ "$again" = "$rr" ] && ok "the round-robin deal is deterministic" || bad "the round-robin deal changed between two runs"
+
+# 3. Missing or malformed weights fall back to round-robin, say so, and still deal everything.
+check_plan "missing weights" "$rr"
+grep -q "no weights file .*dealing round-robin" "$tmp/stderr" && ok "a missing weights file says it deals round-robin" \
+  || bad "a missing weights file does not say round-robin ($(cat "$tmp/stderr"))"
+want_rr="$(awk '{ printf "deal\t%d\t%s\t1\n", (NR - 1) % n, $0 }' n="$n" <<<"$all")"
+[ "$(grep '^deal' <<<"$rr")" = "$want_rr" ] && ok "the fallback is round-robin by name" || bad "the fallback is not round-robin by name"
+
+malformed() { # label, file content
+  printf '%s' "$2" > "$tmp/bad"
+  local out; out="$(plan "$tmp/bad")"
+  if grep -q "malformed.*dealing round-robin\|no weights.*dealing round-robin" "$tmp/stderr" && [ "$(grep '^deal' <<<"$out")" = "$want_rr" ]; then
+    ok "$1 falls back to round-robin"
+  else bad "$1 did not fall back to round-robin ($(cat "$tmp/stderr"))"; fi
+}
+malformed "a two-column row"          "$(printf '%s\tTestAHeavy1\n' "$p")"
+malformed "a non-numeric weight"      "$(printf '%s\tTestAHeavy1\tslow\n' "$p")"
+malformed "a negative weight"         "$(printf '%s\tTestAHeavy1\t-3\n' "$p")"
+malformed "a space-separated row"     "$(printf '%s TestAHeavy1 3\n' "$p")"
+malformed "a file of comments only"   "# nothing"
+malformed "an empty file"             ""
+printf '%s\tTestAHeavy1\t60\n%s\tTestAHeavy2\tx\n' "$p" "$p" > "$tmp/half"
+[ "$(plan "$tmp/half" | grep '^deal')" = "$want_rr" ] && ok "one bad row rejects the whole file" || bad "a file with one bad row was half used"
+
+# 4. Edge cases: no names deals nothing; more shards than names leaves the last running the rest.
+out="$(PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" </dev/null 2>/dev/null)"
+[ -z "$(grep '^deal\|^args' <<<"$out" || true)" ] && ok "no names, no deal and no flags" || bad "no names still dealt ($out)"
+out="$(printf '%s\tTestOnly\n' "$p" | PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" 2>/dev/null)"
+want="$(printf 'args\t0\t-run\t^(TestOnly)$\nargs\t3\t-skip\t^(TestOnly)$')"
+if [ "$(grep -c '^deal' <<<"$out")" -eq 1 ] && [ "$(grep '^args' <<<"$out")" = "$want" ]; then
+  ok "a single name runs on one shard and the last skips it"
+else bad "a single name was not dealt once ($out)"; fi
+
+# 5. The refresh script rebuilds the file from go test -json output: measured rows replace,
+#    unmeasured rows stay, subtests and non-JSON lines are ignored, and the result deals.
+mkdir -p "$tmp/run/pr-shard-json-0"
+cp "$tmp/weights" "$tmp/refreshed"
+{
+  printf '{"Action":"pass","Package":"%s","Test":"TestAHeavy1","Elapsed":2.5}\n' "$p"
+  printf '{"Action":"pass","Package":"%s","Test":"TestAHeavy1/sub","Elapsed":99}\n' "$p"
+  printf '{"Action":"fail","Package":"%s","Test":"TestUnweighted","Elapsed":7}\n' "$q"
+  printf '{"Action":"pass","Package":"%s","Elapsed":30}\n' "$p"
+  echo "not json"
+} > "$tmp/run/pr-shard-json-0/shard.json"
+if PR_SHARD_WEIGHTS="$tmp/refreshed" "$refresh" --from-dir "$tmp/run" >/dev/null; then
+  got="$(grep -v '^#' "$tmp/refreshed")"
+  if grep -qx "$p	TestAHeavy1	2.50" <<<"$got" && grep -qx "$q	TestUnweighted	7.00" <<<"$got" \
+     && grep -qx "$p	TestAHeavy2	50" <<<"$got" && ! grep -q 'sub' <<<"$got" \
+     && [ "$(wc -l <<<"$got")" -eq 36 ]; then
+    ok "refresh replaces the measured rows and keeps the rest"
+  else bad "refresh wrote the wrong rows: $got"; fi
+  plan "$tmp/refreshed" >/dev/null && grep -q "by weight, 0 not in" "$tmp/stderr" \
+    && ok "the refreshed file deals by weight" || bad "the refreshed file does not deal by weight ($(cat "$tmp/stderr"))"
+else bad "refresh failed on a fixture run"; fi
+mkdir -p "$tmp/empty"
+cp "$tmp/weights" "$tmp/untouched"
+if PR_SHARD_WEIGHTS="$tmp/untouched" "$refresh" --from-dir "$tmp/empty" 2>/dev/null; then bad "refresh of no timings succeeded"
+elif cmp -s "$tmp/weights" "$tmp/untouched"; then ok "refresh of no timings fails and leaves the file alone"
+else bad "refresh of no timings changed the file"; fi
+
+if [ -s "$tmp/crashes" ]; then while read -r line; do bad "$line"; done < "$tmp/crashes"
+else ok "--plan never failed"; fi
+
+[ "$fail" = 0 ] && echo "pr-shard selftest: PASS" || { echo "pr-shard selftest: FAIL"; exit 1; }
