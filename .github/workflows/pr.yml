@@ -212,50 +212,46 @@ jobs:
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
+  # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the
+  # amd64 build and smoke, and the two were the PR's long pole when the image is in scope. Each
+  # architecture keeps its own build cache scope, so neither overwrites the other's.
   package:
     needs: plan
     if: needs.plan.outputs.package == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, tag: "holdfast:ci",       smoke: "" }
+          - { arch: arm64, tag: "holdfast:ci-arm64", smoke: "linux/arm64 --no-encode" }
+    name: package (${{ matrix.arch }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.arch != 'amd64'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: build the image (linux/amd64)
+      - name: build the image (linux/${{ matrix.arch }})
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
-          tags: holdfast:ci
+          tags: ${{ matrix.tag }}
           build-args: |
             VERSION=0.0.0-ci-${{ github.sha }}
             COMMIT=${{ github.sha }}
             DATE=1970-01-01T00:00:00Z
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=pr-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=pr-${{ matrix.arch }}
 
-      - name: smoke test the image (real encode, real gate)
-        run: ./scripts/smoke-image.sh holdfast:ci
-
-      - name: build the image (linux/arm64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/arm64
-          load: true
-          tags: holdfast:ci-arm64
-          build-args: |
-            VERSION=0.0.0-ci-${{ github.sha }}
-            COMMIT=${{ github.sha }}
-            DATE=1970-01-01T00:00:00Z
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: smoke test the arm64 image (exec only, under QEMU)
-        run: ./scripts/smoke-image.sh holdfast:ci-arm64 linux/arm64 --no-encode
+      # amd64: a real encode through the real gate. arm64: exec only, under QEMU.
+      - name: smoke test the image
+        run: ./scripts/smoke-image.sh ${{ matrix.tag }} ${{ matrix.smoke }}
 
       - name: the compose example must be valid
+        if: matrix.arch == 'amd64'
         run: docker compose -f docker-compose.yml config -q
 
   # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
