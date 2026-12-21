@@ -69,7 +69,7 @@ func TestSVTAV1_GoodSmallerSwap(t *testing.T) {
 
 // TestSVTAV1_AlreadyAV1Skipped proves the generalized skip-already-target guard:
 // with Encoder=svtav1 (target av1), a source that is ALREADY av1 is skipped rather
-// than re-encoded — the av1 analogue of TestCase1_AlreadyHEVCSkipped.
+// than re-encoded - the av1 analogue of TestCase1_AlreadyHEVCSkipped.
 func TestSVTAV1_AlreadyAV1Skipped(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	d := t.TempDir()
@@ -93,7 +93,7 @@ func TestSVTAV1_AlreadyAV1Skipped(t *testing.T) {
 // TestSVTAV1_VmafRejectsDegradedOutput proves the verify/VMAF gate is genuinely
 // encoder-agnostic: a structurally-valid but perceptually-degraded AV1 encode
 // (downscale-then-upscale, same pattern as degradedEncoder for libx265) is
-// REJECTED by VMAF and the source is left untouched — the exact same bar a
+// REJECTED by VMAF and the source is left untouched - the exact same bar a
 // hardware/hevc encode is held to. This is the anti-advisory proof that
 // TRANSCODE-6 did not special-case any encoder to bypass the no-loss gate.
 func TestSVTAV1_VmafRejectsDegradedOutput(t *testing.T) {

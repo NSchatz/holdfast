@@ -1,6 +1,6 @@
 // Package server is TRANSCODE-7: a chi REST API + SSE live stream over the holdfast
 // engine. It is a READ-AND-CONTROL surface on top of the
-// config-as-code engine — the YAML file remains the source of truth, the SQLite
+// config-as-code engine - the YAML file remains the source of truth, the SQLite
 // store remains the source of job state, and NOTHING here ever touches a media file
 // or weakens the data-safety invariant. The API can only: read the store, start a
 // scan, and pause/resume the feeding of NEW files. An in-flight encode is never
@@ -15,7 +15,7 @@ import (
 
 // Scanner runs one full library scan (in production, engine.RunOneshot). It must
 // honour ctx cancellation (shutdown kills any in-flight ffmpeg, discarding its temp
-// — the source stays intact). Injected so the controller is unit-testable without
+// - the source stays intact). Injected so the controller is unit-testable without
 // a real engine.
 type Scanner func(ctx context.Context) error
 
@@ -27,12 +27,12 @@ type Scanner func(ctx context.Context) error
 //
 // Pause semantics are deliberately conservative: pausing stops NEW files from being
 // fed to workers; a file already encoding finishes normally (the atomic swap is
-// never interrupted — that is the invariant). So pause only ever DELAYS work.
+// never interrupted - that is the invariant). So pause only ever DELAYS work.
 type Controller struct {
 	scan Scanner
 	log  *slog.Logger
 
-	// baseCtx bounds every scan to the server's lifetime — shutdown cancels it,
+	// baseCtx bounds every scan to the server's lifetime - shutdown cancels it,
 	// stopping an in-flight scan safely (ffmpeg killed via ctx, temp discarded).
 	baseCtx context.Context
 
@@ -131,7 +131,7 @@ func (c *Controller) Pause() {
 	}
 }
 
-// Resume clears the pause flag. It does NOT itself start a scan — the next periodic
+// Resume clears the pause flag. It does NOT itself start a scan - the next periodic
 // tick, or an explicit Rescan, picks up the files left pending. A no-op if already
 // running.
 func (c *Controller) Resume() {
@@ -149,10 +149,10 @@ func (c *Controller) Resume() {
 // It returns (started, reason): started=false with a human reason when refused
 // ("paused" or "already scanning"). The scan runs on its own goroutine bound to
 // baseCtx; scanning flips false when it returns. Refusing to overlap scans is what
-// keeps two scans from double-claiming — though the store's Claim is the actual
+// keeps two scans from double-claiming - though the store's Claim is the actual
 // mutual-exclusion guard, so an overlap would be safe regardless.
 func (c *Controller) Rescan() (started bool, reason string) {
-	// Host-fair admission check first (TRANSCODE-8) — it may do I/O, so it runs
+	// Host-fair admission check first (TRANSCODE-8) - it may do I/O, so it runs
 	// outside the lock. Refusing here only DELAYS work; it never bypasses a gate.
 	c.mu.Lock()
 	gate := c.gate
@@ -202,6 +202,6 @@ func (c *Controller) Rescan() (started bool, reason string) {
 }
 
 // Wait blocks until any in-flight scan goroutine has returned. Call it during
-// shutdown — after baseCtx is cancelled (which stops the scan) and before closing
-// the store — so a worker can't issue a store call after the handle is closed.
+// shutdown - after baseCtx is cancelled (which stops the scan) and before closing
+// the store - so a worker can't issue a store call after the handle is closed.
 func (c *Controller) Wait() { c.wg.Wait() }

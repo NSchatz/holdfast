@@ -2,7 +2,7 @@
 //
 // Load is layered (TRANSCODE-2, koanf): built-in defaults ← the YAML file ← the
 // environment (HOLDFAST_*). Loading defaults as their own layer means an explicit
-// zero in the file/env OVERRIDES a default while an absent key keeps it — resolving
+// zero in the file/env OVERRIDES a default while an absent key keeps it - resolving
 // the zero-vs-absent ambiguity a plain struct-zero default has. Unknown YAML keys
 // are rejected (a typo is a loud error, never a silent default). Validate() is the
 // fail-safe backstop: a delete-capable tool must never start pointed at "/", a
@@ -40,13 +40,13 @@ import (
 // envPrefix is the prefix for environment overrides: HOLDFAST_CRF=20 sets crf.
 const envPrefix = "HOLDFAST_"
 
-// defaultServerAddr is the `serve` bind address default — LOCALHOST, so the control
+// defaultServerAddr is the `serve` bind address default - LOCALHOST, so the control
 // surface is never network-exposed by accident. Shared by defaultLayer() and
 // EffectiveServerAddr() so the two can't drift.
 const defaultServerAddr = "127.0.0.1:8080"
 
 // knownKeys are the top-level keys accepted in the YAML file. Any other key is a
-// typo and is rejected — fail-safe: never a silent default.
+// typo and is rejected - fail-safe: never a silent default.
 var knownKeys = map[string]bool{
 	"library_roots": true, "log_level": true, "dry_run": true,
 	"video_exts": true, "encoder": true, "crf": true, "preset": true,
@@ -272,7 +272,7 @@ func defaultLayer() map[string]any {
 
 // Config is the declarative, YAML-authored configuration for the transcoder. Field
 // tags are `yaml` (koanf unmarshals with Tag "yaml"). Load returns a fully-defaulted
-// Config via koanf's defaults layer (defaultLayer) — the single source of defaults.
+// Config via koanf's defaults layer (defaultLayer) - the single source of defaults.
 type Config struct {
 	// LibraryRoots are the directory trees the tool scans and re-encodes files
 	// under, AS CONFIGURED. It is the ONLY place the tool ever mutates the
@@ -408,7 +408,7 @@ type Config struct {
 	// natural leading dot is not silently un-matchable); the scan compares
 	// case-insensitively against a file's dot-stripped extension.
 	VideoExts []string `yaml:"video_exts"`
-	// Encoder selects the encode path — one of the internal/encoder registry keys:
+	// Encoder selects the encode path - one of the internal/encoder registry keys:
 	// "cpu" (libx265/hevc, the archival default), "svtav1" (libsvtav1/av1, CPU),
 	// "x264" (libx264/h264, CPU), or the hardware encoders "nvenc" (hevc_nvenc),
 	// "av1_nvenc" (av1_nvenc), "qsv" (hevc_qsv), "vaapi" (hevc_vaapi), "amf" (hevc_amf),
@@ -519,7 +519,7 @@ type Config struct {
 	// mp4 -> mp4) so a container whose stream types don't round-trip through a
 	// different container (e.g. MP4 mov_text subtitles into MKV) isn't forced to
 	// change. Any other value forces that extension for every source (TRANSCODE-1
-	// behaviour) — the collision guard still applies whenever the effective
+	// behaviour) - the collision guard still applies whenever the effective
 	// extension differs from the source's own.
 	ContainerExt string `yaml:"container_ext"`
 	// BitrateKbps selects TARGET-BITRATE rate control at this many kbps instead of
@@ -702,7 +702,7 @@ type Config struct {
 	// Netflix documents that mean pooling "has the risk of hiding poor quality
 	// frames", and the harmonic mean is only a weak correction. Measured against
 	// this default, ~1% of frames can collapse to VMAF ~35 and the pooled mean
-	// still clears 95 — in a 2-hour film that is over a minute of destroyed video
+	// still clears 95 - in a 2-hour film that is over a minute of destroyed video
 	// passing the gate. MinVmaf is therefore NOT sufficient on its own; the
 	// worst-frame floor below is what bounds local damage. Do not disable it.
 	MinVmaf float64 `yaml:"min_vmaf"`
@@ -803,7 +803,7 @@ type Config struct {
 	// --- server / API (TRANSCODE-7, `holdfast serve`) ---
 
 	// ServerAddr is the host:port the `serve` HTTP API binds to. Default
-	// "127.0.0.1:8080" — LOCALHOST by design (fail-safe: the control surface is not
+	// "127.0.0.1:8080" - LOCALHOST by design (fail-safe: the control surface is not
 	// exposed to the network unless the operator opts in, then fronts it with a
 	// reverse proxy). An empty value is treated as the default by `serve` (never a
 	// bare ":8080" all-interfaces bind by accident).
@@ -852,7 +852,7 @@ type Config struct {
 	// --- observability + host-fair scheduling (TRANSCODE-8, `serve` only) ---
 
 	// MetricsEnable exposes Prometheus metrics at /metrics (default true). Metrics
-	// are read-only instrumentation — best-effort, never affecting file handling.
+	// are read-only instrumentation - best-effort, never affecting file handling.
 	MetricsEnable bool `yaml:"metrics_enable"`
 	// NotifyURL is a SECRET REFERENCE (secrets K1) naming where the shoutrrr service URL
 	// lives - a shoutrrr URL carries its credential in its userinfo, host, path or query,
@@ -861,7 +861,7 @@ type Config struct {
 	NotifyURL string `yaml:"notify_url"`
 	// RunWindow is a daily host-fair window "HH:MM-HH:MM" (local time) during which
 	// new work may start; empty (default) = always. Outside it, `serve` stops feeding
-	// NEW files (an in-flight encode always finishes) — scheduling only DELAYS work.
+	// NEW files (an in-flight encode always finishes) - scheduling only DELAYS work.
 	RunWindow string `yaml:"run_window"`
 	// MaxLoad is a per-core 1-minute load-average cap; while the host is above it,
 	// `serve` stops feeding new files. 0 (default) disables the check.
@@ -1139,7 +1139,7 @@ func (c *Config) UndoWindow() time.Duration {
 func (c *Config) VmafGate() bool { return vmafGate(c.VmafEnable) }
 
 // HardlinkSkip reports whether hard-linked sources are skipped, defaulting to true
-// when unset (nil). Skipping them is the safe default — replacing a hard-linked
+// when unset (nil). Skipping them is the safe default - replacing a hard-linked
 // seed via rename would break the link and reclaim nothing.
 func (c *Config) HardlinkSkip() bool { return hardlinkSkip(c.SkipHardlinked) }
 
@@ -1327,7 +1327,7 @@ var ErrNoConfig = errors.New("no config path provided")
 
 // Load builds the effective config from three layers, later overriding earlier:
 // built-in defaults ← the YAML file at path ← the environment (HOLDFAST_*). It
-// does NOT validate — callers run Validate() explicitly so `validate` and `run`
+// does NOT validate - callers run Validate() explicitly so `validate` and `run`
 // share one code path. Unknown top-level keys in the file are rejected (a typo is a
 // loud error, never a silent default). A returned Config is fully defaulted.
 func Load(path string) (*Config, error) {
@@ -1341,7 +1341,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("load defaults: %w", err)
 	}
 
-	// 2. the YAML file — loaded into its own instance first so we can reject unknown
+	// 2. the YAML file - loaded into its own instance first so we can reject unknown
 	// keys before merging (koanf itself does not error on unknown keys).
 	kf := koanf.New(".")
 	if err := kf.Load(file.Provider(path), yaml.Parser()); err != nil {
@@ -1655,7 +1655,7 @@ func Load(path string) (*Config, error) {
 
 	// video_exts is user-authored and the scan compares it against dot-free,
 	// lowercase, filepath.Ext-derived tokens. Normalize it here so the natural
-	// forms — ".MKV", "Mp4", " mkv " — all match. Without this a leading dot is
+	// forms - ".MKV", "Mp4", " mkv " - all match. Without this a leading dot is
 	// SILENTLY un-matchable: ".mkv" in the YAML would make the scan find nothing and
 	// report no error, the worst kind of config-edge failure for a stranger pointing
 	// the tool at their library. Case was already normalized at match time; the dot
@@ -1873,7 +1873,7 @@ func isWholeNumber(raw any) bool {
 // normalizeExts lowercases each video extension and strips a leading dot and any
 // surrounding whitespace, so ".MKV", "MKV", and "mkv" are one token. An entry that
 // normalizes to empty (a stray "" or a bare ".") is dropped rather than kept as a
-// token that can never match a real file's extension. It never errors — an
+// token that can never match a real file's extension. It never errors - an
 // unusable entry is simply removed.
 func normalizeExts(exts []string) []string {
 	if exts == nil {
@@ -1929,7 +1929,7 @@ func (c *Config) validateRoots() error {
 	// HOME can't be determined we refuse rather than silently skip the check.
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return errors.New("cannot determine the home directory (set $HOME) — refusing to validate library roots safely")
+		return errors.New("cannot determine the home directory (set $HOME) - refusing to validate library roots safely")
 	}
 	cleanHome := filepath.Clean(home)
 
@@ -1966,7 +1966,7 @@ func (c *Config) validateRoots() error {
 		// Symlink resolution: filepath.Clean is purely lexical, so a symlinked root
 		// pointing at "/" or $HOME would pass the check above. If the path EXISTS,
 		// re-check its real target. A not-yet-existent root (EvalSymlinks errors)
-		// keeps only the lexical guard — validating before the mount exists is fine.
+		// keeps only the lexical guard - validating before the mount exists is fine.
 		if r, rerr := filepath.EvalSymlinks(clean); rerr == nil {
 			rc := filepath.Clean(r)
 			resolved[i] = rc
@@ -2527,7 +2527,7 @@ func deinterlaceNotice(p Profile, root string) []string {
 		" (the default) to skip interlaced sources instead."}
 }
 
-// Warnings reports configurations that are VALID but weaken a safety gate — the
+// Warnings reports configurations that are VALID but weaken a safety gate - the
 // things a delete-capable tool must say out loud rather than absorb silently. They
 // are not errors: each is a legitimate choice, and refusing to start would be
 // wrong. Staying quiet about them would also be wrong, because the config still

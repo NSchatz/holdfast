@@ -1,8 +1,8 @@
 // Package notify sends best-effort notifications about holdfast activity
-// (TRANSCODE-8) via shoutrrr — one service URL fans out to ntfy/Discord/Gotify/etc.
+// (TRANSCODE-8) via shoutrrr - one service URL fans out to ntfy/Discord/Gotify/etc.
 // It is strictly a side-channel: a send runs on a background goroutine (never on an
 // engine worker, so a slow/hanging notification endpoint can never stall an encode),
-// and a send failure is logged, never propagated — notifications can never crash the
+// and a send failure is logged, never propagated - notifications can never crash the
 // daemon or alter file handling. An empty service URL disables it entirely.
 package notify
 
@@ -98,7 +98,7 @@ func (n *Notifier) Enabled() bool { return !n.url.Empty() }
 // Run drains the outbound queue until ctx is cancelled, sending each message
 // best-effort. Start it once in a goroutine before serving. A no-op sender loop when
 // disabled (nothing is ever enqueued). On shutdown (ctx cancelled) it returns
-// immediately WITHOUT flushing the buffer — a best-effort side-channel must not
+// immediately WITHOUT flushing the buffer - a best-effort side-channel must not
 // block shutdown on a slow endpoint, so an unsent message at stop is dropped.
 func (n *Notifier) Run(ctx context.Context) {
 	for {
@@ -128,7 +128,7 @@ func (n *Notifier) enqueue(msg string) {
 	select {
 	case n.ch <- msg:
 	default:
-		n.log.Warn("notification queue full — dropping message", "msg", msg)
+		n.log.Warn("notification queue full - dropping message", "msg", msg)
 	}
 }
 

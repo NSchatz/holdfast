@@ -1,23 +1,23 @@
 package engine
 
-// TRANSCODE-16 — adversarial no-loss hardening. Three fixtures that exercise the
-// swap-boundary hazards the shipped suite (engine_test.go cases 1–17, 18–22, a–e)
+// TRANSCODE-16 - adversarial no-loss hardening. Three fixtures that exercise the
+// swap-boundary hazards the shipped suite (engine_test.go cases 1-17, 18-22, a-e)
 // does NOT cover, each verified against the real swap code in engine.go:
 //
 //   (1) the source-mutation TOCTOU: the source is fingerprinted ONCE at entry and
 //       never re-checked, so a source rewritten mid-encode is atomically overwritten
-//       by a re-encode of the stale content — silent data loss. RED without the
+//       by a re-encode of the stale content - silent data loss. RED without the
 //       pre-swap re-fingerprint guard, GREEN with it.
 //   (2) a symlinked source (nlink == 1) slips the hardlink guard; an in-place rename
 //       replaces the LINK with a regular file, orphaning its target. RED without the
 //       symlink guard, GREEN with it.
 //   (3) the ext-change two-step rename+delete fails safe: a crash injected between
 //       the rename and the delete leaves BOTH files (a duplicate, never a loss) and
-//       the next scan reconciles the orphan via the collision guard — it is
+//       the next scan reconciles the orphan via the collision guard - it is
 //       re-classified (skipped), NOT re-encoded into a second generation-loss.
 //
 // Like the rest of the suite these drive REAL ffmpeg and FAIL LOUD (never skip) when
-// it is absent — a skipped safety proof is a false green.
+// it is absent - a skipped safety proof is a false green.
 
 import (
 	"context"
@@ -32,7 +32,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
-// mkH264Mandelbrot writes a NON-HEVC h264 clip of the mandelbrot pattern — visually
+// mkH264Mandelbrot writes a NON-HEVC h264 clip of the mandelbrot pattern - visually
 // DISTINCT from testsrc2, so a test can prove "this specific content survived" by
 // byte-comparing the file, not merely that some h264 file is present. 2s so its
 // duration matches a testsrc2 encode (the verify duration-parity gate must pass on
@@ -46,7 +46,7 @@ func mkH264Mandelbrot(t *testing.T, ffmpeg, path, bitrate string) {
 
 // realHEVCEncode is a faithful libx265 crf22 encode of in -> out (no downscale, no
 // injected damage), so the resulting temp passes every structural and perceptual gate
-// against the ORIGINAL source — the point of fixture (1) is that a clean encode of the
+// against the ORIGINAL source - the point of fixture (1) is that a clean encode of the
 // stale content is what would overwrite the newer source if the swap weren't guarded.
 func realHEVCEncode(ctx context.Context, ffmpeg, in, out string) error {
 	return exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", in,
@@ -56,7 +56,7 @@ func realHEVCEncode(ctx context.Context, ffmpeg, in, out string) error {
 
 // failReason returns the recorded Outcome.Reason for the first FAILED row whose path
 // contains pathSub. Unlike ledgerHas/skipReason it does NOT re-derive the row by the
-// file's CURRENT fingerprint — the source-mutation case deliberately CHANGES that
+// file's CURRENT fingerprint - the source-mutation case deliberately CHANGES that
 // fingerprint after the row is written (under the ENTRY fingerprint), so a
 // current-fingerprint lookup would miss it. The failed row's Path column still holds
 // the source path, which is what we match on.
@@ -74,12 +74,12 @@ func failReason(t *testing.T, ts *testStore, pathSub string) string {
 	return ""
 }
 
-// TestHardening_SourceRewrittenMidEncodeIsNotOverwritten is fixture (1) — the
+// TestHardening_SourceRewrittenMidEncodeIsNotOverwritten is fixture (1) - the
 // headline hazard. A fake encoder produces a faithful HEVC encode of the ORIGINAL
 // source and then, in the same call (simulating Plex / an *arr / a user replacing
 // the file mid-encode), rewrites the source with entirely different, NEWER content.
 // Every structural gate then passes against the new source (right codec, matching
-// duration, strictly smaller, no dropped track, decodes clean) — so on the un-hardened
+// duration, strictly smaller, no dropped track, decodes clean) - so on the un-hardened
 // code the swap fires and atomically overwrites the newer content with a re-encode of
 // the stale bytes. The pre-swap source re-fingerprint refuses the swap instead.
 //
@@ -107,7 +107,7 @@ func TestHardening_SourceRewrittenMidEncodeIsNotOverwritten(t *testing.T) {
 	}
 
 	// The adversary: a real, faithful HEVC encode of `in`, THEN the source is rewritten
-	// with B. Order matters — encode reads the original, then B overwrites it.
+	// with B. Order matters - encode reads the original, then B overwrites it.
 	racingEncoder := EncoderFunc(func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
 		if err := realHEVCEncode(ctx, ffmpeg, in, out); err != nil {
 			return err
@@ -121,10 +121,10 @@ func TestHardening_SourceRewrittenMidEncodeIsNotOverwritten(t *testing.T) {
 	led := run(t, ffmpeg, ffprobe, d, racingEncoder, nil)
 
 	if md5f(t, src) != newMD5 {
-		t.Error("the newer source content was overwritten — the mid-encode source rewrite was not caught before the swap")
+		t.Error("the newer source content was overwritten - the mid-encode source rewrite was not caught before the swap")
 	}
 	if got := codecOf(t, ffprobe, src); got != "h264" {
-		t.Errorf("source was swapped for the stale encode (codec=%q, want h264 — the new content)", got)
+		t.Errorf("source was swapped for the stale encode (codec=%q, want h264 - the new content)", got)
 	}
 	if nTemp(t, d) != 0 {
 		t.Error("temp not discarded after refusing the swap")
@@ -156,14 +156,14 @@ func TestHardening_SymlinkedSourceIsSkippedNotReplaced(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
-	led := run(t, ffmpeg, ffprobe, root, nil, nil) // real encoder — but the guard fires before it runs
+	led := run(t, ffmpeg, ffprobe, root, nil, nil) // real encoder - but the guard fires before it runs
 
 	fi, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat link: %v", err)
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
-		t.Error("the symlinked source was replaced by a regular file — the link was swapped and its target orphaned")
+		t.Error("the symlinked source was replaced by a regular file - the link was swapped and its target orphaned")
 	}
 	if md5f(t, target) != targetMD5 {
 		t.Error("the symlink target was modified")
@@ -212,14 +212,14 @@ func TestHardening_CrashBetweenRenameAndDeleteLosesNothing(t *testing.T) {
 		t.Fatalf("first RunOneshot: %v", err)
 	}
 	if !crashed {
-		t.Fatal("the two-step swap never ran — the fixture is not exercising the rename/delete window (is the ext change happening?)")
+		t.Fatal("the two-step swap never ran - the fixture is not exercising the rename/delete window (is the ext change happening?)")
 	}
 	// No data lost: both files present, the original byte-for-byte intact.
 	if !exists(mkv) {
 		t.Error("the renamed encode is missing after the crash")
 	}
 	if !exists(mp4) {
-		t.Fatal("the original source is gone after a crash BEFORE the delete — data was lost")
+		t.Fatal("the original source is gone after a crash BEFORE the delete - data was lost")
 	}
 	if md5f(t, mp4) != origMD5 {
 		t.Error("the original source was modified during the crashed swap")
@@ -233,7 +233,7 @@ func TestHardening_CrashBetweenRenameAndDeleteLosesNothing(t *testing.T) {
 	}
 	// The orphan is re-classified, not re-encoded: it stays h264, byte-for-byte.
 	if got := codecOf(t, ffprobe, mp4); got != "h264" {
-		t.Errorf("the orphaned original was re-encoded (codec=%q, want h264) — a second generation-loss", got)
+		t.Errorf("the orphaned original was re-encoded (codec=%q, want h264) - a second generation-loss", got)
 	}
 	if md5f(t, mp4) != origMD5 {
 		t.Error("the orphaned original was mutated by the reconciling scan")

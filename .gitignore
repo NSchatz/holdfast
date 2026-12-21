@@ -21,7 +21,7 @@
 *.db-shm
 /state/
 
-# Local config (never commit a real one — see config.example.yaml)
+# Local config (never commit a real one - see config.example.yaml)
 config.yaml
 config.yml
 *.local.yaml

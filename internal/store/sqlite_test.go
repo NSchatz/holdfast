@@ -242,7 +242,7 @@ func TestGet_UnseenKeyDoesNotExist(t *testing.T) {
 // ---- concurrency (run under -race) --------------------------------------------
 
 // TestClaim_ConcurrentSameKeyExactlyOneWins hammers Claim on the SAME path+
-// fingerprint from many goroutines simultaneously. Exactly one must win — this is
+// fingerprint from many goroutines simultaneously. Exactly one must win - this is
 // the core guarantee that lets a worker pool safely fan out over a file list
 // without two workers ever encoding the same source concurrently.
 func TestClaim_ConcurrentSameKeyExactlyOneWins(t *testing.T) {
@@ -526,7 +526,7 @@ func TestFinish_RecordsAndRoundTripsTheOutcome(t *testing.T) {
 }
 
 // A nil outcome (and an unset field within one) stores NULL, and NULL reads back as
-// "not recorded" — nil, never 0. This is the fail-safe the whole schema rests on: a
+// "not recorded" - nil, never 0. This is the fail-safe the whole schema rests on: a
 // fabricated 0.0 VMAF is a claim about a swap nobody measured.
 func TestFinish_NilOutcomeReadsAsNotRecordedNotZero(t *testing.T) {
 	s := openTest(t)
@@ -721,7 +721,7 @@ func TestFinish_RecordsTheScoredVideoStreamAndNeverInventsOne(t *testing.T) {
 
 // A retried job that finally succeeds must not carry the PREVIOUS attempt's failure
 // reason next to its "done". Finish fully defines a row's proof, so the stale reason is
-// cleared rather than merged forward — a "done · reason: simulated encode failure" row
+// cleared rather than merged forward - a "done · reason: simulated encode failure" row
 // would be a lie the ledger tells forever.
 func TestFinish_LaterOutcomeReplacesTheEarlierOne(t *testing.T) {
 	s := openTest(t)
@@ -748,11 +748,11 @@ func TestFinish_LaterOutcomeReplacesTheEarlierOne(t *testing.T) {
 		t.Fatalf("List: rows=%d err=%v", len(rows), err)
 	}
 	if got := rows[0].Outcome.Reason; got != "" {
-		t.Errorf("the done row still carries the failed attempt's reason %q — Finish merged instead of replacing", got)
+		t.Errorf("the done row still carries the failed attempt's reason %q - Finish merged instead of replacing", got)
 	}
 }
 
-// The recorded proof is DURABLE — it survives closing and reopening the database. This
+// The recorded proof is DURABLE - it survives closing and reopening the database. This
 // is the point of the phase: before it, the sizes lived only in an in-process counter,
 // so an operator's "reclaimed" figure reset to 0 on every daemon bounce. Deriving a
 // lifetime total from these columns is TRANSCODE-14's; persisting them so it CAN be is
@@ -803,13 +803,13 @@ func TestOutcome_SurvivesAReopen(t *testing.T) {
 // A RETRY must not serve the previous attempt's proof.
 //
 // Claim is the transition that begins a new attempt, and only a Failed row can reach it
-// with an outcome already attached — an outcome describing an encode that was REJECTED
+// with an outcome already attached - an outcome describing an encode that was REJECTED
 // and whose temp was deleted. If Claim left it there, the row would sit in probing/
 // encoding/verifying (for hours, on a real film) still carrying that dead encode's
 // failure reason and, far worse, its VMAF score. /api/queue projects the same columns as
 // /api/history, so an operator would watch an in-flight file advertise a fidelity number
-// belonging to a file that no longer exists. That is a fabricated score — precisely what
-// this schema exists to prevent — so Claim clears the columns.
+// belonging to a file that no longer exists. That is a fabricated score - precisely what
+// this schema exists to prevent - so Claim clears the columns.
 func TestClaim_RetryClearsThePreviousAttemptsOutcome(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
@@ -843,15 +843,15 @@ func TestClaim_RetryClearsThePreviousAttemptsOutcome(t *testing.T) {
 		t.Errorf("an in-flight retry still carries the previous attempt's reason %q", o.Reason)
 	}
 	if o.VmafMean != nil || o.VmafMin != nil {
-		t.Errorf("an in-flight retry is advertising the REJECTED encode's VMAF score (mean=%v min=%v) — that encode was deleted",
+		t.Errorf("an in-flight retry is advertising the REJECTED encode's VMAF score (mean=%v min=%v) - that encode was deleted",
 			o.VmafMean, o.VmafMin)
 	}
 	if o.VmafModel != "" || o.Encoder != "" || o.EncodeMs != nil {
 		t.Errorf("an in-flight retry still carries stale outcome data: %+v", o)
 	}
-	// fail_count is retry ACCOUNTING, not proof of an outcome — it must survive.
+	// fail_count is retry ACCOUNTING, not proof of an outcome - it must survive.
 	if rows[0].FailCount != 1 {
-		t.Errorf("fail_count = %d, want 1 — clearing the outcome must not reset retry accounting", rows[0].FailCount)
+		t.Errorf("fail_count = %d, want 1 - clearing the outcome must not reset retry accounting", rows[0].FailCount)
 	}
 }
 
@@ -876,7 +876,7 @@ func TestReclaimedTotal_SumsDoneRowsWithBothSizes(t *testing.T) {
 	done("/a/two.mkv", 4_000_000, 2_500_000)
 
 	// A done row with NO sizes (a pre-outcome-columns row) must contribute 0, never be
-	// read as a 0-byte-reclaimed row — and never crash the SUM on a NULL.
+	// read as a 0-byte-reclaimed row - and never crash the SUM on a NULL.
 	if ok, err := s.Claim(ctx, "/a/legacy.mkv", "fp", "w0", 3, sameConfig); err != nil || !ok {
 		t.Fatalf("claim legacy: ok=%v err=%v", ok, err)
 	}
@@ -911,7 +911,7 @@ func TestReclaimedTotal_EmptyStoreIsZero(t *testing.T) {
 // --- TRANSCODE-14: RecordSkip / ClearSkip (the hardlink guard's report path) --
 
 // RecordSkip writes a skipped row a pre-Claim guard can show in the UI, and reports
-// whether it actually recorded one — so a caller emits/counts the skip exactly once.
+// whether it actually recorded one - so a caller emits/counts the skip exactly once.
 func TestRecordSkip_InsertsThenIsIdempotent(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
@@ -980,7 +980,7 @@ func TestRecordSkip_DoesNotClobberARealOutcome(t *testing.T) {
 	}
 }
 
-// ClearSkip deletes ONLY a skipped row whose reason matches — the re-evaluation half of
+// ClearSkip deletes ONLY a skipped row whose reason matches - the re-evaluation half of
 // a mutable guard. It must leave a done/failed/other-skip row alone.
 func TestClearSkip_RemovesMatchingSkipOnly(t *testing.T) {
 	s := openTest(t)

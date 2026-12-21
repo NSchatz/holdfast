@@ -210,7 +210,7 @@ func writeFile(t *testing.T, path, content string) {
 // TestLoad_VideoExtsNormalized pins that Load normalizes user-authored extensions
 // to the dot-free, lowercase tokens the scan compares against. A leading dot is the
 // defect that matters: the scan derives a file's extension via filepath.Ext and
-// strips the dot, so a config of ".mkv" would match NOTHING and report no error —
+// strips the dot, so a config of ".mkv" would match NOTHING and report no error -
 // a stranger's whole library silently skipped. It reds on the un-normalized Load.
 func TestLoad_VideoExtsNormalized(t *testing.T) {
 	dir := t.TempDir()
@@ -234,8 +234,8 @@ func TestLoad_VideoExtsNormalized(t *testing.T) {
 // TestLoad_WorstFrameFloorIsOnByDefault pins the DEFAULT, which is the entire
 // substance of TRANSCODE-11: the gate's protection against a locally-broken encode
 // is only real if it is on for the operator who wrote a three-line config and never
-// read the VMAF section. It shipped as 0 (off), leaving the pooled mean — which
-// Netflix documents as hiding poor-quality frames — as the sole VMAF gate.
+// read the VMAF section. It shipped as 0 (off), leaving the pooled mean - which
+// Netflix documents as hiding poor-quality frames - as the sole VMAF gate.
 //
 // This asserts through the real Load path (koanf defaults ← YAML), not the struct
 // zero value, because that is what an operator actually gets.
@@ -250,7 +250,7 @@ func TestLoad_WorstFrameFloorIsOnByDefault(t *testing.T) {
 		t.Fatal("the VMAF gate is off by default")
 	}
 	if c.VmafMinPool <= 0 {
-		t.Fatalf("vmaf_min_pool = %g — the worst-frame floor is OFF by default, so the pooled "+
+		t.Fatalf("vmaf_min_pool = %g - the worst-frame floor is OFF by default, so the pooled "+
 			"harmonic mean is the sole VMAF gate and a locally-broken encode passes it", c.VmafMinPool)
 	}
 	if c.VmafMinPool != 60 {
@@ -267,7 +267,7 @@ func TestLoad_WorstFrameFloorIsOnByDefault(t *testing.T) {
 }
 
 // An explicit 0 must still disable the floor (config-as-code: the operator's stated
-// intent wins over our default) — but it must WARN, because a config that has
+// intent wins over our default) - but it must WARN, because a config that has
 // silently lost its worst-frame floor otherwise looks exactly like one that has it.
 func TestWarnings(t *testing.T) {
 	on, off := true, false
@@ -315,10 +315,10 @@ func TestWarnings(t *testing.T) {
 			nWant: 3,
 		},
 		{
-			// The gate off entirely is the WEAKEST setting there is — strictly weaker
+			// The gate off entirely is the WEAKEST setting there is - strictly weaker
 			// than "gate on, floor off", which warns. Warning about the safer config
 			// while staying silent about the more dangerous one would be backwards, so
-			// this warns too (once — the floor/subsample knobs are moot with no gate).
+			// this warns too (once - the floor/subsample knobs are moot with no gate).
 			name:  "gate off entirely warns loudest",
 			cfg:   Config{VmafEnable: &off, VmafMinPool: 0, VmafSubsample: 10},
 			want:  "there is NO perceptual gate",
@@ -530,7 +530,7 @@ func TestValidateSymlinkAndHome(t *testing.T) {
 	})
 
 	t.Run("non-existent root passes (validate-before-mount)", func(t *testing.T) {
-		// A root that doesn't exist yet keeps only the lexical guard — it must not
+		// A root that doesn't exist yet keeps only the lexical guard - it must not
 		// error just because EvalSymlinks can't resolve it.
 		c := Config{LibraryRoots: []string{"/mnt/does-not-exist-yet"}}
 		if err := c.Validate(); err != nil {

@@ -1,4 +1,4 @@
-# holdfast — example deployment. Copy it, edit the two paths, run it.
+# holdfast - example deployment. Copy it, edit the two paths, run it.
 #
 #   mkdir -p state && sudo chown 1000:1000 state       # must be writable by `user:` below
 #   cp config.example.yaml config.yaml                 # then edit it (see docs/docker.md)
@@ -37,7 +37,7 @@ services:
     # THE UID:GID THAT OWNS YOUR MEDIA. holdfast encodes to a temp file NEXT TO the
     # source and replaces it with an atomic rename, so it needs write access to the
     # library directory itself, not just the files. Get this wrong and every file
-    # fails the encode step — which is safe (the source is never touched), but useless.
+    # fails the encode step - which is safe (the source is never touched), but useless.
     user: "1000:1000"
 
     environment:
@@ -58,7 +58,7 @@ services:
       #
       # This is the PASS-THROUGH form (a bare name, no `=`) on purpose. Writing
       # `HOLDFAST_SERVER_AUTH_TOKEN=${HOLDFAST_SERVER_AUTH_TOKEN:-}` would always SET
-      # the variable — to "" when you have no .env — and an env var BEATS the YAML file,
+      # the variable - to "" when you have no .env - and an env var BEATS the YAML file,
       # so it would silently wipe a reference you had configured in config.yaml and leave
       # rescan/pause/resume returning 403 for no visible reason. The bare form passes the
       # variable only when it is actually set, so config.yaml keeps working.
@@ -67,11 +67,11 @@ services:
     volumes:
       # The config. Read-only: holdfast never writes it.
       - ./config.yaml:/config/config.yaml:ro
-      # The resumable SQLite job store. A named volume or a host dir — but it must
+      # The resumable SQLite job store. A named volume or a host dir - but it must
       # SURVIVE RESTARTS, or a crashed run cannot resume and every file is rescanned.
       - ./state:/state
       # YOUR MEDIA LIBRARY. This is the only place holdfast ever mutates anything, and
-      # it deletes a source once a replacement has passed every gate — so mount exactly
+      # it deletes a source once a replacement has passed every gate - so mount exactly
       # the tree you want re-encoded, and nothing else. The container path here must be
       # what `library_roots` says in config.yaml.
       - /srv/media:/media
@@ -83,7 +83,7 @@ services:
     # only barrier in front of the read API. Read the reverse-proxy
     # posture in docs/docker.md before you give it a hostname. (config.yaml must say
     # `server_addr: 0.0.0.0:8080` for the container to accept the forwarded connection
-    # at all — 127.0.0.1 inside a container namespace is not reachable from the host.)
+    # at all - 127.0.0.1 inside a container namespace is not reachable from the host.)
     ports:
       - "127.0.0.1:8080:8080"
 
@@ -100,7 +100,7 @@ services:
     cap_drop:
       - ALL
 
-    # Transcoding is deliberately greedy with CPU. Cap it so the host stays usable —
+    # Transcoding is deliberately greedy with CPU. Cap it so the host stays usable -
     # this is the blunt instrument; `run_window` and `max_load` in config.yaml are the
     # ones that know what time it is.
     # deploy:
@@ -113,7 +113,7 @@ services:
     # A hardware encoder is a BACKLOG-DRAIN tool, not the archival default: it is far
     # faster and meaningfully worse per bit than `encoder: cpu` (libx265). The output
     # is held to the identical no-loss gate either way, so a bad hardware encode is
-    # rejected rather than shipped — but the right default is still cpu.
+    # rejected rather than shipped - but the right default is still cpu.
     #
     # NVIDIA (encoder: nvenc / av1_nvenc) - needs the NVIDIA Container Toolkit, which
     # INJECTS the driver libraries ffmpeg dlopens:
@@ -143,7 +143,7 @@ services:
     #
     # There is no silent fallback: if the configured encoder cannot actually encode on
     # this host, holdfast fails loud at startup and exits non-zero. That check really
-    # encodes a clip and probes the result — a hardware encoder can exit 0 while
+    # encodes a clip and probes the result - a hardware encoder can exit 0 while
     # writing nothing when no device is present.
 
     # --- the credential, mounted as a FILE (secrets K1) ---------------------------

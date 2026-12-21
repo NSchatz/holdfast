@@ -22,7 +22,7 @@ const throttleTTL = 15 * time.Second
 // signals, in cheapest-first order: a daily run-window, a per-core CPU-load cap, and
 // an optional Tautulli-aware pause (don't transcode while someone is streaming).
 // It is advisory: it only DELAYS work. A monitoring outage (e.g. Tautulli
-// unreachable) fails OPEN — a broken monitor must never permanently halt the tool.
+// unreachable) fails OPEN - a broken monitor must never permanently halt the tool.
 type Scheduler struct {
 	window   Window
 	maxLoad  float64 // per-core 1-min load-average cap; <= 0 disables the check
@@ -57,7 +57,7 @@ func New(window Window, maxLoad float64, tautulli *Tautulli, log *slog.Logger) *
 	}
 }
 
-// MayRun reports whether new work may start now, and — when it may not — a short
+// MayRun reports whether new work may start now, and - when it may not - a short
 // human reason (for logs and the API refusal). A Scheduler with no signals
 // configured always returns (true, "").
 func (s *Scheduler) MayRun(ctx context.Context) (bool, string) {
@@ -73,7 +73,7 @@ func (s *Scheduler) MayRun(ctx context.Context) (bool, string) {
 		streaming, err := s.tautulli.Streaming(ctx)
 		if err != nil {
 			// Fail OPEN: a monitoring outage must not block transcoding forever.
-			s.log.Warn("tautulli check failed (allowing work — scheduling only delays)", "err", err)
+			s.log.Warn("tautulli check failed (allowing work - scheduling only delays)", "err", err)
 		} else if streaming {
 			return false, "media is currently streaming (Tautulli)"
 		}
@@ -82,7 +82,7 @@ func (s *Scheduler) MayRun(ctx context.Context) (bool, string) {
 }
 
 // MayRunThrottled is MayRun with a short result cache (throttleTTL), for the
-// between-files hot path where the engine consults the scheduler frequently — it
+// between-files hot path where the engine consults the scheduler frequently - it
 // avoids issuing a Tautulli query (or a /proc read) per file. Freshness within a few
 // seconds is plenty for host-fair scheduling.
 func (s *Scheduler) MayRunThrottled(ctx context.Context) (bool, string) {

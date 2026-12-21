@@ -1,11 +1,11 @@
 package engine
 
-// The DATA-SAFETY proof for the transcode engine — a Go port of the bash suite
+// The DATA-SAFETY proof for the transcode engine - a Go port of the bash suite
 // test-transcoder.sh of its private predecessor (cases 1-17 plus the HDR/source-property cases
-// 18–22 + (a)-(d), TRANSCODE-3). It drives the engine over REAL ffmpeg fixtures and
+// 18-22 + (a)-(d), TRANSCODE-3). It drives the engine over REAL ffmpeg fixtures and
 // asserts the no-loss contract holds on every unhappy path. It is anti-advisory-only:
 // it exercises the code, reds on a regression, and FAILS LOUD (never skips) if
-// ffmpeg/ffprobe are missing — a skip would be a false green.
+// ffmpeg/ffprobe are missing - a skip would be a false green.
 //
 // Cases 2/3/4/16/17 inject a deterministic Encoder so the safety branches are proven
 // without depending on codec/compression luck; case 5 uses the REAL libx265 path.
@@ -50,7 +50,7 @@ var errFake = errors.New("simulated encode failure")
 // not logs).
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// ---- tooling (fail loud, never skip — this is the safety proof) --------------
+// ---- tooling (fail loud, never skip - this is the safety proof) --------------
 
 func tools(t *testing.T) (ffmpeg, ffprobe string) {
 	t.Helper()
@@ -58,7 +58,7 @@ func tools(t *testing.T) (ffmpeg, ffprobe string) {
 	ffprobe = envOr("HOLDFAST_FFPROBE", "ffprobe")
 	for _, b := range []string{ffmpeg, ffprobe} {
 		if _, err := exec.LookPath(b); err != nil {
-			t.Fatalf("::error:: %q not found — the transcoder safety proof requires ffmpeg+ffprobe (set HOLDFAST_FFMPEG/FFPROBE): %v", b, err)
+			t.Fatalf("::error:: %q not found - the transcoder safety proof requires ffmpeg+ffprobe (set HOLDFAST_FFMPEG/FFPROBE): %v", b, err)
 		}
 	}
 	return ffmpeg, ffprobe
@@ -101,7 +101,7 @@ func mkH264Long(t *testing.T, ffmpeg, path, bitrate string) {
 		"-c:v", "libx264", "-preset", "ultrafast", "-b:v", bitrate, "-pix_fmt", "yuv420p", "--", path)
 }
 
-// mkH264DarkGrainy writes a LONG clip that is dark AND grainy — precisely the content
+// mkH264DarkGrainy writes a LONG clip that is dark AND grainy - precisely the content
 // VMAF is documented to handle worst (weak on banding and dark-region blockiness;
 // grain is expensive to reproduce, so a faithful encode still scores lower there).
 // It is the anti-flake fixture: if a worst-frame floor is going to false-reject an
@@ -150,7 +150,7 @@ func nTemp(t *testing.T, dir string) int {
 
 // testStore wraps a *store.SQLite plus the directory it scans, so assertion
 // helpers can find "the row for this file" the same way the tests used to grep the
-// flat ledger file for a path substring — the store is keyed by (path,
+// flat ledger file for a path substring - the store is keyed by (path,
 // fingerprint), not by path alone, so helpers resolve pathSub to an actual on-disk
 // path under root first (walking the directory, mirroring ledgerHas's old
 // substring-of-the-recorded-path semantics) and then look up its CURRENT
@@ -189,7 +189,7 @@ func (ts *testStore) findPath(t *testing.T, sub string) string {
 
 // ledgerHas reports whether the store holds a row with the given status for the
 // file whose path contains pathSub (resolved against its CURRENT on-disk
-// fingerprint — see testStore's doc comment).
+// fingerprint - see testStore's doc comment).
 func ledgerHas(t *testing.T, ts *testStore, status store.Status, pathSub string) bool {
 	t.Helper()
 	path := ts.findPath(t, pathSub)
@@ -226,7 +226,7 @@ func skipReason(t *testing.T, ts *testStore, pathSub string) string {
 // failCount returns the fail_count recorded for the file whose path contains
 // pathSub. root is needed because failCount is called across multiple RunOneshot
 // passes in TestCase13, where the file's fingerprint is stable (the encode always
-// fails, so the source is never mutated) — so a single lookup by current
+// fails, so the source is never mutated) - so a single lookup by current
 // fingerprint is correct on every call.
 func failCount(t *testing.T, ts *testStore, pathSub string) int {
 	t.Helper()
@@ -247,7 +247,7 @@ func failCount(t *testing.T, ts *testStore, pathSub string) int {
 // ---- harness -----------------------------------------------------------------
 
 // baseCfg is a fully-explicit engine config for tests, so an explicit
-// MinBitrateKbps=0 is honoured — matching the bash MIN_BITRATE_KBPS=0.
+// MinBitrateKbps=0 is honoured - matching the bash MIN_BITRATE_KBPS=0.
 // Preset ultrafast keeps the real-libx265 cases fast; on a 320x240 clip it still
 // shrinks an 8 Mbit source far below it, so the size guard is unaffected.
 func baseCfg(root string) config.Config {
@@ -312,7 +312,7 @@ func codecOf(t *testing.T, ffprobe, path string) string {
 }
 
 // buildEngine constructs an Engine over root without running it, so a test can set
-// a seam (e.g. StaticMetadataIncomplete) before calling RunOneshot itself — mirrors
+// a seam (e.g. StaticMetadataIncomplete) before calling RunOneshot itself - mirrors
 // the bash suite's TRANSCODER_TEST_HOOKS. t is needed to open the backing store
 // (temp-dir cleanup); pass the *testing.T from the calling test.
 func buildEngine(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate func(*config.Config)) *Engine {
@@ -344,7 +344,7 @@ func mkH264HDR10(t *testing.T, ffmpeg, path, bitrate string) {
 		"--", path)
 }
 
-// mkH264SDR writes a NON-HEVC SDR (bt709) source with explicit colour tags — must
+// mkH264SDR writes a NON-HEVC SDR (bt709) source with explicit colour tags - must
 // survive the transcode unflattened and get NO HDR params. Mirrors bash mk_h264_sdr.
 func mkH264SDR(t *testing.T, ffmpeg, path, bitrate string) {
 	t.Helper()
@@ -544,7 +544,7 @@ func mkH264VFR(t *testing.T, ffmpeg, path, bitrate string) {
 		"-fps_mode", "vfr", "--", path)
 }
 
-// mkHevcDVTagged writes an HEVC clip tagged with the Dolby Vision codec tag dvh1 —
+// mkHevcDVTagged writes an HEVC clip tagged with the Dolby Vision codec tag dvh1 -
 // a real, buildable DV *signal* (the RPU itself needs an external toolchain and
 // cannot be synthesized with ffmpeg+libx265, but the codec-tag detection path can be
 // proven against a real file).
@@ -559,7 +559,7 @@ func mkHevcDVTagged(t *testing.T, ffmpeg, path string) {
 // ---- HDR / source-property assertion helpers ----------------------------------
 
 // frameColor reads one colour tag from the first video frame (robust across
-// MKV/MP4 — MKV keeps colour tags at frame level, not the container stream
+// MKV/MP4 - MKV keeps colour tags at frame level, not the container stream
 // header). Mirrors the bash frame_color helper.
 func frameColor(t *testing.T, ffprobe, path, field string) string {
 	t.Helper()
@@ -650,7 +650,7 @@ func TestCase4_LargerOutputRejected(t *testing.T) {
 	d := t.TempDir()
 	mkH264(t, ffmpeg, filepath.Join(d, "movie.mkv"), "300k") // small source
 	big := filepath.Join(d, "big.mkv")
-	// Same-duration (2s) but 720p LOSSLESS HEVC — reliably larger than the 240p
+	// Same-duration (2s) but 720p LOSSLESS HEVC - reliably larger than the 240p
 	// source regardless of x265 ABR, so this isolates the SIZE guard.
 	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=2:size=1280x720:rate=10",
@@ -822,7 +822,7 @@ func TestCase12_HardlinkedSkipped(t *testing.T) {
 		t.Error("a link went missing")
 	}
 	// TRANSCODE-14: the hardlink skip is now RECORDED as a skipped/"hardlinked" row so
-	// the dashboard can show WHICH guard fired — it must not read as a bare "skipped".
+	// the dashboard can show WHICH guard fired - it must not read as a bare "skipped".
 	// The source is still byte-for-byte intact (asserted above); recording the reason
 	// is report-only and never claims or touches the file.
 	if !ledgerHas(t, led, store.Skipped, "movie.mkv") {
@@ -836,7 +836,7 @@ func TestCase12_HardlinkedSkipped(t *testing.T) {
 // TestCase12b_HardlinkSkipIsReEvaluatedWhenTheSeedFinishes proves the recorded
 // hardlink skip does NOT permanently park the file: once the extra link is gone (the
 // seed finished), the next scan clears the stale skip and reclaims the file. This is
-// the property that let the guard stay unrecorded before TRANSCODE-14 — it must
+// the property that let the guard stay unrecorded before TRANSCODE-14 - it must
 // survive the row now being written.
 func TestCase12b_HardlinkSkipIsReEvaluatedWhenTheSeedFinishes(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
@@ -869,8 +869,8 @@ func TestCase12b_HardlinkSkipIsReEvaluatedWhenTheSeedFinishes(t *testing.T) {
 		t.Fatalf("scan 1: reason = %q, want %q", got, SkipHardlinked)
 	}
 
-	// The seed finishes: remove the extra link. The file's content — and therefore its
-	// fingerprint — is unchanged, so a permanent skip row would park it forever.
+	// The seed finishes: remove the extra link. The file's content - and therefore its
+	// fingerprint - is unchanged, so a permanent skip row would park it forever.
 	if err := os.Remove(seed); err != nil {
 		t.Fatalf("remove seed: %v", err)
 	}
@@ -911,7 +911,7 @@ func TestCase13_FailedRetriedThenParked(t *testing.T) {
 	if failCount(t, ts, "movie.mkv") != 3 {
 		t.Fatalf("attempt 3: failCount=%d want 3", failCount(t, ts, "movie.mkv"))
 	}
-	do() // parked now — no new attempt
+	do() // parked now - no new attempt
 	if failCount(t, ts, "movie.mkv") != 3 {
 		t.Fatalf("after MAX_FAILURES: failCount=%d want 3 (parked)", failCount(t, ts, "movie.mkv"))
 	}
@@ -971,7 +971,7 @@ func TestCase16_TruncatedUnknownDurationRejected(t *testing.T) {
 		"-i", "testsrc2=duration=2:size=320x240:rate=10",
 		"-c:v", "libx264", "-preset", "ultrafast", "-b:v", "8M", "-bsf:v", "h264_mp4toannexb", "-f", "h264", "--", raw)
 	before := md5f(t, raw)
-	// A clean-but-short HEVC (3 frames): decodes fine, smaller, right codec — only
+	// A clean-but-short HEVC (3 frames): decodes fine, smaller, right codec - only
 	// packet-count parity can reject it (source has ~20 frames).
 	enc := EncoderFunc(func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
 		return exec.Command(ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", in,
@@ -1105,12 +1105,12 @@ func TestCase19_NonHEVCSDRNoInventedHDR(t *testing.T) {
 
 // --- case 20: DV detection (Classify + ClassFrom across every branch) ------------
 // The end-to-end DV/HDR10+ SKIP cannot be fixture-driven: a NON-HEVC DV or HDR10+
-// source (the only kind that reaches the guard — HEVC HDR is skipped at case 1)
+// source (the only kind that reaches the guard - HEVC HDR is skipped at case 1)
 // can't be produced with ffmpeg+libx265 (DV needs an external RPU toolchain;
 // HDR10+ needs a libx265 built with libhdr10plus). So detection is proven against
 // the shipping classifier two ways: (a) hdr.Classify on a real DV-codec-tagged
 // file, (b) hdr.ClassFrom across every branch (also unit-tested directly in
-// internal/hdr/hdr_test.go — repeated here against the real Prober plumbing).
+// internal/hdr/hdr_test.go - repeated here against the real Prober plumbing).
 func TestCase20_DVDetection(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	d := t.TempDir()
@@ -1147,14 +1147,14 @@ func TestCase20_DVDetection(t *testing.T) {
 // Covered directly (and more exhaustively) in internal/hdr/hdr_test.go
 // (TestMasterDisplay_KnownBlob, TestMaxCLL_KnownBlob, TestMasterDisplay_PartialIsEmpty,
 // TestStaticMetadataIncomplete) against the exact bash case-21 blob. No engine-level
-// fixture is needed since these are pure functions — see that file.
+// fixture is needed since these are pure functions - see that file.
 
 // --- case 22: the HDR10-incomplete SKIP is actually WIRED into ProcessFile -------
 // Case 21 (in internal/hdr) unit-tests the predicate; this proves ProcessFile's
 // hdr10 branch actually calls it and SKIPS on true. A real non-HEVC PARTIAL-
 // metadata source can't be synthesized reliably, so the test seam
 // (Engine.StaticMetadataIncomplete) forces the predicate true and asserts a
-// COMPLETE HDR10 source is skipped untouched — reverting the wiring in ProcessFile
+// COMPLETE HDR10 source is skipped untouched - reverting the wiring in ProcessFile
 // would transcode it and RED these checks.
 func TestCase22_HDR10IncompleteSkipWired(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
@@ -1230,7 +1230,7 @@ func TestCaseB_Chroma422Preserved(t *testing.T) {
 		t.Fatalf("fixture not 4:2:2 (pix_fmt=%q)", got)
 	}
 	inSize := probe.FileSize(src)
-	// PixelFormat must be "auto" to exercise per-source derivation — baseCfg forces
+	// PixelFormat must be "auto" to exercise per-source derivation - baseCfg forces
 	// yuv420p10le (TRANSCODE-1 back-compat default), which would flatten 4:2:2.
 	led := run(t, ffmpeg, ffprobe, d, nil, func(c *config.Config) { c.PixelFormat = "auto" })
 	if codecOf(t, ffprobe, src) != "hevc" {
@@ -1262,14 +1262,14 @@ func TestCaseC_MP4SubtitlesContainerMatch(t *testing.T) {
 		t.Fatalf("fixture does not have exactly 1 subtitle stream (got %d)", got)
 	}
 	inSize := probe.FileSize(src)
-	// ContainerExt left at the "source" sentinel (default Load() behaviour) — do
+	// ContainerExt left at the "source" sentinel (default Load() behaviour) - do
 	// NOT force mkv here, that's the whole point of this case.
 	led := run(t, ffmpeg, ffprobe, d, nil, func(c *config.Config) { c.ContainerExt = "source" })
 	if !exists(src) {
 		t.Fatal("caseC: movie.mp4 no longer exists (container-match should keep the .mp4 path)")
 	}
 	if exists(filepath.Join(d, "movie.mkv")) {
-		t.Error("caseC: an unexpected movie.mkv was created — container-match should stay .mp4")
+		t.Error("caseC: an unexpected movie.mkv was created - container-match should stay .mp4")
 	}
 	if codecOf(t, ffprobe, src) != "hevc" {
 		t.Fatal("caseC: output is not HEVC")
@@ -1314,13 +1314,13 @@ func TestCaseD_VFRNotFalseRejected(t *testing.T) {
 // ProcessFile's chroma/bit-depth guard must catch an unrecognized source pix_fmt
 // BEFORE the encoder is even invoked (Encode's own refusal in encode_test.go is a
 // defence-in-depth backstop, not the primary guard). REDS if the pix_fmt guard in
-// ProcessFile is removed — the file would then reach Encode and fail loud there
+// ProcessFile is removed - the file would then reach Encode and fail loud there
 // instead of being cleanly skipped-and-recorded.
 func TestCaseE_ExoticPixFmtSkipped(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	d := t.TempDir()
 	src := filepath.Join(d, "movie.mkv")
-	// yuv411p via ffv1 — libx264/libx265 can't produce it, so ffv1 is the only way
+	// yuv411p via ffv1 - libx264/libx265 can't produce it, so ffv1 is the only way
 	// to actually land this exotic pix_fmt on disk as a real (non-HEVC) source.
 	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=1:size=320x240:rate=10",
@@ -1348,7 +1348,7 @@ func TestCaseE_ExoticPixFmtSkipped(t *testing.T) {
 // ---- VMAF perceptual-quality gate (TRANSCODE-4) ------------------------------
 
 // degradedEncoder produces a same-resolution but heavily-degraded HEVC (downscale
-// to 64x48 then back to 320x240 + high CRF) — structurally valid (right codec,
+// to 64x48 then back to 320x240 + high CRF) - structurally valid (right codec,
 // decodes, smaller, same duration/streams) but perceptually bad, so ONLY the VMAF
 // gate can reject it. This is the anti-advisory proof for the VMAF gate.
 func degradedEncoder(ffmpeg string) EncoderFunc {
@@ -1406,21 +1406,21 @@ func TestVmaf_AcceptsNormalEncode(t *testing.T) {
 
 // locallyBrokenEncoder is the adversary the pooled mean cannot see.
 //
-// It produces a HIGH-QUALITY HEVC encode (crf 18 — the bulk of the frames score ~99)
+// It produces a HIGH-QUALITY HEVC encode (crf 18 - the bulk of the frames score ~99)
 // with a SHORT DESTROYED SEGMENT inside it: frames 100-103 are replaced by a 56x42
 // nearest-neighbour upscale, a blocky ruin scoring VMAF ~43. Everything else about
 // the file is impeccable, and that is the point:
 //
-//   - every STRUCTURAL gate passes — right codec, decodes cleanly under
+//   - every STRUCTURAL gate passes - right codec, decodes cleanly under
 //     -xerror -err_detect +explode, strictly smaller, identical duration, identical
 //     packet count (the overlay is frame-for-frame), identical stream counts;
-//   - the POOLED HARMONIC MEAN passes — 4 ruined frames out of 240 pool to ~97.5,
+//   - the POOLED HARMONIC MEAN passes - 4 ruined frames out of 240 pool to ~97.5,
 //     comfortably clear of min_vmaf=95.
 //
 // So on the shipped pre-TRANSCODE-11 defaults this file is ACCEPTED, the source is
 // atomically swapped, and the original is DELETED. Only the worst-frame floor sees
-// it. In a real 2-hour film the same arithmetic buys an attacker — or a flaky
-// encoder — over a minute of ruined video through the same gate.
+// it. In a real 2-hour film the same arithmetic buys an attacker - or a flaky
+// encoder - over a minute of ruined video through the same gate.
 func locallyBrokenEncoder(ffmpeg string) EncoderFunc {
 	return func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
 		return exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", in,
@@ -1436,7 +1436,7 @@ func locallyBrokenEncoder(ffmpeg string) EncoderFunc {
 
 // TestVmaf_MeanOnlyGateIsBlindToLocalDamage is the RED: it pins the bug in place.
 //
-// With the worst-frame floor off (vmaf_min_pool=0 — what the repo shipped before
+// With the worst-frame floor off (vmaf_min_pool=0 - what the repo shipped before
 // TRANSCODE-11), a locally-broken encode sails through every gate and the source is
 // destroyed. This test asserts that broken behaviour ON PURPOSE, because it is the
 // only thing that makes the next test meaningful: without it, a green
@@ -1452,7 +1452,7 @@ func TestVmaf_MeanOnlyGateIsBlindToLocalDamage(t *testing.T) {
 		c.MinVmaf = 95
 		c.VmafMinPool = 0 // the pre-TRANSCODE-11 default: mean pooling is the sole gate
 	})
-	// The source is GONE — swapped for a file with four destroyed frames in it.
+	// The source is GONE - swapped for a file with four destroyed frames in it.
 	if codecOf(t, ffprobe, src) != "hevc" {
 		t.Fatal("fixture is not exercising the blind spot: the mean-only gate rejected the " +
 			"locally-broken encode, so the harmonic mean is NOT blind to this damage and the " +
@@ -1464,7 +1464,7 @@ func TestVmaf_MeanOnlyGateIsBlindToLocalDamage(t *testing.T) {
 }
 
 // TestVmaf_WorstFrameFloorRejectsLocallyBrokenEncode is the GREEN: the same encode,
-// the same gates, the floor now on by default — REJECTED, and the source survives
+// the same gates, the floor now on by default - REJECTED, and the source survives
 // byte-for-byte. This is the whole of TRANSCODE-11.
 func TestVmaf_WorstFrameFloorRejectsLocallyBrokenEncode(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
@@ -1481,7 +1481,7 @@ func TestVmaf_WorstFrameFloorRejectsLocallyBrokenEncode(t *testing.T) {
 		t.Error("source modified by a locally-broken output")
 	}
 	if codecOf(t, ffprobe, src) != "h264" {
-		t.Error("source was SWAPPED for a locally-broken encode — the worst-frame floor did not hold")
+		t.Error("source was SWAPPED for a locally-broken encode - the worst-frame floor did not hold")
 	}
 	if nTemp(t, d) != 0 {
 		t.Error("temp not discarded")
@@ -1493,9 +1493,9 @@ func TestVmaf_WorstFrameFloorRejectsLocallyBrokenEncode(t *testing.T) {
 
 // TestVmaf_WorstFrameFloorDoesNotFalseRejectDarkGrainyEncode is the anti-flake
 // counterpart the roadmap demands: a floor that rejects honest encodes is worse than
-// no floor, because it teaches operators to switch it off — which reopens the hole.
+// no floor, because it teaches operators to switch it off - which reopens the hole.
 //
-// The content is dark AND grainy — VMAF's documented worst case. Measured on real
+// The content is dark AND grainy - VMAF's documented worst case. Measured on real
 // libvmaf, an honest crf-22 encode of it bottoms out at a worst frame of ~91, which
 // is 31 points clear of the default floor of 60. (min_vmaf is relaxed to 90 here
 // only because dark/grainy content legitimately pools near ~94 at this CRF; the mean
@@ -1597,7 +1597,7 @@ func TestVmaf_MinPoolFloorRejects(t *testing.T) {
 	// A faithful crf22 encode clears the harmonic-mean gate (MinVmaf=90) but its worst
 	// (sub)sampled frame falls below a high worst-frame floor (99) → rejected by the
 	// min-pool branch. Proves VmafMinPool is wired (the harmonic-mean gate alone accepts
-	// this same encode — see TestVmaf_AcceptsNormalEncode).
+	// this same encode - see TestVmaf_AcceptsNormalEncode).
 	led := run(t, ffmpeg, ffprobe, d, nil, func(c *config.Config) {
 		c.VmafEnable = boolPtr(true)
 		c.MinVmaf = 90
@@ -1633,7 +1633,7 @@ func TestWorkerPool_ConcurrentWorkersProcessEachFileExactlyOnce(t *testing.T) {
 	var srcs []string
 	for i := 0; i < n; i++ {
 		p := filepath.Join(d, fmt.Sprintf("movie%d.mkv", i))
-		// Vary bitrate slightly per file — inflated so real libx265 reliably shrinks
+		// Vary bitrate slightly per file - inflated so real libx265 reliably shrinks
 		// every one of them regardless of which worker/order handles it.
 		mkH264(t, ffmpeg, p, fmt.Sprintf("%dM", 6+i))
 		srcs = append(srcs, p)
@@ -1662,7 +1662,7 @@ func TestWorkerPool_ConcurrentWorkersProcessEachFileExactlyOnce(t *testing.T) {
 	for _, src := range srcs {
 		sum := md5f(t, src)
 		if seen[sum] {
-			t.Errorf("%s: duplicate output content — a source may have been double-processed or cross-assigned", src)
+			t.Errorf("%s: duplicate output content - a source may have been double-processed or cross-assigned", src)
 		}
 		seen[sum] = true
 	}
@@ -1670,10 +1670,10 @@ func TestWorkerPool_ConcurrentWorkersProcessEachFileExactlyOnce(t *testing.T) {
 
 // TestCrashRecovery_StaleActiveJobIsReclaimedAndCompleted seeds the store with a job
 // left in `encoding` for an existing, untouched source (simulating a worker that was
-// killed mid-encode in a PRIOR process — store.Advance(Encoding) had committed, but
+// killed mid-encode in a PRIOR process - store.Advance(Encoding) had committed, but
 // the process died before Finish). A fresh Engine (new *Engine, SAME store/db) must
 // call RecoverStale on RunOneshot, which resets that job back to pending; the
-// source, having never been touched by the dead worker (the swap never happened —
+// source, having never been touched by the dead worker (the swap never happened -
 // that's the whole invariant), is then reprocessed normally and ends done.
 func TestCrashRecovery_StaleActiveJobIsReclaimedAndCompleted(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
@@ -1684,7 +1684,7 @@ func TestCrashRecovery_StaleActiveJobIsReclaimedAndCompleted(t *testing.T) {
 	inSize := probe.FileSize(src)
 
 	// Simulate a crash: a prior process claimed and advanced this job to encoding,
-	// then died before ever touching the filesystem (no temp, no swap — consistent
+	// then died before ever touching the filesystem (no temp, no swap - consistent
 	// with the invariant that the swap is the only mutation and it happens last).
 	cfg := baseCfg(d)
 	dbDir := t.TempDir()
@@ -1707,7 +1707,7 @@ func TestCrashRecovery_StaleActiveJobIsReclaimedAndCompleted(t *testing.T) {
 		t.Fatal("seeding the store must not touch the filesystem")
 	}
 
-	// Fresh Engine, SAME db path — mirrors a process restart after a crash.
+	// Fresh Engine, SAME db path - mirrors a process restart after a crash.
 	reopened, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open (reopen): %v", err)
@@ -1751,7 +1751,7 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 	if codecOf(t, ffprobe, src) != "hevc" {
 		t.Fatal("source was not transcoded")
 	}
-	// The pre-swap row (old fingerprint) is pruned — the table self-prunes rather
+	// The pre-swap row (old fingerprint) is pruned - the table self-prunes rather
 	// than accumulating one dangling row per transcoded file.
 	if st, _, exists, err := ts.Get(context.Background(), src, oldFp); err != nil {
 		t.Fatalf("Get: %v", err)
@@ -1818,7 +1818,7 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 // and the time base together. It is not the playability gate's listing of the output, which
 // reads keyframe flags and no decode timestamps, and is not read for the source.
 //
-// These constants are NOT the evidence for AC12 and must not be read as it — they are a
+// These constants are NOT the evidence for AC12 and must not be read as it - they are a
 // long-run ceiling, so that a per-PR "no worse than last time" cannot ratchet the cost up
 // one probe at a time across many changes. The criterion itself is proved by MEASURING
 // both arms in the same run: see TestProbeBudget_ProgressAddsNoSubprocess, which also
@@ -1879,7 +1879,7 @@ func countJobSubprocesses(t *testing.T, progress bool) (probes, ffmpegs int) {
 	realFFmpeg, realFFprobe := tools(t)
 	root := t.TempDir()
 	src := filepath.Join(root, "movie.mkv")
-	mkH264(t, realFFmpeg, src, "8M") // fixtures use the REAL binaries — never counted
+	mkH264(t, realFFmpeg, src, "8M") // fixtures use the REAL binaries - never counted
 
 	d := t.TempDir()
 	countedFFmpeg, ffmpegLog := countingWrapper(t, d, "ffmpeg", realFFmpeg)
@@ -1894,10 +1894,10 @@ func countJobSubprocesses(t *testing.T, progress bool) (probes, ffmpegs int) {
 		t.Fatalf("RunOneshot(progress=%v): %v", progress, err)
 	}
 	if codecOf(t, realFFprobe, src) != "hevc" {
-		t.Fatalf("the fixture job did not complete (progress=%v) — a budget measured over a job that did nothing proves nothing", progress)
+		t.Fatalf("the fixture job did not complete (progress=%v) - a budget measured over a job that did nothing proves nothing", progress)
 	}
 	if progress && len(c.snapshot()) == 0 {
-		t.Fatal("no events were observed on the progress arm — the budget would be measured with the feature quietly off")
+		t.Fatal("no events were observed on the progress arm - the budget would be measured with the feature quietly off")
 	}
 	return countCalls(t, ffprobeLog), countCalls(t, ffmpegLog)
 }
@@ -1907,7 +1907,7 @@ func countJobSubprocesses(t *testing.T, progress bool) (probes, ffmpegs int) {
 //
 // This is the guard on the obvious wrong way to build this feature. A progress figure is
 // meaningless without the source length it is measured against, and the easy way to get
-// that length is a second ffprobe per job — on a tool that walks a whole library, which
+// that length is a second ffprobe per job - on a tool that walks a whole library, which
 // is exactly the regression TRANSCODE-PERF was raised to remove. So the duration rides
 // the snapshot ProcessFile ALREADY takes: one more -show_entries section on a call that
 // was being made anyway.
@@ -1931,11 +1931,11 @@ func TestProbeBudget_ProgressAddsNoSubprocess(t *testing.T) {
 
 	// The criterion, measured on both sides.
 	if liveProbes > baseProbes {
-		t.Errorf("one job spawned %d ffprobe subprocesses with progress collection on and %d with it off — progress collection must not add a probe",
+		t.Errorf("one job spawned %d ffprobe subprocesses with progress collection on and %d with it off - progress collection must not add a probe",
 			liveProbes, baseProbes)
 	}
 	if liveFFmpegs > baseFFmpegs {
-		t.Errorf("one job spawned %d ffmpeg subprocesses with progress collection on and %d with it off — progress collection must not add a subprocess",
+		t.Errorf("one job spawned %d ffmpeg subprocesses with progress collection on and %d with it off - progress collection must not add a subprocess",
 			liveFFmpegs, baseFFmpegs)
 	}
 
@@ -1982,20 +1982,20 @@ func TestEngine_ReportsLiveProgressWithTheSourceDuration(t *testing.T) {
 		}
 	}
 	if len(progress) == 0 {
-		t.Fatal("a real encode produced no progress events — an in-flight job stays as illegible as it was")
+		t.Fatal("a real encode produced no progress events - an in-flight job stays as illegible as it was")
 	}
 	for _, ev := range progress {
 		if ev.Status != store.Encoding {
 			t.Errorf("a progress event must carry the state the job is still IN, got %q", ev.Status)
 		}
 		if ev.Outcome != nil {
-			t.Error("a progress event must carry no Outcome — it is not a terminal transition")
+			t.Error("a progress event must carry no Outcome - it is not a terminal transition")
 		}
 		if ev.Path != src {
 			t.Errorf("progress event path = %q, want the source %q", ev.Path, src)
 		}
 		if ev.Progress.DurationSec == nil {
-			t.Fatal("progress carries no source duration — there is nothing to measure it against")
+			t.Fatal("progress carries no source duration - there is nothing to measure it against")
 		}
 		if math.Abs(*ev.Progress.DurationSec-srcDur) > 0.01 {
 			t.Errorf("progress duration = %v, want the source duration %v", *ev.Progress.DurationSec, srcDur)
@@ -2008,7 +2008,7 @@ func TestEngine_ReportsLiveProgressWithTheSourceDuration(t *testing.T) {
 
 // TestEngine_FailedEncodeWithProgressStillRecordsTheError is the engine half of AC6: the
 // job a failing encoder produces is the same job it produced before progress collection
-// existed — failed, source untouched, with the encoder's error text as the reason.
+// existed - failed, source untouched, with the encoder's error text as the reason.
 func TestEngine_FailedEncodeWithProgressStillRecordsTheError(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	root := t.TempDir()
@@ -2065,7 +2065,7 @@ func TestEngine_FailedEncodeWithProgressStillRecordsTheError(t *testing.T) {
 		}
 	}
 	if !sawProgress {
-		t.Error("no progress was collected on the failing run — the proof would be vacuous")
+		t.Error("no progress was collected on the failing run - the proof would be vacuous")
 	}
 }
 

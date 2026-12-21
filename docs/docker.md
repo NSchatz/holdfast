@@ -1,11 +1,11 @@
 # Running holdfast in Docker
 
 The container image is the supported way to run `holdfast`. It bundles a **pinned,
-checksum-verified ffmpeg** carrying **libx265, libsvtav1 and libvmaf** — which matters more
+checksum-verified ffmpeg** carrying **libx265, libsvtav1 and libvmaf** - which matters more
 than convenience: VMAF is the gate that rejects an encode which decodes cleanly but *looks*
 worse, and a distro ffmpeg without `libvmaf` cannot measure it. The engine refuses to accept
 an output it could not measure, so the wrong ffmpeg does not quietly weaken the no-loss
-contract — it stops the tool. The image removes that whole class of problem.
+contract - it stops the tool. The image removes that whole class of problem.
 
 It is the **same ffmpeg build CI runs the fixture safety proof against**, so the image ships
 the ffmpeg that was actually proven, not one that resembles it.
@@ -14,7 +14,7 @@ the ffmpeg that was actually proven, not one that resembles it.
 
 ```bash
 mkdir -p state && sudo chown 1000:1000 state    # must be writable by the `user:` you run as
-cp config.example.yaml config.yaml              # edit it — see below
+cp config.example.yaml config.yaml              # edit it - see below
 docker compose config -q                        # validate before you run
 docker compose up -d
 ```
@@ -24,7 +24,7 @@ A container config differs from a bare-metal one in exactly three places:
 ```yaml
 library_roots:
   - /media                  # the CONTAINER path you mounted your library at
-state_dir: /state           # the mounted volume — it must survive a restart
+state_dir: /state           # the mounted volume - it must survive a restart
 server_addr: 0.0.0.0:8080   # see "The control surface" below before you change this
 ```
 
@@ -37,7 +37,7 @@ server_addr: 0.0.0.0:8080   # see "The control surface" below before you change 
 | User | non-root by default (`nonroot`, uid 65532); override with `user:` |
 | ffmpeg | pinned by release tag **and verified by SHA-256** before it is trusted |
 | Dynamic-HDR tools | `dovi_tool` and `hdr10plus_tool` at `/usr/local/bin/`, on both architectures: upstream's static musl release builds (MIT), each pinned in the Dockerfile by release version **and a per-architecture SHA-256**, verified before it is unpacked. CI installs the same builds with `scripts/install-dynhdr-tools.sh`, which parses that pin, and the image smoke runs both inside the image. The versions are the Dockerfile's `DOVI_TOOL_VERSION` and `HDR10PLUS_TOOL_VERSION`, which NOTICE names and `scripts/check-pins.sh` holds equal. Upstream: [dovi_tool](https://github.com/quietvoid/dovi_tool), [hdr10plus_tool](https://github.com/quietvoid/hdr10plus_tool) |
-| Config | **nothing is baked in** — see below |
+| Config | **nothing is baked in** - see below |
 | Licences | `/usr/share/doc/holdfast/` (AGPL-3.0 + the NOTICE for the bundled ffmpeg, the two dynamic-HDR tools and, on amd64, the hardware runtime); each hardware-runtime package's Debian copyright file in `/usr/share/doc/<package>/` |
 
 **How the pins stay current.** Every base image is pinned by tag and digest on its own `FROM`
@@ -49,19 +49,19 @@ review. The bundled ffmpeg, `dovi_tool` and `hdr10plus_tool` are watched separat
 asset is still served.
 
 **The image sets no `HOLDFAST_*` environment variables, on purpose.** An env var *beats* the
-YAML file, so a baked-in default would silently override your config-as-code — and for
+YAML file, so a baked-in default would silently override your config-as-code - and for
 `server_addr` it would quietly widen a deliberate `127.0.0.1` fail-safe. The compose file sets
 container paths in the open, where you can review them.
 
 There is **no `HEALTHCHECK`**, also on purpose. The image has no shell to run one, and the
-honest signal for a transcoder is not "is the HTTP port up" — a wedged encode answers that
+honest signal for a transcoder is not "is the HTTP port up" - a wedged encode answers that
 question green. Watch `/metrics` (Prometheus) or point an external check at `/api/summary`.
 
 ## Volumes and permissions
 
 | Mount | Why |
 |---|---|
-| `/media` (your library) | **The only place holdfast ever mutates anything.** Mount exactly the tree you want re-encoded — nothing more. |
+| `/media` (your library) | **The only place holdfast ever mutates anything.** Mount exactly the tree you want re-encoded - nothing more. |
 | `/state` | The resumable SQLite job store. **Must survive restarts**, or a crashed run cannot resume and the whole library is rescanned. |
 | `/config/config.yaml` | Read-only. holdfast never writes it. |
 
@@ -70,7 +70,7 @@ the source* and replaces it with an atomic same-directory rename, so it needs wr
 the library **directories**, not just the files. Getting this wrong is safe but useless: every
 encode fails at the write step, and every source is left byte-for-byte intact.
 
-The library mount must also be a **single filesystem per directory** — the swap is a
+The library mount must also be a **single filesystem per directory** - the swap is a
 `rename(2)`, which cannot cross filesystems. (This is why the temp file lives beside the
 source rather than in a scratch volume.)
 
@@ -249,7 +249,7 @@ reserved. See [docs/scratch.md](scratch.md).
 ## Timezone
 
 `run_window` is evaluated in **local time**. The image carries the zone database, but a
-container with no `TZ` is **UTC** — set `TZ` or your "encode overnight" window will run at the
+container with no `TZ` is **UTC** - set `TZ` or your "encode overnight" window will run at the
 wrong hours, silently and correctly, on the wrong clock.
 
 Every log line's `time=` field ends in the process's numeric UTC offset, so the clock a line
@@ -261,7 +261,7 @@ Give every `docker run` the same `TZ` as the service and the two read as one tim
 ## The control surface
 
 `holdfast serve` exposes the HTTP JSON API. Its default bind is `127.0.0.1`, which inside a
-container namespace means *nothing outside the container can reach it* — so a containerised
+container namespace means *nothing outside the container can reach it* - so a containerised
 `serve` needs `server_addr: 0.0.0.0:8080`, and the real boundary moves to the **published
 port**:
 
@@ -880,7 +880,7 @@ needs none. A worker has no port to probe: watch its log and its exit status.
 ## GPU passthrough
 
 Only needed if `config.yaml` sets a hardware `encoder:`. Hardware encoders are a
-**backlog-drain** tool — meaningfully worse quality-per-bit than `encoder: cpu` (libx265),
+**backlog-drain** tool - meaningfully worse quality-per-bit than `encoder: cpu` (libx265),
 which stays the archival default. The output is held to the **identical** no-loss gate either
 way, so a bad hardware encode is rejected rather than shipped.
 
@@ -1011,8 +1011,8 @@ make image                     # docker buildx, single platform, tagged holdfast
 make image-smoke               # build, then drive a REAL encode inside the image
 ```
 
-`scripts/smoke-image.sh` is the packaging gate CI runs. It does not check that the image built
-— it checks that the image *works*: it encodes a real file with the bundled ffmpeg, and asserts
+`scripts/smoke-image.sh` is the packaging gate CI runs. It does not check that the image built -
+it checks that the image *works*: it encodes a real file with the bundled ffmpeg, and asserts
 the source was replaced by a smaller HEVC file that passed every gate, with no temp left
 behind. Run it against any image you are about to trust.
 
@@ -1041,19 +1041,19 @@ rejected, rather than serving an offer nobody can follow.
   encode on real hardware - see "GPU passthrough" above. `cpu` (libx265, the archival default) and
   `svtav1` need no device at all.
 - **arm64 is built and its ffmpeg is checksum-verified, but CI only runs the full encode smoke
-  test on amd64** — the arm64 image is exercised under QEMU far enough to prove it *executes*
+  test on amd64** - the arm64 image is exercised under QEMU far enough to prove it *executes*
   (binary, glibc, bundled ffmpeg), which is what a cross-built image gets wrong. A real arm64
   encode has not been timed on real hardware; an SBC will be slow with libx265.
 - **No shell in the image.** `docker exec ... sh` will not work. To poke at the bundled ffmpeg:
   `docker run --rm --entrypoint /usr/local/bin/ffmpeg ghcr.io/nschatz/holdfast:v0.1.0 -version`
   (use the same tag and digest `docker-compose.yml` pins, so you are inspecting the image you run).
 - **Power-loss durability of the swap is filesystem-dependent.** holdfast follows the POSIX
-  durable-rename discipline — `fsync` the encode before the rename, `fsync` the parent directory
+  durable-rename discipline - `fsync` the encode before the rename, `fsync` the parent directory
   after it, and (in the container-changing case) never remove the source until that directory
   `fsync` has succeeded. On a local journaled or copy-on-write filesystem (ext4, XFS, Btrfs, ZFS)
   that makes the completed swap survive a power cut. On a **networked or stacked** library mount
   (NFS, SMB/CIFS, overlayfs) the durability of a directory `fsync` is weaker or server-defined, so
-  a power loss there can still lose a just-completed swap — it fails *safe* (a duplicate or the
+  a power loss there can still lose a just-completed swap - it fails *safe* (a duplicate or the
   original, never a torn or missing file), but the reclaim may not persist. This cannot be proven
   in CI (it needs a power-cut harness), so it is stated as a limitation, not a guarantee; prefer a
   local filesystem for the `/media` mount.

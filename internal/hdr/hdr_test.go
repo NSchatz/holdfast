@@ -141,7 +141,7 @@ func TestMaxCLL_KnownBlob(t *testing.T) {
 }
 
 func TestMasterDisplay_PartialIsEmpty(t *testing.T) {
-	// Missing white_point_x/white_point_y (bash: `grep -v white_point`) — a
+	// Missing white_point_x/white_point_y (bash: `grep -v white_point`) - a
 	// half-signalled display volume is worse than none.
 	partial := filterOutLines(sdFlat, "white_point")
 	if got := MasterDisplay(partial); got != "" {

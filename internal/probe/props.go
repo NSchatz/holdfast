@@ -21,14 +21,14 @@ import (
 // corresponding single-field Prober method returns, run through the SAME
 // normalisation helpers (normColorValue / normFieldOrder / resolveBitrate), and the
 // side-data strings are the byte-identical `flat=s=.` output the standalone
-// frameSideDataFlat/streamSideDataFlat produce — so the HDR/DV classifier, which
+// frameSideDataFlat/streamSideDataFlat produce - so the HDR/DV classifier, which
 // substring-matches that flat text, cannot see any difference. The costly whole-file
 // checks (DecodeOK, packet count, output duration/stream counts) are deliberately NOT
 // here: they run in verifyAgainst against the encoded temp, not the source.
 //
 // Only the ONE cheap scalar probe is eager. The side-data probes (a first-frame
-// decode + a stream probe) and the bit_rate container fallback are LAZY — computed on
-// first access and memoised — so a file that skips at an early guard (already-target-
+// decode + a stream probe) and the bit_rate container fallback are LAZY - computed on
+// first access and memoised - so a file that skips at an early guard (already-target-
 // codec, low-bitrate, interlaced) never pays for data a later stage would have needed:
 // the encode-bound path collapses ~15 probes to a handful, and the common already-
 // target-codec skip stays the single probe it always was. All access is on one
@@ -85,13 +85,13 @@ const scalarStreamEntries = "codec_name,bit_rate,field_order,codec_tag_string,pi
 //
 // The duration rides along deliberately (S0030). A live progress figure is meaningless
 // without the length it is measured against, and that length has to be known BEFORE the
-// encode starts — but a second ffprobe per job would be a real regression on a tool that
+// encode starts - but a second ffprobe per job would be a real regression on a tool that
 // walks a whole library (TRANSCODE-PERF exists because of exactly that). ffprobe answers
 // stream and format sections in one call, so this costs zero extra subprocesses.
 //
 // Only `format=duration` is asked for, never `stream=duration`: with `-of default=nw=1`
 // there are no section wrappers, so both would print the same bare `duration=` key and
-// the later one would silently overwrite the earlier — inverting the format-then-stream
+// the later one would silently overwrite the earlier - inverting the format-then-stream
 // preference Prober.DurationSec applies. A container that reports no duration therefore
 // leaves the snapshot's duration UNKNOWN rather than guessed, which the reporting
 // surface renders as unknown progress (never as zero, never as a fabricated fraction).
@@ -112,7 +112,7 @@ const snapshotEntries = "stream=" + scalarStreamEntries + ":format=duration,form
 func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 	// Eager: the one scalar probe (it replaces the old codec probe the earliest guard
 	// needs anyway). The bit_rate container fallback and the side-data probes are
-	// deferred to first access — an already-target-codec file returns at the codec
+	// deferred to first access - an already-target-codec file returns at the codec
 	// guard having paid exactly this one probe.
 	fields, diag := p.scalarFields(ctx, f)
 	return &VideoProps{p: p, ctx: ctx, f: f, fields: fields,
@@ -122,7 +122,7 @@ func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 // scalarFields fetches every scalar stream entry (plus the container duration) in one
 // ffprobe call and parses the `key=value` lines into a map. Uses `-of default=nw=1` (no
 // section wrappers, keys kept) so each value is byte-identical to what the single-field
-// `default=nw=1:nk=1` probes returned — the same ffprobe formatting, just batched. A
+// `default=nw=1:nk=1` probes returned - the same ffprobe formatting, just batched. A
 // field the stream does not carry is simply absent from the map (lookup yields ""),
 // matching a single-field probe's empty result on a non-zero exit / unknown value.
 //
@@ -264,14 +264,14 @@ func logContext(line string) (name, msg string, ok bool) {
 	return name, strings.TrimSpace(rest), ok
 }
 
-// Codec returns codec_name, or "" for an unreadable file / no video stream — the
+// Codec returns codec_name, or "" for an unreadable file / no video stream - the
 // exact contract of Prober.VideoCodec (the engine skips on "").
 func (vp *VideoProps) Codec() string { return vp.fields["codec_name"] }
 
 // BitrateKbps returns the resolved source bitrate in kbps (0 = unknown), identical to
 // Prober.BitrateKbps: the video stream's bit_rate (already in the eager scalar probe),
 // falling back to the container's. The fallback probe fires lazily and at most once,
-// and only when the stream carries no usable bit_rate — so a file that skipped before
+// and only when the stream carries no usable bit_rate - so a file that skipped before
 // this guard never triggered it.
 func (vp *VideoProps) BitrateKbps() int {
 	vp.brOnce.Do(func() {
@@ -282,7 +282,7 @@ func (vp *VideoProps) BitrateKbps() int {
 
 // DurationSec returns the CONTAINER duration in seconds from the eager snapshot probe,
 // with ok=false when the container reports none (ffprobe prints the literal "N/A" for
-// some containers — MPEG-TS most notably). An unknown duration is NEVER coerced to 0:
+// some containers - MPEG-TS most notably). An unknown duration is NEVER coerced to 0:
 // that is the same fail-safe every other field in this package keeps, and here a zero
 // would be read downstream as "a zero-length source", i.e. an instantly-complete encode.
 //
@@ -359,8 +359,8 @@ func (vp *VideoProps) Color(field string) string { return normColorValue(vp.fiel
 
 // loadSideData fetches the frame- and stream-level side data once, on first access.
 // Deferred out of the constructor because it is the expensive part (the frame probe
-// is a first-frame decode) and only the HDR/DV classification and the encoder — both
-// past the cheap early skip guards — ever read it.
+// is a first-frame decode) and only the HDR/DV classification and the encoder - both
+// past the cheap early skip guards - ever read it.
 func (vp *VideoProps) loadSideData() {
 	vp.sideOnce.Do(func() {
 		var frameOK, streamOK bool
@@ -381,7 +381,7 @@ func (vp *VideoProps) SideDataAnswered() bool {
 }
 
 // SideData returns the frame-level side data concatenated with the stream-level side
-// data, byte-identical to Prober.SideDataFlat — the input the HDR/DV classifier
+// data, byte-identical to Prober.SideDataFlat - the input the HDR/DV classifier
 // substring-matches.
 func (vp *VideoProps) SideData() string {
 	vp.loadSideData()
@@ -389,7 +389,7 @@ func (vp *VideoProps) SideData() string {
 }
 
 // FrameSideData returns the first-frame-only side data, byte-identical to
-// Prober.FrameSideDataFlat — the input the HDR10-incomplete guard reads.
+// Prober.FrameSideDataFlat - the input the HDR10-incomplete guard reads.
 func (vp *VideoProps) FrameSideData() string {
 	vp.loadSideData()
 	return vp.frameSD
@@ -464,7 +464,7 @@ func normFieldOrder(v string) string {
 }
 
 // resolveBitrate turns a stream bit_rate value into kbps, falling back to the
-// container's format bit_rate when the stream carries none — an UNKNOWN bitrate stays
+// container's format bit_rate when the stream carries none - an UNKNOWN bitrate stays
 // 0 (never coerced), so a caller only skips on a known-and-low value. Shared by
 // Prober.BitrateKbps and VideoProps so the fallback logic cannot drift.
 func (p *Prober) resolveBitrate(ctx context.Context, f, streamBR string) int {

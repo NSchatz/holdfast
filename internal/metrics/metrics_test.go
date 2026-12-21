@@ -52,8 +52,8 @@ func scrape(t *testing.T, m *Metrics) string {
 }
 
 // doneEvent builds the Done event the engine emits (TRANSCODE-13): the reclaimed bytes
-// and the encode duration are now read off the event's Outcome — the same value handed
-// to the store — rather than from fields duplicated onto the event.
+// and the encode duration are now read off the event's Outcome - the same value handed
+// to the store - rather than from fields duplicated onto the event.
 func doneEvent(reclaimed int64, encode time.Duration, vmaf float64) engine.Event {
 	src, out := reclaimed+1000, int64(1000)
 	ms := encode.Milliseconds()
@@ -73,7 +73,7 @@ func TestMetrics_CountersAndHistogramsFromEvents(t *testing.T) {
 	m.Observe(doneEvent(500, 1*time.Second, 98))
 	m.Observe(engine.Event{Status: store.Skipped})
 	m.Observe(engine.Event{Status: store.Failed})
-	m.Observe(engine.Event{Status: store.Encoding}) // non-terminal — must NOT be counted
+	m.Observe(engine.Event{Status: store.Encoding}) // non-terminal - must NOT be counted
 
 	if got := testutil.ToFloat64(m.filesTotal.WithLabelValues("done")); got != 2 {
 		t.Errorf("files_total{done} = %v, want 2", got)

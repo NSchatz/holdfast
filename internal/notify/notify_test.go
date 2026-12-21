@@ -76,7 +76,7 @@ func TestNotify_PerFileFailure(t *testing.T) {
 
 // doneEvent builds the Done event the engine emits for a swap that reclaimed n bytes.
 // Since TRANSCODE-13 the reclaimed figure is DERIVED from the two recorded sizes
-// rather than carried as its own field, so a test has to state both — which is the
+// rather than carried as its own field, so a test has to state both - which is the
 // point: the ledger and the event can no longer disagree about it.
 func doneEvent(reclaimed int64) engine.Event {
 	src, out := reclaimed+1000, int64(1000)
@@ -309,7 +309,7 @@ func TestNotify_SendErrorNeverCrashesAndKeepsGoing(t *testing.T) {
 	defer cancel()
 	go n.Run(ctx)
 
-	// First send errors — must be swallowed, and the worker must keep running.
+	// First send errors - must be swallowed, and the worker must keep running.
 	n.Observe(engine.Event{Status: store.Failed, Path: "/a"})
 	<-first
 	// A subsequent notification is still delivered (the loop survived the error).

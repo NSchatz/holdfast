@@ -631,7 +631,7 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 	din, okIn := e.Probe.DurationSec(ctx, in)
 	dout, okOut := e.Probe.DurationSec(ctx, out)
 	if okIn && okOut {
-		// Both durations known: strict parity — a truncated encode is shorter.
+		// Both durations known: strict parity - a truncated encode is shorter.
 		if math.Abs(din-dout) > e.Cfg.DurationToleranceSec {
 			return store.FailureDeterministic, fmt.Errorf("duration parity failed (in=%.3fs out=%.3fs tol=%gs)", din, dout, e.Cfg.DurationToleranceSec)
 		}
@@ -643,7 +643,7 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 	if okp && pin > 0 && okpo {
 		// Same tolerance as the bash: |pin-pout| <= pin*0.02 + 2.
 		if math.Abs(float64(pin-pout)) > float64(pin)*0.02+2 {
-			return store.FailureDeterministic, fmt.Errorf("packet-count parity failed (in=%d out=%d — truncated encode?)", pin, pout)
+			return store.FailureDeterministic, fmt.Errorf("packet-count parity failed (in=%d out=%d - truncated encode?)", pin, pout)
 		}
 	}
 	return "", nil
@@ -916,7 +916,7 @@ func (e *Engine) vmafGateCropped(ctx context.Context, distorted, reference strin
 	// is the only gate standing between it and the deletion of the source.
 	if prof.VmafMinPool > 0 && res.Min < prof.VmafMinPool {
 		return proof, GateVmafMin, store.FailureDeterministic, fmt.Errorf(
-			"VMAF worst-frame below floor (min=%.2f < vmaf_min_pool=%.2f) — the encode is locally broken: "+
+			"VMAF worst-frame below floor (min=%.2f < vmaf_min_pool=%.2f) - the encode is locally broken: "+
 				"its average is fine (harmonic_mean=%.2f) but at least one frame collapsed, so the source is kept",
 			res.Min, prof.VmafMinPool, res.HarmonicMean)
 	}

@@ -6,13 +6,13 @@
 #
 # Why the ffmpeg pin is load-bearing rather than cosmetic: a distro ffmpeg can conceal
 # HEVC corruption on decode-to-null, so VMAF is the real quality gate (roadmap §6). An
-# ffmpeg without libvmaf makes that gate unmeasurable — and the engine REJECTS an
+# ffmpeg without libvmaf makes that gate unmeasurable - and the engine REJECTS an
 # unmeasured output rather than accepting it, so the wrong ffmpeg does not quietly
 # weaken the no-loss contract, it stops the tool. The pin here is the SAME build CI
 # runs the fixture safety proof against, so the image ships the ffmpeg that was proven.
 #
 # Every stage that RUNs anything is pinned to $BUILDPLATFORM, and the Go binary is
-# cross-compiled (CGO_ENABLED=0 — pure-Go SQLite, no cgo), so the arm64 image needs no
+# cross-compiled (CGO_ENABLED=0 - pure-Go SQLite, no cgo), so the arm64 image needs no
 # QEMU: its runtime stage only COPYs.
 #
 # Every stage is Debian 13 (trixie). The runtime has to be: trixie's VA-API stack (libva2,
@@ -49,11 +49,11 @@ ARG GO_IMAGE=golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f
 
 # --- ffmpeg: a pinned static build, verified by hash before it is trusted -----
 # BtbN's builds link only glibc (>= 2.28), so they run on the distroless runtime while
-# still being able to dlopen the vendor libraries a hardware encoder needs (NVENC) —
+# still being able to dlopen the vendor libraries a hardware encoder needs (NVENC) -
 # which a fully-static binary could not do.
 #
 # THESE FOUR ARGs ARE THE PIN, and this is the only place it exists. CI and the release
-# workflow do not restate it — scripts/install-ffmpeg.sh PARSES it from here and installs
+# workflow do not restate it - scripts/install-ffmpeg.sh PARSES it from here and installs
 # exactly this build, so the ffmpeg the fixture safety proof runs against cannot drift
 # away from the ffmpeg the image ships. Do not copy these values anywhere; change them
 # here and everything follows.
@@ -457,7 +457,7 @@ ARG VERSION=0.0.0-dev
 ARG COMMIT=unknown
 ARG DATE=unknown
 LABEL org.opencontainers.image.title="holdfast" \
-      org.opencontainers.image.description="Config-as-code, data-safe, self-hosted media transcoder — never destroys a source until a replacement is provably faithful." \
+      org.opencontainers.image.description="Config-as-code, data-safe, self-hosted media transcoder - never destroys a source until a replacement is provably faithful." \
       org.opencontainers.image.source="https://github.com/NSchatz/holdfast" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}" \
@@ -474,7 +474,7 @@ COPY --from=ffmpeg /ffmpeg/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=dynhdr /dynhdr/dovi_tool      /usr/local/bin/dovi_tool
 COPY --from=dynhdr /dynhdr/hdr10plus_tool /usr/local/bin/hdr10plus_tool
 # `run_window` is evaluated in LOCAL time, so the zone database has to be present for a
-# TZ= setting to mean anything at all. The distroless base does ship one today — this
+# TZ= setting to mean anything at all. The distroless base does ship one today - this
 # COPY pins that fact down rather than depending on it, because if a base change ever
 # dropped it, the failure is silent: no error, no wrong result, just an overnight window
 # running on UTC. Cheap insurance against a failure mode that does not announce itself.
@@ -491,12 +491,12 @@ COPY --from=build /src/LICENSE /src/NOTICE /usr/share/doc/holdfast/
 
 # Deliberately NO ENV defaults for CONFIG keys. An env var BEATS the YAML file
 # (HOLDFAST_<KEY>), so baking one here would silently override the user's
-# config-as-code — and for server_addr it would quietly widen a deliberate 127.0.0.1
+# config-as-code - and for server_addr it would quietly widen a deliberate 127.0.0.1
 # fail-safe. docker-compose.yml sets the container paths explicitly instead, in the
 # open, where they are reviewable.
 #
 # HOME is the one exception, and it is not a config key. config.Validate() REFUSES to
-# run when it cannot determine the home directory — a delete-capable tool will not skip
+# run when it cannot determine the home directory - a delete-capable tool will not skip
 # the "is a library root actually $HOME" check just because the check is unavailable.
 # You are expected to override `user:` with the uid that owns your media (see
 # docker-compose.yml), and an arbitrary uid is not in /etc/passwd, so HOME would

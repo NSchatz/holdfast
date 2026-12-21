@@ -1,7 +1,7 @@
 // Package encoder is the TRANSCODE-6 codec matrix: a registry describing every
 // selectable encoder (the software libx265, SVT-AV1 and libx264, and the hardware encoders
 // NVENC/QSV/VAAPI/AMF for HEVC, AV1 and H.264) plus a robust runtime capability check. Nothing here assumes an
-// encoder works — Available actually exercises it against a tiny real clip, through the
+// encoder works - Available actually exercises it against a tiny real clip, through the
 // command line a job would run, and inspects the output, because a hardware encoder can
 // exit 0 while writing nothing when no device is present (see Available's doc comment).
 package encoder
@@ -32,7 +32,7 @@ type Spec struct {
 	// (Family) and verifyAgainst's codec check.
 	TargetCodec string
 	// Hardware reports whether this encoder needs a GPU/device. Hardware encoders
-	// are gated behind Available at run time — never assumed to work.
+	// are gated behind Available at run time - never assumed to work.
 	Hardware bool
 	// API is the hardware interface the encoder runs through - APINVENC, APIQSV, APIVAAPI or
 	// APIAMF - and "" for a software encoder. The command line is built per API (the device
@@ -131,7 +131,7 @@ func Lookup(key string) (Spec, bool) {
 // from Lookup(cfg.Encoder).TargetCodec's "is this file at the codec currently
 // configured". A file already on disk was written by whichever encoder was configured
 // when it was written, and `encoder:` is an ordinary config key an operator may change
-// between runs — so anything deciding the FATE of a file holdfast wrote has to ask the
+// between runs - so anything deciding the FATE of a file holdfast wrote has to ask the
 // first question, never the second.
 func TargetCodecs() []string {
 	seen := make(map[string]bool, len(registry))

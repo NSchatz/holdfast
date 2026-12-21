@@ -10,9 +10,9 @@
 // own gates, and every other case is skipped (docs/design/dynamic-hdr.md).
 //
 // The pure functions here (ClassFrom, MasterDisplay, MaxCLL, StaticMetadataIncomplete)
-// take already-probed strings and are deterministic — no ffmpeg/ffprobe dependency,
+// take already-probed strings and are deterministic - no ffmpeg/ffprobe dependency,
 // so the non-HEVC DV/HDR10+ sources that trigger the real-world SKIP (which cannot be
-// synthesized with ffmpeg+libx265 — DV needs an RPU toolchain, HDR10+ needs a
+// synthesized with ffmpeg+libx265 - DV needs an RPU toolchain, HDR10+ needs a
 // libx265 built with libhdr10plus) can still be unit-tested via synthetic probe
 // strings, mirroring the bash suite's approach.
 package hdr
@@ -31,7 +31,7 @@ const (
 	ClassOther     = "other"
 )
 
-// ClassFrom is the pure classifier — a faithful port of the bash hdr_class_from.
+// ClassFrom is the pure classifier - a faithful port of the bash hdr_class_from.
 // Args: codecTag (stream codec_tag_string), flatSideData (frame-level side data
 // concatenated with stream-level side data, ffprobe flat format), colorTransfer
 // (the video stream's color_transfer tag).
@@ -65,7 +65,7 @@ func ClassFrom(codecTag, flatSideData, colorTransfer string) string {
 }
 
 // hdrField pulls one flat side-data field's value by its trailing name (e.g.
-// red_x, max_content) — a port of the bash `_hdr_field` (grep -m1 + sed strip
+// red_x, max_content) - a port of the bash `_hdr_field` (grep -m1 + sed strip
 // quotes). Returns "" if the field is absent. Mirrors grep -m1: first match wins.
 func hdrField(flat, name string) string {
 	for _, line := range strings.Split(flat, "\n") {
@@ -86,7 +86,7 @@ var plainNumRe = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 // hdrScaled scales one ffprobe rational ("34000/50000") or plain number to the
 // integer units x265's master-display expects (chroma coords x50000, luminance
-// x10000) — a port of the bash `_hdr_scaled` (awk rounding: value*scale+0.5,
+// x10000) - a port of the bash `_hdr_scaled` (awk rounding: value*scale+0.5,
 // truncated). Empty input yields empty output ("" -> not "0").
 func hdrScaled(r string, scale int) string {
 	if r == "" {
@@ -114,7 +114,7 @@ func hdrScaled(r string, scale int) string {
 
 // MasterDisplay builds the x265 master-display string from flat side-data, or ""
 // when the source does not carry a COMPLETE mastering-display block (all ten
-// fields required — a partial block would mis-signal the display volume; a
+// fields required - a partial block would mis-signal the display volume; a
 // half-signalled display is worse than none). Port of bash hdr_master_display.
 func MasterDisplay(flat string) string {
 	gx := hdrScaled(hdrField(flat, "green_x"), 50000)
@@ -146,7 +146,7 @@ func MaxCLL(flat string) string {
 	return mc + "," + fa
 }
 
-// StaticMetadataIncomplete is the fail-safe predicate — true when an HDR10 source
+// StaticMetadataIncomplete is the fail-safe predicate - true when an HDR10 source
 // carries an HDR10 static-metadata block (mastering-display SMPTE ST 2086, or
 // content-light MaxCLL/FALL) that cannot be fully parsed. Re-encoding such a file
 // would silently drop metadata that IS present, so the caller SKIPS it rather than

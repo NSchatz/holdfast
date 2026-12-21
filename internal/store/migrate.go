@@ -807,7 +807,7 @@ CREATE INDEX IF NOT EXISTS idx_playback_sessions_file ON playback_sessions(path,
 }
 
 // schemaVersion is the version this build expects a database to be at. It IS the
-// migration count — there is no second place to bump, so the two can never disagree.
+// migration count - there is no second place to bump, so the two can never disagree.
 func schemaVersion() int { return len(migrations) }
 
 // migrate brings db up to schemaVersion(), running only the migrations it has not
@@ -816,7 +816,7 @@ func schemaVersion() int { return len(migrations) }
 //
 // Every failure here is returned, and Open turns it into a refusal to start (see
 // cmd/holdfast: a store that will not open is a non-zero exit). That is the fail-safe
-// the phase requires — a half-migrated database must never be run against, because
+// the phase requires - a half-migrated database must never be run against, because
 // the engine would then be recording the proof of its swaps into columns that may or
 // may not exist.
 //
@@ -832,7 +832,7 @@ func migrate(ctx context.Context, db *sql.DB) ([]MigrationStep, error) {
 
 	// A database from the FUTURE is a refusal, never a silent downgrade. An older
 	// binary against a newer schema does not "just work": it reads rows through a
-	// narrower SELECT and — because Finish writes the full outcome column set — would
+	// narrower SELECT and - because Finish writes the full outcome column set - would
 	// overwrite outcomes it cannot even see. Refusing to open is the safe move; the
 	// operator rolls the binary forward (or the database back) and loses nothing
 	// meanwhile.
@@ -870,7 +870,7 @@ func readSchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
 // all of. Shared so the two cannot drift apart into two different explanations of the
 // same fact.
 func errSchemaFromTheFuture(have, want int) error {
-	return fmt.Errorf("store: database schema version %d is newer than this build supports (%d) — "+
+	return fmt.Errorf("store: database schema version %d is newer than this build supports (%d) - "+
 		"refusing to open (running an older binary against a newer schema would silently discard data it cannot see; "+
 		"upgrade holdfast, or restore an older database)", have, want)
 }
@@ -880,7 +880,7 @@ func errSchemaFromTheFuture(have, want int) error {
 //
 // Behind this build is a refusal here, where migrate would upgrade. That is the whole
 // point of the read-only door. Reading an older ledger would mean querying columns the
-// file may not have, and the only way to give it those columns is to migrate it — which
+// file may not have, and the only way to give it those columns is to migrate it - which
 // stamps a user_version the holdfast that wrote the file will then refuse. A reader that
 // did that would break the running daemon it was trying not to disturb. So it refuses and
 // names the deliberate act instead: no rows are lost, and migrating a ledger stays
@@ -896,7 +896,7 @@ func requireCurrentSchema(ctx context.Context, db *sql.DB) error {
 	case have > want:
 		return errSchemaFromTheFuture(have, want)
 	case have < want:
-		return fmt.Errorf("store: database schema version %d is older than this build's (%d) — "+
+		return fmt.Errorf("store: database schema version %d is older than this build's (%d) - "+
 			"refusing to open it read-only, because a read must not migrate the ledger it is reading "+
 			"(that would stamp a version the holdfast which wrote this file would then refuse to open). "+
 			"Run `holdfast run` or `holdfast serve` once with this build to migrate the store, then read it again", have, want)
@@ -907,7 +907,7 @@ func requireCurrentSchema(ctx context.Context, db *sql.DB) error {
 // applyMigration runs one migration's DDL and stamps the new user_version in the SAME
 // transaction, so both land or neither does. SQLite has transactional DDL and journals
 // the header write that `PRAGMA user_version =` performs, so a crash or an error part
-// way through rolls the whole step back — the database can never end up claiming a
+// way through rolls the whole step back - the database can never end up claiming a
 // version whose columns it does not have, which is the one way a versioned schema can
 // still lie to you.
 //
@@ -915,7 +915,7 @@ func requireCurrentSchema(ctx context.Context, db *sql.DB) error {
 // deferred transaction takes no write lock until its first write, so two processes
 // opening the same un-migrated database (a `serve` daemon and an operator's `holdfast
 // run`, on the first start after an upgrade) both begin, both try to upgrade to a write
-// lock, and one gets SQLITE_BUSY — which busy_timeout will NOT retry, because the
+// lock, and one gets SQLITE_BUSY - which busy_timeout will NOT retry, because the
 // deadlock is already established. IMMEDIATE takes the write lock up front, where the
 // busy handler CAN wait on it, so the second process simply blocks until the first has
 // migrated and then finds nothing left to do. Migrating is not the place to introduce a
@@ -948,7 +948,7 @@ func applyMigration(ctx context.Context, db *sql.DB, version int, m migration) (
 
 	// RE-READ the version under the write lock. migrate() read it before calling us,
 	// but between that read and our acquiring this lock another process may have run
-	// this very migration — and then our ALTER would die on "duplicate column name",
+	// this very migration - and then our ALTER would die on "duplicate column name",
 	// turning a concurrent first-open into a startup failure for whoever lost the race.
 	// The check and the apply have to be atomic TOGETHER, which means the check belongs
 	// inside the transaction that does the applying. Losing the race is now a no-op: the
@@ -984,7 +984,7 @@ func applyMigration(ctx context.Context, db *sql.DB, version int, m migration) (
 	}
 
 	// PRAGMA takes no bound parameters, so the version is formatted into the text. It
-	// is an int derived from len(migrations) — never anything a caller supplies — so
+	// is an int derived from len(migrations) - never anything a caller supplies - so
 	// there is no injection surface here, only an API limitation.
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
 		rollback()

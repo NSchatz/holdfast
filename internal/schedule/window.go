@@ -1,6 +1,6 @@
 // Package schedule implements host-fair scheduling for the transcoder
 // (TRANSCODE-8): a daily run-window, a CPU-load cap, and an optional Tautulli-aware
-// pause. It only ever answers "may new work start now?" — it can DELAY work, never
+// pause. It only ever answers "may new work start now?" - it can DELAY work, never
 // bypass a gate and never touch a file. When it says no, the engine simply stops
 // feeding NEW files (an in-flight encode always finishes).
 package schedule
@@ -14,9 +14,9 @@ import (
 
 // Window is a daily time-of-day window during which work may run, in local time.
 // A zero Window (Set == false) means "always in window". Start == End is rejected at
-// parse time (an all-or-nothing window is almost certainly a mistake — use an empty
+// parse time (an all-or-nothing window is almost certainly a mistake - use an empty
 // string for always-on). When Start > End the window wraps past midnight
-// (e.g. 22:00–06:00).
+// (e.g. 22:00-06:00).
 type Window struct {
 	StartMin int // minutes since local midnight, [0,1440)
 	EndMin   int // minutes since local midnight, [0,1440)

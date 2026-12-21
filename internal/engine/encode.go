@@ -25,7 +25,7 @@ import (
 // Encoder produces the re-encoded output file. It is an interface so tests can
 // inject deterministic fakes (simulating an encode error, a corrupt output, a
 // too-large output, a truncated encode, or a dropped track) without depending on
-// codec/compression luck — mirroring the bash suite's TRANSCODER_TEST_HOOKS seam.
+// codec/compression luck - mirroring the bash suite's TRANSCODER_TEST_HOOKS seam.
 // An Encoder must write its result to out and return nil only if it believes the
 // encode succeeded; the engine independently VERIFIES the output before any swap,
 // so an Encoder is never trusted on its word.
@@ -264,7 +264,7 @@ func (e FFmpegEncoder) Encode(ctx context.Context, in, out string, props *probe.
 //
 // Everything about the SUBPROCESS is unchanged by the collection, on purpose. holdfast
 // deletes a source once its replacement is judged faithful, and the error this function
-// returns is what the engine turns into a failed job's reason — so a collector that
+// returns is what the engine turns into a failed job's reason - so a collector that
 // swallowed a non-zero exit would turn a failed encode into a candidate for verification,
 // and one that reallocated stdout would empty the failure text an operator reads. The
 // progress stream therefore goes to its OWN file descriptor (fd 3, handed to the child
@@ -620,7 +620,7 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	args := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-y"}
 	if pr != nil {
 		// A GLOBAL option, so it belongs in this leading block. "pipe:3" is the third
-		// file descriptor of the child, which is where ExtraFiles[0] lands — chosen over
+		// file descriptor of the child, which is where ExtraFiles[0] lands - chosen over
 		// "pipe:1" precisely because stdout is part of the captured error text.
 		args = append(args, "-progress", "pipe:3")
 	}
@@ -638,7 +638,7 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	cmd.Dir = e.workDir
 	// exec.Cmd.CombinedOutput is exactly this: one buffer behind both streams, then
 	// Run (= Start + Wait). It is spelled out rather than called because the progress
-	// drain has to happen BETWEEN Start and Wait — the captured bytes, the returned
+	// drain has to happen BETWEEN Start and Wait - the captured bytes, the returned
 	// error and its wrapping are otherwise identical, which is the point.
 	var outb bytes.Buffer
 	cmd.Stdout = &outb
@@ -704,7 +704,7 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 // (nil, nil) when there is nothing to report to or the pipe cannot be opened. A failure
 // here is NOT an encode failure: progress is a reporting nicety and the encode must run
 // exactly as it did before progress collection existed, so the caller simply omits the
-// option. (There is nowhere to log from here — FFmpegEncoder holds no logger — and a
+// option. (There is nowhere to log from here - FFmpegEncoder holds no logger - and a
 // silently absent figure is already the documented "no progress reported" state.)
 func (e FFmpegEncoder) openProgressPipe(sink ProgressSink) (r *os.File, w *os.File) {
 	if sink == nil {
@@ -1024,7 +1024,7 @@ func bitrateArgs(v VideoPlan, x265Extra string) []string {
 }
 
 // svtav1Preset maps the config Preset word to SVT-AV1's numeric 0-13 preset scale
-// (0 = slowest/best, 13 = fastest/worst — the opposite direction from libx265's
+// (0 = slowest/best, 13 = fastest/worst - the opposite direction from libx265's
 // naming but the same "slower is smaller" intuition). Unrecognized/empty values
 // fall back to 8 (SVT-AV1's own default), the same "don't guess extremes" posture
 // as picking a documented middle ground rather than silently defaulting to fastest

@@ -1,24 +1,24 @@
 package engine
 
-// TRANSCODE-17 — durable swap: survive power loss, not just a clean crash. os.Rename
+// TRANSCODE-17 - durable swap: survive power loss, not just a clean crash. os.Rename
 // is atomic w.r.t. a concurrent reader, but atomicity is not PERSISTENCE: the rename
 // (and the temp's own data) may live only in the page cache until fsync'd, so a POWER
-// LOSS right after rename() returns can lose the rename — and in the ext-change case the
+// LOSS right after rename() returns can lose the rename - and in the ext-change case the
 // source was already removed, so that window can leave the library entry pointing at
 // nothing. The durable-rename discipline is: fsync the temp's DATA before the rename,
 // then fsync the parent DIRECTORY after it (and, in the ext-change case, only remove the
 // source once that directory fsync has made the rename durable).
 //
-// Power-loss durability itself CANNOT be proven in CI — it needs a power-cut/crash
+// Power-loss durability itself CANNOT be proven in CI - it needs a power-cut/crash
 // harness (which is exactly why the roadmap sequenced this after the fixture-bound -16
 // safety work and marks the guarantee a documented limitation). What IS provable, and is
 // proven here through the REAL swap path via the fsync seam, is the discipline's shape:
 //
 //   (1) the swap fsyncs the temp BEFORE the rename and the parent dir AFTER it, with the
-//       dir fsync landing BEFORE the source is removed (order is the whole point — a dir
+//       dir fsync landing BEFORE the source is removed (order is the whole point - a dir
 //       fsync after the remove would not close the "points at nothing" window);
 //   (2) if the post-rename parent-dir fsync fails, the ext-change swap does NOT remove
-//       the source — it leaves BOTH files (a duplicate, never a loss), identical to a
+//       the source - it leaves BOTH files (a duplicate, never a loss), identical to a
 //       crash in that window; and
 //   (3) if the temp cannot be fsync'd before the rename, the swap is refused outright and
 //       the source is left byte-for-byte intact.
@@ -108,7 +108,7 @@ func TestDurability_SwapFsyncsTempBeforeRenameAndDirBeforeRemove(t *testing.T) {
 
 	// The load-bearing ordering.
 	if len(seq) == 0 {
-		t.Fatal("the swap fsync'd nothing — the durability discipline is absent (un-hardened code)")
+		t.Fatal("the swap fsync'd nothing - the durability discipline is absent (un-hardened code)")
 	}
 	if seq[0] != "fsync-temp" {
 		t.Errorf("first durability op = %q, want fsync-temp (the temp's data must be durable before the rename); full sequence: %v", seq[0], seq)
@@ -126,10 +126,10 @@ func TestDurability_SwapFsyncsTempBeforeRenameAndDirBeforeRemove(t *testing.T) {
 		t.Fatalf("the parent directory was never fsync'd after the rename; sequence: %v", seq)
 	}
 	if betweenIdx == -1 {
-		t.Fatalf("the rename/remove window marker never fired — the ext-change two-step did not run; sequence: %v", seq)
+		t.Fatalf("the rename/remove window marker never fired - the ext-change two-step did not run; sequence: %v", seq)
 	}
 	if firstDir > betweenIdx {
-		t.Errorf("the parent dir was fsync'd (idx %d) AFTER the source was removed (window idx %d) — the rename is not made durable before the source disappears; sequence: %v", firstDir, betweenIdx, seq)
+		t.Errorf("the parent dir was fsync'd (idx %d) AFTER the source was removed (window idx %d) - the rename is not made durable before the source disappears; sequence: %v", firstDir, betweenIdx, seq)
 	}
 }
 
@@ -139,7 +139,7 @@ func TestDurability_SwapFsyncsTempBeforeRenameAndDirBeforeRemove(t *testing.T) {
 // loss), exactly as a crash in that window would leave them.
 //
 // RED on the un-hardened code: it never fsyncs the dir, so the failure never occurs, the
-// swap runs to completion and the source is deleted — the mp4 is gone.
+// swap runs to completion and the source is deleted - the mp4 is gone.
 func TestDurability_ParentDirFsyncFailureLeavesBothFiles(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	d := t.TempDir()
@@ -168,7 +168,7 @@ func TestDurability_ParentDirFsyncFailureLeavesBothFiles(t *testing.T) {
 		t.Error("the renamed encode is missing after the dir-fsync failure")
 	}
 	if !exists(mp4) {
-		t.Fatal("the source was removed under an un-fsync'd (not provably durable) rename — a power loss here could lose both")
+		t.Fatal("the source was removed under an un-fsync'd (not provably durable) rename - a power loss here could lose both")
 	}
 	if md5f(t, mp4) != origMD5 {
 		t.Error("the source was modified despite the swap being aborted")
@@ -180,9 +180,9 @@ func TestDurability_ParentDirFsyncFailureLeavesBothFiles(t *testing.T) {
 		t.Error("temp left behind (it should have been consumed by the rename)")
 	}
 	// The job row is left ACTIVE for the next RunOneshot's RecoverStale (it must not be
-	// recorded Done — the swap did not complete safely).
+	// recorded Done - the swap did not complete safely).
 	if ledgerHas(t, ts, store.Done, "movie") {
-		t.Error("the aborted swap was recorded Done — it must stay active for reconciliation")
+		t.Error("the aborted swap was recorded Done - it must stay active for reconciliation")
 	}
 }
 
@@ -215,7 +215,7 @@ func TestDurability_TempFsyncFailureRefusesSwap(t *testing.T) {
 
 	// The swap was refused: source untouched, no final file, temp discarded.
 	if !exists(mp4) || md5f(t, mp4) != origMD5 {
-		t.Fatal("the source was mutated after the temp fsync failed — the swap should have been refused")
+		t.Fatal("the source was mutated after the temp fsync failed - the swap should have been refused")
 	}
 	if got := codecOf(t, ffprobe, mp4); got != "h264" {
 		t.Errorf("source codec = %q, want h264 (untouched)", got)

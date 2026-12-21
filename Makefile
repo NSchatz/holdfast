@@ -1,10 +1,10 @@
-# holdfast — developer tasks.
+# holdfast - developer tasks.
 #
 # `make check` IS the gate, and this file is where it is defined: CI runs it, the release
-# workflow runs it, and so do you. The tool pins below are therefore the only ones — they
+# workflow runs it, and so do you. The tool pins below are therefore the only ones - they
 # used to be restated in ci.yml, which meant bumping one drifted the PR gate away from
 # the release gate. (CI adds two things on top: a config-schema self-test, and the image
-# smoke gate — scripts/smoke-image.sh — which needs Docker.)
+# smoke gate - scripts/smoke-image.sh - which needs Docker.)
 STATICCHECK_VERSION ?= 2026.2.2
 GOVULNCHECK_VERSION ?= v1.10.0
 GREMLINS_VERSION ?= v0.6.0
@@ -185,7 +185,7 @@ check-pins:
 	./scripts/check-pins.sh
 
 # Proves check-pins.sh still BITES. While being written, the rename guard degraded to a
-# silent GREEN seven times — each while printing "ok" — for seven different reasons (see the
+# silent GREEN seven times - each while printing "ok" - for seven different reasons (see the
 # script's header). A guard nobody tries to defeat is a guard nobody knows works.
 check-pins-selftest:
 	./scripts/check-pins-selftest.sh
@@ -479,7 +479,7 @@ image:
 	  --build-arg SOURCE_URL=$(SOURCE_URL) .
 
 # Builds the image, then drives a REAL oneshot encode inside it and asserts the
-# no-loss contract held. This — not "the build succeeded" — is the packaging gate.
+# no-loss contract held. This - not "the build succeeded" - is the packaging gate.
 image-smoke: image
 	./scripts/smoke-image.sh $(IMAGE)
 

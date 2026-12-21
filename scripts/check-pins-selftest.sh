@@ -41,7 +41,7 @@
 # that works and is impossible to comply with. One asserts that publishing `:latest` is
 # still allowed, which is the refusal these checks must NOT make.
 #
-# It exists because that guard degraded to a silent GREEN — printing "ok" over a real leak —
+# It exists because that guard degraded to a silent GREEN - printing "ok" over a real leak -
 # several times while it was being written, and every one of those was invisible in a green
 # build. The three that survive as cases below:
 #
@@ -58,7 +58,7 @@
 # purpose, on every run.
 #
 # NOTE: this file must name the identifiers it forbids in order to build its fixtures, and it
-# deliberately does NOT take an allowlist exemption to do so — it COMPOSES them at runtime, so
+# deliberately does NOT take an allowlist exemption to do so - it COMPOSES them at runtime, so
 # the source never contains the banned string. An exemption in the one file whose job is
 # proving there are none would be the hole it is testing for.
 #
@@ -79,24 +79,24 @@ pass=0; failed=0
 repo="$work/repo"
 
 git clone -q --no-hardlinks --depth 1 "file://$here" "$repo" 2>/dev/null \
-  || { echo "::error::selftest could not clone the repo — it did NOT run" >&2; exit 1; }
+  || { echo "::error::selftest could not clone the repo - it did NOT run" >&2; exit 1; }
 git -C "$repo" config user.email t@t.t
 git -C "$repo" config user.name t
 
 # Grade the tree AS IT STANDS NOW. The clone carries HEAD, so the whole working tree is
 # overlaid on top of it: the clean-tree baseline (case 0) is the reference every "must bite"
-# case is measured against, and taking it from HEAD means an uncommitted change anywhere —
-# a fix OR a break — is graded as if it did not exist. In CI the two are identical and this is
+# case is measured against, and taking it from HEAD means an uncommitted change anywhere -
+# a fix OR a break - is graded as if it did not exist. In CI the two are identical and this is
 # a no-op; locally they are not, and locally is where the mistake gets made.
 # The web UI's installed dependencies and build output are left out: they are ignored
 # files, no case reads them, and they are the bulk of the tree by size.
 tar -C "$here" --exclude=.git --exclude=./web/node_modules --exclude=./web/dist -cf - . | tar -C "$repo" -xf - \
-  || { echo "::error::selftest: could not overlay the working tree — it did NOT run" >&2; exit 1; }
+  || { echo "::error::selftest: could not overlay the working tree - it did NOT run" >&2; exit 1; }
 git -C "$repo" add -A
 git -C "$repo" commit -qm "selftest: grade the working tree, not HEAD" --allow-empty
 
 cmp -s "$here/scripts/check-pins.sh" "$repo/scripts/check-pins.sh" \
-  || { echo "::error::selftest: the clone's guard is not the working-tree guard — it graded the wrong thing" >&2; exit 1; }
+  || { echo "::error::selftest: the clone's guard is not the working-tree guard - it graded the wrong thing" >&2; exit 1; }
 
 # The output is CAPTURED, not discarded. check-pins.sh now makes several independent
 # assertions, and once a script has more than one reason to fail, "it exited 1" stops
@@ -111,7 +111,7 @@ expect() {
   local want="$1" name="$2" want_msg="${3:-}" got=0
   guard || got=$?
   if [ "$got" -ne "$want" ]; then
-    printf '::error::selftest: %s — guard exited %s, wanted %s\n' "$name" "$got" "$want" >&2
+    printf '::error::selftest: %s - guard exited %s, wanted %s\n' "$name" "$got" "$want" >&2
     printf '%s\n' "$guard_out" | sed 's/^/       | /' >&2
     failed=$((failed + 1))
   elif [ -n "$want_msg" ] && ! grep -qE -- "$want_msg" <<<"$guard_out"; then
@@ -165,7 +165,7 @@ rm -f "$repo/testdata/staged.conf"
 expect 1 "a leak STAGED but deleted from the worktree is caught (pins the --cached scan)"
 reset
 
-# --- 5. The marker genuinely exempts the LINE that carries it — the rule in docs/development.md has to
+# --- 5. The marker genuinely exempts the LINE that carries it - the rule in docs/development.md has to
 #        quote the identifiers it forbids, so if this could not pass, the rule could not be
 #        written down at all. Planted with a real banned identifier, not asserted on the clean
 #        tree (case 0 already does that, and it would be a tautology here).
@@ -184,7 +184,7 @@ got=0
 if [ "$got" -ne 0 ]; then
   printf '  ok: a failing git is RED, not a silent pass\n'; pass=$((pass + 1))
 else
-  printf '::error::selftest: a failing git reported GREEN — the guard did not run and said nothing\n' >&2
+  printf '::error::selftest: a failing git reported GREEN - the guard did not run and said nothing\n' >&2
   failed=$((failed + 1))
 fi
 
@@ -854,7 +854,7 @@ echo
 # by construction and could never show a shortfall.
 total=$((pass + failed))
 if [ "$total" -ne "$declared" ]; then
-  echo "::error::check-pins selftest: ran $total case(s), expected $declared — a case did not execute" >&2
+  echo "::error::check-pins selftest: ran $total case(s), expected $declared - a case did not execute" >&2
   exit 1
 fi
 if [ "$failed" -ne 0 ]; then

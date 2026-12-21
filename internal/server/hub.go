@@ -42,7 +42,7 @@ var terminal = []store.Status{
 	store.Indeterminate, store.AppliedDespiteError,
 }
 
-// jobDTO is the wire shape of one job row (a reporting projection of store.Job —
+// jobDTO is the wire shape of one job row (a reporting projection of store.Job -
 // fingerprint is intentionally omitted; it is an internal dedup key, not UI data).
 //
 // The outcome fields (TRANSCODE-13) are what makes `GET /api/history` honest: the
@@ -62,7 +62,7 @@ type jobDTO struct {
 	UpdatedAt int64  `json:"updated_at"`
 
 	// Reason: the error text for a failed job, or WHICH GUARD skipped a skipped one
-	// (a stable token — see internal/engine's Skip* constants).
+	// (a stable token - see internal/engine's Skip* constants).
 	Reason string `json:"reason,omitempty"`
 	// Encoder that ran (cpu / svtav1 / nvenc / …).
 	Encoder string `json:"encoder,omitempty"`
@@ -143,7 +143,7 @@ type jobDTO struct {
 	// They follow the same pointer discipline as the outcome fields above, for the same
 	// reason and with a sharper edge: an encoder that has reported nothing yet, and a
 	// source whose container reports no duration, are both UNRECORDED and go out as an
-	// explicit null. A zero here would say "0% encoded" — a figure nobody measured, on
+	// explicit null. A zero here would say "0% encoded" - a figure nobody measured, on
 	// the one page an operator uses to decide whether the tool is working.
 	//
 	// They are carried for a job in `encoding` and for no other state. A row that has
@@ -486,7 +486,7 @@ func HistoryRowJSON(j store.Job) ([]byte, error) {
 // snapshot is the full state the SSE stream pushes and the read endpoints compose.
 //
 // BytesReclaimedLifetime is the DURABLE total a client leads with (TRANSCODE-14):
-// it survives restarts, where BytesReclaimedSession — a per-PROCESS counter — resets to
+// it survives restarts, where BytesReclaimedSession - a per-PROCESS counter - resets to
 // 0. It is computed WITHOUT the unbounded per-snapshot table scan the phase warned
 // against: a one-time baseline (SUM over done rows, read once when the Hub is built) plus
 // the session counter the engine already maintains with atomics. Because the baseline is
@@ -502,7 +502,7 @@ func HistoryRowJSON(j store.Job) ([]byte, error) {
 // Now is the server's wall clock when the frame was built, in unix seconds. It is the
 // BASIS for every in-state elapsed figure the page shows (S0030): a client derives
 // elapsed from `now - updated_at` plus the time since the frame arrived, rather than
-// ticking a counter of its own. That matters twice over — a browser throttles a
+// ticking a counter of its own. That matters twice over - a browser throttles a
 // background tab's timers under policies with no normative guarantee, so an accumulated
 // counter drifts while a derived one cannot; and a client whose clock is skewed against
 // the server's would otherwise render nonsense (or a negative age) from updated_at alone.
@@ -658,7 +658,7 @@ type Hub struct {
 
 	// events is the non-blocking hand-off from engine workers to Run. Buffered and
 	// coalesced: if it is full the event is dropped, because the next snapshot
-	// re-reads full state anyway — granularity is lost, never correctness.
+	// re-reads full state anyway - granularity is lost, never correctness.
 	events chan engine.Event
 
 	// bytesReclaimed accumulates the reclaimed-space total for this PROCESS, and
@@ -666,7 +666,7 @@ type Hub struct {
 	// even when the event is coalesced.
 	bytesReclaimed atomic.Int64
 
-	// reclaimedBaseline is the lifetime reclaimed total AS OF Hub construction — a
+	// reclaimedBaseline is the lifetime reclaimed total AS OF Hub construction - a
 	// single SUM over the store's done rows, read once (never per snapshot). The
 	// durable lifetime total this package publishes is reclaimedBaseline + bytesReclaimed:
 	// the baseline is everything reclaimed before this process started, the counter is
@@ -680,7 +680,7 @@ type Hub struct {
 	progMu sync.Mutex
 	// progress is the live position of each RUNNING encode, keyed by job path. It is the
 	// one piece of hub state that is not derived from the store, because it describes a
-	// process rather than a row — so it is never persisted, it is dropped the moment the
+	// process rather than a row - so it is never persisted, it is dropped the moment the
 	// job leaves `encoding` for ANY state (see Observe), and it is pruned against the
 	// store's own encoding rows on every snapshot (a Done event names the POST-swap path,
 	// so the pre-swap key would otherwise linger).
@@ -713,11 +713,11 @@ type Hub struct {
 }
 
 // NewHub builds a Hub over the store and controller. It reads the durable lifetime
-// reclaimed baseline ONCE here (a single SUM over done rows) — before the engine has
+// reclaimed baseline ONCE here (a single SUM over done rows) - before the engine has
 // encoded anything this process, so it captures exactly "everything reclaimed before
 // now". A read error is non-fatal: the baseline falls back to 0 and the lifetime
 // figure degrades to this-process-only until the next restart, which is a display
-// nicety, never correctness — so a store hiccup must not stop the server coming up.
+// nicety, never correctness - so a store hiccup must not stop the server coming up.
 func NewHub(st store.Store, ctrl *Controller, log *slog.Logger) *Hub {
 	if log == nil {
 		log = slog.Default()
@@ -744,13 +744,13 @@ func NewHub(st store.Store, ctrl *Controller, log *slog.Logger) *Hub {
 // double-count-free.
 func (h *Hub) ReclaimedLifetime() int64 { return h.reclaimedBaseline + h.bytesReclaimed.Load() }
 
-// Observe implements engine.Observer. It runs on an engine worker goroutine — and, for a
-// progress report, on the goroutine draining a running encoder's progress pipe — so it
+// Observe implements engine.Observer. It runs on an engine worker goroutine - and, for a
+// progress report, on the goroutine draining a running encoder's progress pipe - so it
 // only does cheap, non-blocking things: bump the reclaimed-bytes counter, record or drop
 // the job's live progress, and hand the event to Run (dropping it if the buffer is full).
 //
 // The live-progress rule is deliberately narrow: an entry exists WHILE THE ENCODER IS
-// RUNNING and at no other time. So any transition that is not into `encoding` drops it —
+// RUNNING and at no other time. So any transition that is not into `encoding` drops it -
 // not merely a terminal one. A position measured by a process that has exited describes
 // nothing that is still happening, and the page would render it as a frozen percentage
 // beside a state it does not describe: for the whole verify/VMAF phase, which on a
@@ -776,7 +776,7 @@ func (h *Hub) Observe(ev engine.Event) {
 	}
 	select {
 	case h.events <- ev:
-	default: // buffer full: coalesce — the next broadcast re-reads full state
+	default: // buffer full: coalesce - the next broadcast re-reads full state
 	}
 }
 
@@ -808,7 +808,7 @@ func (h *Hub) clearProgress(path string) {
 // It prunes against `encoding` specifically, not against the whole active list, for the
 // reason Observe spells out: the figure is a measurement taken by a process, and it is
 // live only while that process is running. A verifying or re-pended row is an active row
-// with NO progress figure — which the wire states as an explicit null, never as the
+// with NO progress figure - which the wire states as an explicit null, never as the
 // finished encode's last percentage frozen in place.
 func (h *Hub) liveProgressFor(jobs []store.Job) map[string]engine.Progress {
 	encoding := make(map[string]struct{}, len(jobs))
@@ -862,7 +862,7 @@ func (h *Hub) queueDTOs(jobs []store.Job) []jobDTO {
 // The clamps are not defensive noise. An encoder legitimately reports a position at or
 // slightly past the source duration on its final report (a container's duration is
 // itself an approximation), and an unclamped divide would publish "103% encoded"; a
-// negative position — ffmpeg emits negative timestamps during pre-roll on some inputs —
+// negative position - ffmpeg emits negative timestamps during pre-roll on some inputs -
 // would publish a negative one. Neither is a figure an operator can act on. The fraction
 // is published ONLY when the duration is known and positive: with no length to measure
 // against there is no fraction to compute, and inventing one is the failure mode this
@@ -1023,7 +1023,7 @@ func (h *Hub) SnapshotJSON(ctx context.Context) ([]byte, error) {
 }
 
 // buildSnapshot reads the store (the source of truth) plus the live control/counter
-// state into a snapshot. Pure reads — it never mutates a row.
+// state into a snapshot. Pure reads - it never mutates a row.
 //
 // The whole-ledger figure set comes from the cache, refreshed at most once per
 // ledgerFigureInterval, so the per-frame cost here is the summary, the two capped list
@@ -1051,7 +1051,7 @@ func (h *Hub) buildSnapshot(ctx context.Context, mayRefresh bool) (snapshot, err
 	return snapshot{
 		Summary: h.reportedCounts(sum),
 		Queue:   h.queueDTOs(queue),
-		// History rows are terminal, so they are projected WITHOUT live progress — a
+		// History rows are terminal, so they are projected WITHOUT live progress - a
 		// finished file carries the proof its swap was safe, never a running figure.
 		History:                h.rowDTOs(hist),
 		QueueTotal:             rowTotalOf(figures.QueueTotal, queueLimit),

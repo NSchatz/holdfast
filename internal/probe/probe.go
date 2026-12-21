@@ -1,6 +1,6 @@
 // Package probe wraps ffprobe/ffmpeg inspection of media files. Every function
 // mirrors a helper in the original bash transcoder (media/transcoder/transcode.sh)
-// and preserves its exact fail-safe semantics — most importantly, an UNKNOWN value
+// and preserves its exact fail-safe semantics - most importantly, an UNKNOWN value
 // (bitrate, duration) is never coerced to zero, because a wrong zero would make a
 // perfectly good encode fail a safety gate.
 package probe
@@ -37,7 +37,7 @@ func New(ffmpeg, ffprobe string) *Prober {
 // firstLineAnswered runs the command and returns BOTH the trimmed first line of stdout
 // (stderr discarded) and whether the command ANSWERED the question at all.
 //
-// firstLine cannot tell those apart — every failure is "" — and for most callers that
+// firstLine cannot tell those apart - every failure is "" - and for most callers that
 // is right: an unknown bitrate and an unreadable file both mean "do not act on this".
 // For a caller deciding whether a FILE MAY BE DELETED the difference is the whole
 // question. "I read this path and it is not what you asked about" is evidence about the
@@ -49,7 +49,7 @@ func New(ffmpeg, ffprobe string) *Prober {
 // or it exited NON-ZERO having read the path, which is how ffprobe says a file is not
 // media it can decode. It is false when the binary could not be started at all, when
 // the process was killed by a signal rather than exiting, and when the caller's context
-// was cancelled — cancellation kills the subprocess mid-question and would otherwise be
+// was cancelled - cancellation kills the subprocess mid-question and would otherwise be
 // indistinguishable from a refusal.
 func firstLineAnswered(ctx context.Context, name string, args ...string) (string, bool) {
 	out, err := exec.CommandContext(ctx, name, args...).Output()
@@ -71,7 +71,7 @@ func firstLineAnswered(ctx context.Context, name string, args ...string) (string
 }
 
 // firstLine runs the command and returns the trimmed first line of stdout (stderr
-// discarded). A non-zero exit yields "" — callers treat empty as "unknown".
+// discarded). A non-zero exit yields "" - callers treat empty as "unknown".
 func firstLine(ctx context.Context, name string, args ...string) string {
 	s, _ := firstLineAnswered(ctx, name, args...)
 	return s
@@ -93,20 +93,20 @@ func (p *Prober) VideoCodec(ctx context.Context, f string) string {
 // whether ffprobe answered the question at all (see firstLineAnswered). codec is "" in
 // two very different situations that VideoCodec conflates: answered=true means ffprobe
 // read the path and found no video stream it recognises, while answered=false means
-// ffprobe never got to look — a missing or unexecutable binary, or a cancelled context.
+// ffprobe never got to look - a missing or unexecutable binary, or a cancelled context.
 func (p *Prober) VideoCodecAnswered(ctx context.Context, f string) (codec string, answered bool) {
 	return firstLineAnswered(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1", "--", f)
 }
 
 // Usable reports whether the configured ffprobe answers anything at all, by asking it
-// for its own version — a question every build answers and that no file can influence.
+// for its own version - a question every build answers and that no file can influence.
 //
 // It exists so a caller may confirm that a NEGATIVE answer about a file came from a
 // working ffprobe before acting on it irreversibly. A binary that is missing or
 // unexecutable is already caught by VideoCodecAnswered, but one that RUNS and exits
 // non-zero for everything (a half-installed build, a missing shared library) looks
-// exactly like ffprobe reading a file and refusing it — and only one of those is
+// exactly like ffprobe reading a file and refusing it - and only one of those is
 // evidence about the file.
 func (p *Prober) Usable(ctx context.Context) bool {
 	v, answered := firstLineAnswered(ctx, p.FFprobe, "-version")
@@ -115,7 +115,7 @@ func (p *Prober) Usable(ctx context.Context) bool {
 
 // BitrateKbps returns the source video bitrate in kbps, preferring the video
 // stream's bit_rate and falling back to the container bit_rate. It returns 0 when
-// neither is known — an UNKNOWN bitrate must NOT trigger the low-bitrate skip, so
+// neither is known - an UNKNOWN bitrate must NOT trigger the low-bitrate skip, so
 // callers only skip on a known-and-low value (br > 0 && br < min).
 func (p *Prober) BitrateKbps(ctx context.Context, f string) int {
 	br := firstLine(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
@@ -126,7 +126,7 @@ func (p *Prober) BitrateKbps(ctx context.Context, f string) int {
 }
 
 // DurationSec returns the container duration (falling back to the video stream's)
-// in seconds. ok is false when neither is a real number — ffprobe reports the
+// in seconds. ok is false when neither is a real number - ffprobe reports the
 // literal "N/A" for some containers (e.g. MPEG-TS), and that must never be coerced
 // to 0 (which would fail duration parity on a good encode); callers use the
 // packet-count fallback when ok is false.
@@ -149,7 +149,7 @@ func (p *Prober) DurationSec(ctx context.Context, f string) (sec float64, ok boo
 
 // PacketCount returns the number of video packets (~= frames), or ok=false if it
 // cannot be counted. Transcoding preserves frame count, so a truncated encode has
-// far fewer packets — this is the length check when no duration is available. It
+// far fewer packets - this is the length check when no duration is available. It
 // decodes the whole file, so it is only called on that path.
 func (p *Prober) PacketCount(ctx context.Context, f string) (n int, ok bool) {
 	s := firstLine(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
@@ -363,7 +363,7 @@ func StatAttributes(f string) (Attributes, error) {
 
 // IsSymlink reports whether f is itself a symbolic link (Lstat, so it does NOT
 // follow the link). The engine's other stat-based guards (Fingerprint, NLink) use
-// os.Stat, which resolves a symlink to its target — so a symlinked source file has
+// os.Stat, which resolves a symlink to its target - so a symlinked source file has
 // nlink == 1 and slips the hardlink guard. Replacing such a file via rename would
 // swap the LINK for a regular file, silently orphaning the real target it pointed
 // at and changing what the library entry means. A stat error is reported as "not a
@@ -407,7 +407,7 @@ func NLinkOf(fi os.FileInfo) uint64 {
 
 // ColorField returns one colour tag from the video stream: color_primaries,
 // color_transfer, color_space, or color_range. Prints "" for an absent/unknown tag
-// ("unknown", "reserved", "N/A", or empty) — NEVER guessed, so a wrong colourspace
+// ("unknown", "reserved", "N/A", or empty) - NEVER guessed, so a wrong colourspace
 // is never stamped onto the output. Port of bash probe_color_field.
 func (p *Prober) ColorField(ctx context.Context, f, field string) string {
 	v := firstLine(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
@@ -440,7 +440,7 @@ func (p *Prober) FieldOrder(ctx context.Context, f string) string {
 	return normFieldOrder(v)
 }
 
-// frameSideDataFlat returns the flat FIRST-FRAME side-data of the video stream —
+// frameSideDataFlat returns the flat FIRST-FRAME side-data of the video stream -
 // mastering-display, content-light and HDR10+ dynamic metadata surface here. First
 // frame only: HDR side data repeats per-frame. Port of bash hdr_sidedata_flat.
 func (p *Prober) frameSideDataFlat(ctx context.Context, f string) string {
@@ -481,7 +481,7 @@ func (p *Prober) SideDataFlat(ctx context.Context, f string) string {
 }
 
 // FrameSideDataFlat exposes the first-frame-only side data (mastering-display /
-// content-light live here) — used by the HDR10-incomplete guard, which the bash
+// content-light live here) - used by the HDR10-incomplete guard, which the bash
 // version feeds only frame-level data (hdr_sidedata_flat), not the stream-level
 // concatenation used for classification.
 func (p *Prober) FrameSideDataFlat(ctx context.Context, f string) string {
