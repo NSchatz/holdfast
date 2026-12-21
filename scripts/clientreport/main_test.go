@@ -1,7 +1,7 @@
 package main
 
 // These tests drive the live check against httptest fakes and nothing else: no goal, test or
-// gate contacts a real Plex, Sonarr or Radarr (brief T49). Every fake answers the documented
+// gate contacts a real Plex, Jellyfin, Sonarr or Radarr (brief T49). Every fake answers the documented
 // shape with a CANARY planted in each field that describes a real installation - titles,
 // paths, host names, addresses, machine identifiers, user and device names - and the tests
 // assert that no canary, the fake's own host and port, or the resolved credential reaches the
@@ -37,6 +37,7 @@ const canary = "CANARY"
 const (
 	plexToken = "RESOLVED-PLEX-TOKEN-zq81-MUST-NEVER-BE-WRITTEN"
 	arrKey    = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	jfKey     = "9a8b7c6d5e4f30211203f4e5d6c7b8a9"
 )
 
 type seen struct {
@@ -142,6 +143,40 @@ const (
 	radarrCommandBody = `{"id":902,"name":"RescanMovie","commandName":"Rescan Movie","message":"CANARY message","status":"started"}`
 )
 
+// The Jellyfin shapes (PascalCase, as Jellyfin writes them), with a canary in every field that
+// names something real: the server's name, address and id, library names and folders, item
+// names and paths, user and device names.
+const (
+	jellyfinInfoBody = `{"LocalAddress":"http://CANARY-jf.lan:8096","ServerName":"CANARY-server","Version":"12.4.0",
+	  "ProductName":"Jellyfin Server","OperatingSystem":"","Id":"CANARYfedcba9876543210","StartupWizardCompleted":true}`
+	jellyfinFoldersBody = `[
+	  {"Name":"CANARY Films","Locations":["/CANARY-jf/movies"],"CollectionType":"movies","ItemId":"CANARY-item-1",
+	   "LibraryOptions":{"PathInfos":[{"Path":"/CANARY-jf/movies"}]}},
+	  {"Name":"CANARY Shows","Locations":["/CANARY-jf/tv","/CANARY-jf/more tv"],"CollectionType":"tvshows","ItemId":"CANARY-item-2"},
+	  {"Name":"CANARY Mixed","Locations":["CANARY-relative"],"CollectionType":null,"ItemId":"CANARY-item-3"},
+	  {"Name":"CANARY Odd","Locations":"CANARY-not-a-list","CollectionType":"CANARY-type"}
+	]`
+	jellyfinSessionsBody = `[
+	  {"Id":"CANARY-session-1","UserName":"CANARY-user","Client":"CANARY-client","DeviceName":"CANARY-device",
+	   "RemoteEndPoint":"198.51.100.7","PlayState":{"IsPaused":false},
+	   "NowPlayingItem":{"Name":"CANARY Film","Id":"CANARY-item","Path":"/CANARY-jf/movies/CANARY Film/CANARY Film.mkv"}},
+	  {"Id":"CANARY-session-2","UserName":"CANARY-user-2","DeviceName":"CANARY-device-2",
+	   "NowPlayingItem":{"Name":"CANARY Live","Id":"CANARY-live"}},
+	  {"Id":"CANARY-session-3","UserName":"CANARY-user-3","DeviceName":"CANARY-device-3",
+	   "NowPlayingItem":{"Name":"CANARY Elsewhere","Path":"/CANARY-elsewhere/CANARY.mkv"}},
+	  {"Id":"CANARY-session-4","UserName":"CANARY-user-4","DeviceName":"CANARY-idle"}
+	]`
+)
+
+func jellyfinRoutes() map[string]answer {
+	return map[string]answer{
+		"GET /System/Info/Public":     {status: 200, body: jellyfinInfoBody},
+		"GET /Library/VirtualFolders": {status: 200, body: jellyfinFoldersBody},
+		"GET /Sessions":               {status: 200, body: jellyfinSessionsBody},
+		"POST /Library/Media/Updated": {status: 204},
+	}
+}
+
 func plexRoutes() map[string]answer {
 	return map[string]answer{
 		"GET /identity":                      {status: 200, body: plexIdentityBody},
@@ -188,7 +223,8 @@ func newLab(t *testing.T, service, address, credential string) *lab {
 	if err := os.WriteFile(keyFile, []byte(credential+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	credKey := map[string]string{servicePlex: "plex_token", serviceSonarr: "sonarr_api_key", serviceRadarr: "radarr_api_key"}[service]
+	credKey := map[string]string{servicePlex: "plex_token", serviceSonarr: "sonarr_api_key", serviceRadarr: "radarr_api_key",
+		serviceJellyfin: "jellyfin_api_key"}[service]
 	yaml := "library_roots:\n" +
 		"  - /mnt/CANARY-holdfast/movies\n" +
 		"  - /mnt/CANARY-holdfast/tv\n" +
@@ -197,7 +233,8 @@ func newLab(t *testing.T, service, address, credential string) *lab {
 		credKey + ": file:" + keyFile + "\n" +
 		service + "_path_map:\n" +
 		"  - from: /mnt/CANARY-holdfast\n" +
-		"    to: " + map[string]string{servicePlex: "/CANARY-plex", serviceSonarr: "/CANARY-arr", serviceRadarr: "/CANARY-arr"}[service] + "\n"
+		"    to: " + map[string]string{servicePlex: "/CANARY-plex", serviceSonarr: "/CANARY-arr", serviceRadarr: "/CANARY-arr",
+		serviceJellyfin: "/CANARY-jf"}[service] + "\n"
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
@@ -476,6 +513,216 @@ func TestClientReport_RadarrReportCarriesNoIdentity(t *testing.T) {
 	}
 }
 
+func TestClientReport_JellyfinReportCarriesNoIdentity(t *testing.T) {
+	jf := newService(t, jellyfinRoutes())
+	l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+	code, output := l.run()
+	r := l.writtenClean(code, output)
+
+	if r.Schema != Schema || r.Service != serviceJellyfin || r.Jellyfin == nil || r.Plex != nil || r.Arr != nil {
+		t.Fatalf("report header: %+v", r)
+	}
+	boolPtr(t, "credential_accepted", r.CredentialAccepted, true)
+	okReq := func(label string) Request { return Request{Request: label, OK: true, Status: 200} }
+	j := r.Jellyfin
+	if want := (JellyfinInfo{Request: okReq("GET /System/Info/Public"), Version: "12.4.0", Product: "Jellyfin Server"}); j.Info != want {
+		t.Errorf("info = %+v, want %+v", j.Info, want)
+	}
+	lib := j.Libraries
+	if lib.Request != okReq("GET /Library/VirtualFolders") || lib.Count != 4 || lib.LibrariesTheClientReads != 3 || len(lib.Libraries) != 4 {
+		t.Fatalf("libraries = %+v", lib)
+	}
+	wantLibs := []JellyfinLibrary{
+		{CollectionType: "movies", Locations: 1, EveryLocationIsAbsolute: true},
+		{CollectionType: "tvshows", Locations: 2, EveryLocationIsAbsolute: true},
+		{CollectionType: "", Locations: 1, EveryLocationIsAbsolute: false},
+		{CollectionType: "other", Locations: 0, EveryLocationIsAbsolute: false},
+	}
+	for i, want := range wantLibs {
+		if lib.Libraries[i] != want {
+			t.Errorf("library %d = %+v, want %+v", i, lib.Libraries[i], want)
+		}
+	}
+	// Two of the three roots map onto a library location exactly; the third is unmapped.
+	if lib.EveryLocationIsAbsolute || lib.LibraryRootsInsideALocation != 2 || lib.LibraryRootsContainingOne != 2 || !lib.ALibraryRootMapsIntoALibrary {
+		t.Errorf("libraries = %+v, want a relative location seen, and 2 roots inside and containing a location", lib)
+	}
+	ses := j.Sessions
+	every := ses.EveryPlayingSessionCarriesPath
+	ses.EveryPlayingSessionCarriesPath = nil
+	// Four sessions; three playing, two of them with a path, and one of those the path map
+	// covers, so the hold would act on one.
+	if want := (JellyfinSessions{Request: okReq("GET /Sessions"), Count: 4, SessionsTheClientReads: 4, SessionsPlaying: 3,
+		SessionsPlayingWithPath: 2, SessionsTheHoldActsOn: 1}); ses != want {
+		t.Errorf("sessions = %+v, want %+v", ses, want)
+	}
+	boolPtr(t, "every_playing_session_carries_path", every, false)
+	if j.Refresh != nil {
+		t.Errorf("a read-only run recorded a refresh: %+v", j.Refresh)
+	}
+
+	// Through the shipped client: the MediaBrowser Authorization header alone, never a query,
+	// never the legacy header.
+	reqs := jf.all()
+	if len(reqs) != 3 {
+		t.Fatalf("the fake saw %d requests, want 3: %+v", len(reqs), reqs)
+	}
+	for _, q := range reqs {
+		if q.Header.Get("Authorization") != `MediaBrowser Token="`+jfKey+`"` || q.Query != "" || q.Method != http.MethodGet {
+			t.Errorf("request %s %s?%s: Authorization %q", q.Method, q.Path, q.Query, q.Header.Get("Authorization"))
+		}
+		if _, sent := q.Header["X-Emby-Token"]; sent {
+			t.Errorf("request %s %s carried X-Emby-Token", q.Method, q.Path)
+		}
+	}
+	for _, line := range []string{
+		"clientreport: jellyfin: GET /System/Info/Public: ok (status 200)\n",
+		"clientreport: jellyfin: GET /Library/VirtualFolders: ok (status 200)\n",
+		"clientreport: jellyfin: GET /Sessions: ok (status 200)\n",
+	} {
+		if !strings.Contains(output, line) {
+			t.Errorf("the output lacks %q:\n%s", line, output)
+		}
+	}
+}
+
+// With nothing playing, an answer that is not Jellyfin's product, and a key the server
+// refuses for the two requests that need it.
+func TestClientReport_JellyfinEdges(t *testing.T) {
+	routes := jellyfinRoutes()
+	routes["GET /Sessions"] = answer{status: 200, body: `[{"Id":"CANARY-idle","UserName":"CANARY-user"}]`}
+	routes["GET /System/Info/Public"] = answer{status: 200, body: `{"ServerName":"CANARY","Version":"4.8.10.0","ProductName":"CANARY Emby"}`}
+	jf := newService(t, routes)
+	l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+	code, output := l.run()
+	r := l.writtenClean(code, output)
+	if s := r.Jellyfin.Sessions; s.EveryPlayingSessionCarriesPath != nil || s.Count != 1 || s.SessionsPlaying != 0 {
+		t.Errorf("sessions = %+v, want one idle session and a null every_playing_session_carries_path", s)
+	}
+	if i := r.Jellyfin.Info; i.Product != "other" || i.Version != "4.8.10.0" {
+		t.Errorf("info = %+v, want product other", i)
+	}
+
+	routes = jellyfinRoutes()
+	routes["GET /Library/VirtualFolders"] = answer{status: 401, body: "CANARY"}
+	routes["GET /Sessions"] = answer{status: 401, body: "CANARY"}
+	jf = newService(t, routes)
+	l = newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+	code, output = l.run()
+	r = l.writtenClean(code, output)
+	boolPtr(t, "credential_accepted", r.CredentialAccepted, false)
+	if !r.Jellyfin.Info.OK || !strings.Contains(output, "check the api key") {
+		t.Errorf("a refused key: info %+v, output:\n%s", r.Jellyfin.Info, output)
+	}
+}
+
+func TestClientReport_JellyfinRefreshIsTheOneUpdateRescanSends(t *testing.T) {
+	t.Run("one directory below a library location", func(t *testing.T) {
+		jf := newService(t, jellyfinRoutes())
+		l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+		code, output := l.run("--refresh-dir", "/mnt/CANARY-holdfast/tv/CANARY Show/Season 01")
+		r := l.writtenClean(code, output)
+		w := jf.writes()
+		if len(w) != 1 || w[0].Method != http.MethodPost || w[0].Path != "/Library/Media/Updated" || w[0].Query != "" ||
+			w[0].Header.Get("Authorization") != `MediaBrowser Token="`+jfKey+`"` {
+			t.Fatalf("the write requests were %+v, want one POST /Library/Media/Updated", w)
+		}
+		var body struct {
+			Updates []map[string]string `json:"Updates"`
+		}
+		if err := json.Unmarshal([]byte(w[0].Body), &body); err != nil || len(body.Updates) != 1 ||
+			body.Updates[0]["Path"] != "/CANARY-jf/tv/CANARY Show/Season 01" || body.Updates[0]["UpdateType"] != "Modified" {
+			t.Fatalf("the update body was %s, want the one mapped directory", w[0].Body)
+		}
+		assertWrite(t, r.Jellyfin.Refresh, WriteReport{
+			Lookup:     Request{Request: "GET /Library/VirtualFolders", OK: true, Status: 200},
+			OwnerFound: true, Sent: true, Accepted: true,
+			Request: &Request{Request: "POST /Library/Media/Updated", OK: true, Status: 204},
+		})
+		if !strings.Contains(output, "clientreport: jellyfin: POST /Library/Media/Updated: ok (status 204)\n") {
+			t.Errorf("the output lacks the update line:\n%s", output)
+		}
+	})
+
+	t.Run("a library location itself, and a directory no library owns, send nothing", func(t *testing.T) {
+		for dir, owner := range map[string]bool{"/mnt/CANARY-holdfast/movies": true, "/mnt/CANARY-unmapped/music/CANARY Album": false} {
+			jf := newService(t, jellyfinRoutes())
+			l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+			code, output := l.run("--refresh-dir", dir)
+			r := l.writtenClean(code, output)
+			if w := jf.writes(); len(w) != 0 {
+				t.Fatalf("%s: still sent %+v", dir, w)
+			}
+			want := WriteReport{Lookup: Request{Request: "GET /Library/VirtualFolders", OK: true, Status: 200}, OwnerFound: owner}
+			if owner {
+				want.Request = &Request{Request: "POST /Library/Media/Updated", OK: true}
+			}
+			assertWrite(t, r.Jellyfin.Refresh, want)
+		}
+	})
+
+	t.Run("the update refused by the server", func(t *testing.T) {
+		routes := jellyfinRoutes()
+		routes["POST /Library/Media/Updated"] = answer{status: 403, body: "CANARY"}
+		jf := newService(t, routes)
+		l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+		code, output := l.run("--refresh-dir=/mnt/CANARY-holdfast/movies/CANARY Film")
+		r := l.writtenClean(code, output)
+		assertWrite(t, r.Jellyfin.Refresh, WriteReport{
+			Lookup:     Request{Request: "GET /Library/VirtualFolders", OK: true, Status: 200},
+			OwnerFound: true, Sent: true,
+			Request: &Request{Request: "POST /Library/Media/Updated", Status: 403, FailureClass: "unauthorized"},
+		})
+	})
+}
+
+func TestClientReport_VerifyHoldsAJellyfinReportToItsVocabulary(t *testing.T) {
+	jf := newService(t, jellyfinRoutes())
+	l := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+	if code, output := l.run("--refresh-dir", "/mnt/CANARY-holdfast/movies/CANARY Film"); code != exitWritten {
+		t.Fatalf("exit %d: %s", code, output)
+	}
+	report, _ := l.report()
+	if err := Verify(report); err != nil {
+		t.Fatalf("the jellyfin report does not pass: %v", err)
+	}
+	sub := func(old, new string) []byte {
+		if !bytes.Contains(report, []byte(old)) {
+			t.Fatalf("the report does not carry %s, so the tampering would test nothing:\n%s", old, report)
+		}
+		return bytes.Replace(report, []byte(old), []byte(new), 1)
+	}
+	for _, c := range []struct {
+		name   string
+		report []byte
+		want   string
+	}{
+		{"a product that is a server name", sub(`"product": "Jellyfin Server"`, `"product": "Living Room"`), "its product name"},
+		{"a collection type that is a library name", sub(`"collection_type": "movies"`, `"collection_type": "Home Films"`), "a collection type"},
+		{"a missing library list", sub(`"libraries": [`, `"libraries": null, "libraries_": [`), "a field is unknown"},
+		{"a version that is an address", sub(`"version": "12.4.0"`, `"version": "192.0.2.10"`), "the identity"},
+		{"a request that carries a path", sub(`"request": "POST /Library/Media/Updated"`, `"request": "POST /media/movies/Film"`), "a request is not one this build sends"},
+		{"a service that disagrees with its check", sub(`"service": "jellyfin"`, `"service": "plex"`), "do not agree"},
+		{"a jellyfin check under an arr service", sub(`"service": "jellyfin"`, `"service": "radarr"`), "do not agree"},
+	} {
+		err := Verify(c.report)
+		if c.want == "the identity" {
+			// A version-shaped address passes Verify (it has a version's shape); the identity
+			// scan is what refuses it when it is the configured host.
+			if err != nil {
+				t.Errorf("%s: Verify refused a version-shaped value: %v", c.name, err)
+			}
+			if identityScan(c.report, secret.NewValue(jfKey), "http://192.0.2.10:8096") == nil {
+				t.Errorf("%s: the identity scan passed the configured host", c.name)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want a refusal naming %q", c.name, err, c.want)
+		}
+	}
+}
+
 // Every way a service can fail is recorded as a class and a status, the report is still
 // written, and neither it nor the output carries an identity - including the error body the
 // service sent and the address a Go request error would quote.
@@ -508,6 +755,7 @@ func TestClientReport_FailureModesAreRecordedAsClassesWithoutIdentity(t *testing
 		{servicePlex, plexToken, []string{"GET /identity", "GET /library/sections/all", "GET /status/sessions"}},
 		{serviceSonarr, arrKey, []string{"GET /api/v3/system/status", "GET /api/v3/series"}},
 		{serviceRadarr, arrKey, []string{"GET /api/v3/system/status", "GET /api/v3/movie"}},
+		{serviceJellyfin, jfKey, []string{"GET /System/Info/Public", "GET /Library/VirtualFolders", "GET /Sessions"}},
 	}
 	for _, svc := range services {
 		for _, mode := range modes {
@@ -526,14 +774,23 @@ func TestClientReport_FailureModesAreRecordedAsClassesWithoutIdentity(t *testing
 				r := l.writtenClean(code, output)
 
 				var got []Request
-				if svc.kind == servicePlex {
+				switch svc.kind {
+				case serviceJellyfin:
+					j := r.Jellyfin
+					got = []Request{j.Info.Request, j.Libraries.Request, j.Sessions.Request}
+					if j.Info.Version != "" || j.Info.Product != "" || j.Libraries.Count != 0 || j.Libraries.LibrariesTheClientReads != 0 ||
+						j.Libraries.EveryLocationIsAbsolute || j.Libraries.ALibraryRootMapsIntoALibrary || j.Sessions.Count != 0 ||
+						j.Sessions.EveryPlayingSessionCarriesPath != nil {
+						t.Errorf("a failed check recorded facts: %+v", j)
+					}
+				case servicePlex:
 					got = []Request{r.Plex.Identity.Request, r.Plex.Sections.Request, r.Plex.Sessions.Request}
 					if r.Plex.Identity.Version != "" || r.Plex.Sections.Count != 0 || r.Plex.Sessions.Count != 0 ||
 						r.Plex.Sections.EveryLocationCarriesAPath || r.Plex.Sections.EverySectionKeyIsANumber ||
 						r.Plex.Sessions.EverySessionCarriesPartFile != nil {
 						t.Errorf("a failed check recorded facts: %+v", r.Plex)
 					}
-				} else {
+				default:
 					got = []Request{r.Arr.Status.Request, r.Arr.Library.Request}
 					if r.Arr.Status.Version != "" || r.Arr.Status.App != "" || r.Arr.Library.Count != 0 ||
 						r.Arr.Library.EveryItemHasIntegerIDAndPath || r.Arr.Library.ALibraryRootMapsOntoTheirPath {
@@ -586,11 +843,15 @@ func TestClientReport_APlexTokenWithoutTheAdminScopeIsRecordedAsRefused(t *testi
 
 func TestClientReport_WriteChecksOnlyRunWhenAsked(t *testing.T) {
 	t.Run("no flag, no write", func(t *testing.T) {
-		for kind, routes := range map[string]map[string]answer{servicePlex: plexRoutes(), serviceSonarr: sonarrRoutes(), serviceRadarr: radarrRoutes()} {
+		for kind, routes := range map[string]map[string]answer{servicePlex: plexRoutes(), serviceSonarr: sonarrRoutes(),
+			serviceRadarr: radarrRoutes(), serviceJellyfin: jellyfinRoutes()} {
 			fake := newService(t, routes)
 			cred := arrKey
-			if kind == servicePlex {
+			switch kind {
+			case servicePlex:
 				cred = plexToken
+			case serviceJellyfin:
+				cred = jfKey
 			}
 			l := newLab(t, kind, fake.srv.URL, cred)
 			code, output := l.run()
@@ -742,7 +1003,9 @@ func TestClientReport_WriteChecksOnlyRunWhenAsked(t *testing.T) {
 			args []string
 			want string
 		}{
-			{servicePlex, []string{"--rescan-dir", "/mnt/CANARY-holdfast/tv"}, "plex takes --refresh-dir"},
+			{servicePlex, []string{"--rescan-dir", "/mnt/CANARY-holdfast/tv"}, "plex and jellyfin take --refresh-dir"},
+			{serviceJellyfin, []string{"--rescan-dir", "/mnt/CANARY-holdfast/tv"}, "plex and jellyfin take --refresh-dir"},
+			{serviceJellyfin, []string{"--refresh-dir", "CANARY-relative/tv"}, "must be an absolute path"},
 			{serviceSonarr, []string{"--refresh-dir", "/mnt/CANARY-holdfast/tv"}, "sonarr and radarr take --rescan-dir"},
 			{serviceRadarr, []string{"--refresh-dir", "/mnt/CANARY-holdfast/tv"}, "sonarr and radarr take --rescan-dir"},
 			{servicePlex, []string{"--refresh-dir", "/mnt/CANARY-holdfast/tv", "--rescan-dir", "/mnt/CANARY-holdfast/tv"}, "cannot both be given"},
@@ -897,12 +1160,12 @@ func TestClientReport_VerifyRefusesAReportThatIsNotTheClosedStruct(t *testing.T)
 		report []byte
 		want   string
 	}{
-		{"an unknown field", sub(plex, `"schema": 1,`, `"schema": 1, "host": "nas.example.test",`), "a field is unknown"},
+		{"an unknown field", sub(plex, `"schema": 2,`, `"schema": 2, "host": "nas.example.test",`), "a field is unknown"},
 		{"a wrong type", sub(plex, `"count": 3`, `"count": "three"`), "a field is unknown or has the wrong type"},
 		{"a second document", append(append([]byte{}, plex...), plex...), "more than one JSON document"},
 		{"reformatted bytes", bytes.ReplaceAll(plex, []byte("  "), []byte("\t")), "not what this build writes"},
 		{"no trailing newline", bytes.TrimSuffix(plex, []byte("\n")), "not what this build writes"},
-		{"another schema", sub(plex, `"schema": 1`, `"schema": 2`), "its schema is not 1"},
+		{"another schema", sub(plex, `"schema": 2`, `"schema": 1`), "its schema is not 2"},
 		{"a date that is not one", sub(plex, `"date": "20`, `"date": "30-`), "its date"},
 		{"a date with a time", sub(plex, `"date": "`, `"date": "2026-10-02T00:00:00Z `), "its date"},
 		{"a holdfast version that is a host", sub(plex, `"version": "0.0.0-dev"`, `"version": "nas.example.test"`), "its holdfast version"},
@@ -911,7 +1174,8 @@ func TestClientReport_VerifyRefusesAReportThatIsNotTheClosedStruct(t *testing.T)
 		{"a section type that is a title", sub(plex, `"type": "movie"`, `"type": "Home Videos"`), "a section type"},
 		{"a missing section list", sub(plex, `"sections": [`, `"sections": null, "sections_": [`), "a field is unknown"},
 		{"a service that disagrees with its check", sub(plex, `"service": "plex"`, `"service": "sonarr"`), "do not agree"},
-		{"a service that is not one", sub(sonarr, `"service": "sonarr"`, `"service": "jellyfin"`), "do not agree"},
+		{"a service that is not one", sub(sonarr, `"service": "sonarr"`, `"service": "emby"`), "do not agree"},
+		{"a jellyfin service over an arr check", sub(sonarr, `"service": "sonarr"`, `"service": "jellyfin"`), "do not agree"},
 		{"an application name that is an instance name", sub(sonarr, `"app": "sonarr"`, `"app": "Living Room"`), "its application name"},
 		{"a command name that is not one", sub(sonarr, `"command_name": "RescanSeries"`, `"command_name": "DeleteSeries"`), "a command name or status"},
 		{"a command status that is not one", sub(sonarr, `"command_status": "queued"`, `"command_status": "see nas"`), "a command name or status"},
@@ -1043,8 +1307,8 @@ func TestClientReport_RefusesWithoutWritingAReport(t *testing.T) {
 			args []string
 			want string
 		}{
-			{[]string{"--service", "jellyfin", "--config", l.cfg, "--out", l.out}, "--service must be plex, sonarr or radarr"},
-			{[]string{"--config", l.cfg, "--out", l.out}, "--service must be plex, sonarr or radarr"},
+			{[]string{"--service", "emby", "--config", l.cfg, "--out", l.out}, "--service must be plex, jellyfin, sonarr or radarr"},
+			{[]string{"--config", l.cfg, "--out", l.out}, "--service must be plex, jellyfin, sonarr or radarr"},
 			{[]string{"--service", "sonarr", "--out", l.out}, "--config and --out are both required"},
 			{[]string{"--service", "sonarr", "--config", l.cfg}, "--config and --out are both required"},
 			{[]string{"--service", "sonarr", "--config", l.cfg, "--out", l.out, "stray"}, "unexpected argument"},
@@ -1271,6 +1535,23 @@ func TestClientReport_ScriptWritesARedactedReportAndNeverOverwritesOne(t *testin
 		t.Errorf("rescan = %+v", r.Arr.Rescan)
 	}
 
+	// The script takes jellyfin, and its write check, through the same tool.
+	jf := newService(t, jellyfinRoutes())
+	jl := newLab(t, serviceJellyfin, jf.srv.URL, jfKey)
+	code, output = script(t, root, "", "--service", "jellyfin", "--config", jl.cfg, "--out", jl.out, "--bin", bin,
+		"--refresh-dir", "/mnt/CANARY-holdfast/tv/CANARY Show")
+	if code != 0 || !strings.Contains(output, "a WRITE check was asked for") {
+		t.Fatalf("jellyfin: exit %d:\n%s", code, output)
+	}
+	jb, jr := jl.report()
+	jl.assertNoIdentity("the jellyfin report", string(jb))
+	if jr.Jellyfin == nil || jr.Jellyfin.Refresh == nil || !jr.Jellyfin.Refresh.Accepted || len(jf.writes()) != 1 {
+		t.Errorf("jellyfin report = %+v, writes %+v", jr.Jellyfin, jf.writes())
+	}
+	if code, output = script(t, root, "", "--verify", jl.out, "--bin", bin); code != 0 {
+		t.Errorf("--verify of a jellyfin report: exit %d\n%s", code, output)
+	}
+
 	// A failed check leaves no report and a non-zero exit.
 	tampered := filepath.Join(t.TempDir(), "tampered.json")
 	if err := os.WriteFile(tampered, bytes.Replace(b, []byte(`"app": "sonarr"`), []byte(`"app": "Living Room"`), 1), 0o600); err != nil {
@@ -1291,7 +1572,7 @@ func TestClientReport_ScriptWritesARedactedReportAndNeverOverwritesOne(t *testin
 		args []string
 		want string
 	}{
-		{[]string{"--service", "jellyfin", "--config", l.cfg}, "--service must be plex, sonarr or radarr"},
+		{[]string{"--service", "emby", "--config", l.cfg}, "--service must be plex, jellyfin, sonarr or radarr"},
 		{[]string{"--service", "plex"}, "--config is required"},
 		{[]string{"--service", "plex", "--config", filepath.Join(t.TempDir(), "absent.yaml")}, "no configuration at"},
 		{[]string{"--service", "plex", "--config", l.cfg, "--bin", bin, "--image", "holdfast:synthetic"}, "two different modes"},

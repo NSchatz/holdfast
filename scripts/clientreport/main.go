@@ -1,5 +1,5 @@
 // Command clientreport is the Go half of scripts/client-report.sh: the owner's live check of
-// their own Plex, Sonarr or Radarr, which writes a redacted report for them to commit under
+// their own Plex, Jellyfin, Sonarr or Radarr, which writes a redacted report for them to commit under
 // testdata/client-reports/ (brief T49, docs/client-reports.md).
 //
 // No goal, test or gate ever runs it against a real service: the tests here drive it against
@@ -42,13 +42,13 @@ const (
 	exitUsage   = 2 // the invocation was wrong
 )
 
-const usage = `clientreport - a redacted live check of the owner's own Plex, Sonarr or Radarr (T49)
+const usage = `clientreport - a redacted live check of the owner's own Plex, Jellyfin, Sonarr or Radarr (T49)
 
 Usage:
-  clientreport --service plex|sonarr|radarr --config CONFIG --out REPORT [write check]
+  clientreport --service plex|jellyfin|sonarr|radarr --config CONFIG --out REPORT [write check]
   clientreport --verify REPORT
 
-  --service KIND     the service to check: plex, sonarr or radarr
+  --service KIND     the service to check: plex, jellyfin, sonarr or radarr
   --config CONFIG    the holdfast configuration; the address, the credential reference and
                      the path map are read from it exactly as holdfast reads them
   --out REPORT       the report to write; an existing file is never overwritten
@@ -58,10 +58,11 @@ Usage:
   --verify REPORT    check that an existing report carries only what a report may carry
 
 The checks are read-only unless ONE write check is asked for by name:
-  --refresh-dir DIR  plex only: one partial refresh of that one directory
+  --refresh-dir DIR  plex: one partial refresh of that one directory; jellyfin: one
+                     POST /Library/Media/Updated naming that one directory
   --rescan-dir DIR   sonarr or radarr only: one RescanSeries or RescanMovie, by id, for the
                      series or movie that owns that directory
-DIR is a directory as holdfast sees it. Neither can refresh a whole section or library.
+DIR is a directory as holdfast sees it. None can refresh a whole section or library.
 
 Exit codes: 0 a report was written (read it: it may record failed requests), 1 no report
 was written, 2 the invocation was wrong. docs/client-reports.md is the reference.
@@ -118,9 +119,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch *service {
-	case servicePlex, serviceSonarr, serviceRadarr:
+	case servicePlex, serviceJellyfin, serviceSonarr, serviceRadarr:
 	default:
-		return fail(exitUsage, "--service must be plex, sonarr or radarr")
+		return fail(exitUsage, "--service must be plex, jellyfin, sonarr or radarr")
 	}
 	if *cfgPath == "" || *out == "" {
 		return fail(exitUsage, "--config and --out are both required")
@@ -173,6 +174,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case servicePlex:
 		report.Plex = checkPlex(ctx, mediaclient.NewPlex(target.URL, credential, target.PathMap), cfg.LibraryRoots, writeDir)
 		report.CredentialAccepted = accepted(report.Plex.Sections.Request, report.Plex.Sessions.Request)
+	case serviceJellyfin:
+		report.Jellyfin = checkJellyfin(ctx, mediaclient.NewJellyfin(target.URL, credential, target.PathMap), cfg.LibraryRoots, writeDir)
+		report.CredentialAccepted = accepted(report.Jellyfin.Libraries.Request, report.Jellyfin.Sessions.Request)
 	default:
 		arr := mediaclient.NewSonarr(target.URL, credential, target.PathMap)
 		if *service == serviceRadarr {
@@ -225,10 +229,10 @@ func writeCheckDir(service, refreshDir, rescanDir string) (string, error) {
 	switch {
 	case refreshDir != "" && rescanDir != "":
 		return "", errors.New("--refresh-dir and --rescan-dir cannot both be given")
-	case refreshDir != "" && service != servicePlex:
-		return "", errors.New("--refresh-dir is the plex write check; sonarr and radarr take --rescan-dir")
-	case rescanDir != "" && service == servicePlex:
-		return "", errors.New("--rescan-dir is the sonarr and radarr write check; plex takes --refresh-dir")
+	case refreshDir != "" && service != servicePlex && service != serviceJellyfin:
+		return "", errors.New("--refresh-dir is the plex and jellyfin write check; sonarr and radarr take --rescan-dir")
+	case rescanDir != "" && (service == servicePlex || service == serviceJellyfin):
+		return "", errors.New("--rescan-dir is the sonarr and radarr write check; plex and jellyfin take --refresh-dir")
 	case rescanDir != "":
 		dir = rescanDir
 	}
@@ -312,6 +316,51 @@ func checkPlex(ctx context.Context, plex *mediaclient.Plex, roots []string, writ
 	if writeDir != "" {
 		w := bounded(ctx, 2, func(ctx context.Context) mediaclient.WriteCheck { return plex.CheckRefresh(ctx, writeDir) })
 		out.Refresh = writeReport(reqPlexSections, reqPlexRefresh, w)
+	}
+	return out
+}
+
+func checkJellyfin(ctx context.Context, jf *mediaclient.Jellyfin, roots []string, writeDir string) *JellyfinReport {
+	out := &JellyfinReport{}
+
+	info := bounded(ctx, 1, jf.CheckInfo)
+	out.Info = JellyfinInfo{Request: request(reqJellyInfo, info.Probe), Version: info.Version, Product: info.Product}
+
+	lib := bounded(ctx, 1, func(ctx context.Context) mediaclient.JellyfinLibraries { return jf.CheckLibraries(ctx, roots) })
+	out.Libraries = JellyfinLibraries{
+		Request:                      request(reqJellyFolders, lib.Probe),
+		Count:                        len(lib.Libraries),
+		LibrariesTheClientReads:      lib.LibrariesTheClientReads,
+		Libraries:                    []JellyfinLibrary{},
+		EveryLocationIsAbsolute:      lib.OK(),
+		LibraryRootsInsideALocation:  lib.RootsInsideALocation,
+		LibraryRootsContainingOne:    lib.RootsContainingALocation,
+		ALibraryRootMapsIntoALibrary: lib.RootsInsideALocation > 0,
+	}
+	for _, l := range lib.Libraries {
+		out.Libraries.Libraries = append(out.Libraries.Libraries, JellyfinLibrary{
+			CollectionType: l.CollectionType, Locations: l.Locations, EveryLocationIsAbsolute: l.EveryLocationIsAbsolute,
+		})
+		out.Libraries.EveryLocationIsAbsolute = out.Libraries.EveryLocationIsAbsolute && l.EveryLocationIsAbsolute
+	}
+
+	ses := bounded(ctx, 1, jf.CheckSessions)
+	out.Sessions = JellyfinSessions{
+		Request:                 request(reqJellySession, ses.Probe),
+		Count:                   ses.Sessions,
+		SessionsTheClientReads:  ses.SessionsTheClientReads,
+		SessionsPlaying:         ses.SessionsPlaying,
+		SessionsPlayingWithPath: ses.SessionsPlayingWithPath,
+		SessionsTheHoldActsOn:   ses.SessionsTheHoldActsOn,
+	}
+	if ses.OK() && ses.SessionsPlaying > 0 {
+		every := ses.SessionsPlayingWithPath == ses.SessionsPlaying
+		out.Sessions.EveryPlayingSessionCarriesPath = &every
+	}
+
+	if writeDir != "" {
+		w := bounded(ctx, 2, func(ctx context.Context) mediaclient.WriteCheck { return jf.CheckRefresh(ctx, writeDir) })
+		out.Refresh = writeReport(reqJellyFolders, reqJellyUpdated, w)
 	}
 	return out
 }
@@ -459,6 +508,10 @@ func summarize(w io.Writer, r *Report) {
 		requests = append(requests, r.Arr.Status.Request, r.Arr.Library.Request)
 		writes = append(writes, r.Arr.Rescan)
 	}
+	if r.Jellyfin != nil {
+		requests = append(requests, r.Jellyfin.Info.Request, r.Jellyfin.Libraries.Request, r.Jellyfin.Sessions.Request)
+		writes = append(writes, r.Jellyfin.Refresh)
+	}
 	for _, wr := range writes {
 		if wr == nil {
 			continue
@@ -478,8 +531,11 @@ func summarize(w io.Writer, r *Report) {
 	}
 	if r.CredentialAccepted != nil && !*r.CredentialAccepted {
 		hint := "check the api key"
-		if r.Service == servicePlex {
+		switch r.Service {
+		case servicePlex:
 			hint = "Plex needs the server owner's token (the admin scope)"
+		case serviceJellyfin:
+			hint = "check the api key (Dashboard, API Keys)"
 		}
 		fmt.Fprintf(w, "clientreport: %s: the credential was refused: %s\n", r.Service, hint)
 	}
