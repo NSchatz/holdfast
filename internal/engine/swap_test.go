@@ -1382,6 +1382,24 @@ func TestRetainedName_MatchesOnlyWhatTheConstructionProduces(t *testing.T) {
 		"Show." + RetainedMarker + ".mkv",
 		"Show." + RetainedMarker + ".12.mkv",
 		"Show.S01E01.1080p." + RetainedMarker + ".mp4",
+		// The edges of the two character classes the matcher accepts, so a narrowed range
+		// cannot pass (swap.go allDigits `r < '0' || r > '9'` and isSimpleExt's
+		// `r >= 'a' && r <= 'z'`, `r >= 'A' && r <= 'Z'`, `r >= '0' && r <= '9'`,
+		// CONDITIONALS_BOUNDARY on each bound): a counter of 0 and 9, and an extension
+		// starting or ending on a, z, A, Z, 0 and 9. A retained replacement the matcher
+		// stops recognising is one the stale-temp sweep may delete.
+		"Show." + RetainedMarker + ".10.avi",
+		"Show." + RetainedMarker + ".9.avi",
+		"Show." + RetainedMarker + ".mkz",
+		"Show." + RetainedMarker + ".AVI",
+		"Show." + RetainedMarker + ".MKZ",
+		"Show." + RetainedMarker + ".m2t0",
+		"Show." + RetainedMarker + ".m2t9",
+	}
+	// Every name the construction can produce at all: n runs to maxPathCandidates, which
+	// is the first counter whose decimal form carries a 0 (10) and a 9 (9, 19, ...).
+	for n := 0; n < maxPathCandidates; n++ {
+		held = append(held, filepath.Base(retainedReplacementPath("/lib/tv", "Show", "mkv", n)))
 	}
 	for _, base := range held {
 		if !IsRetainedReplacementName(base) {
@@ -1394,6 +1412,17 @@ func TestRetainedName_MatchesOnlyWhatTheConstructionProduces(t *testing.T) {
 		".Show.mkv",
 		"Show." + TempMarker + ".mkv", // a work-in-progress temp is NOT a replacement
 		RetainedMarker + ".mkv",       // no stem
+		// No stem, with the infix at index 0 (swap.go splitConstruction `i <= 0`,
+		// CONDITIONALS_BOUNDARY): the form above never finds the infix at all.
+		"." + RetainedMarker + ".mkv",
+		// One character past each end of each accepted class.
+		"Show." + RetainedMarker + ".mk`",
+		"Show." + RetainedMarker + ".mk{",
+		"Show." + RetainedMarker + ".MK@",
+		"Show." + RetainedMarker + ".MK[",
+		"Show." + RetainedMarker + ".mk:",
+		"Show." + RetainedMarker + ".1:.mkv",
+		"Show." + RetainedMarker + ".1/.mkv",
 		"Show." + RetainedMarker + ".mkv.part",
 		"Show." + RetainedMarker + ".x1.mkv",
 		"Show." + RetainedMarker + ".",

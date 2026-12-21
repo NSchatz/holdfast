@@ -233,3 +233,75 @@ func TestUndo_AnUnreadableRetainedOriginalKeepsItsRecord(t *testing.T) {
 		})
 	}
 }
+
+// TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSooner pins the
+// one comparison that decides when a retained original is deleted (undo.go, ReleaseExpired:
+// `if r.ExpiresAt > nowUnix { continue }`). It kills, by name:
+//
+//   - CONDITIONALS_BOUNDARY there (`>` to `>=`): a retention whose expiry second IS the
+//     clock's second is released, not held a further pass;
+//   - CONDITIONALS_NEGATION there (`>` to `<=`): a retention one second short of its expiry
+//     is KEPT, file and record - releasing it early is the deletion the window exists to
+//     prevent, and nothing after a release can bring the original back.
+//
+// Both rows are expired and unexpired in ONE pass, so a pass that releases everything or
+// nothing fails as well. The clock sits at .999999999 of its second: ReleaseExpired compares
+// whole unix seconds, and a fractional second must not round the open window shut.
+func TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSooner(t *testing.T) {
+	f := newUnrootedFixture(t)
+	f.clockNow = time.Unix(1_800_000_000, 999_999_999)
+	now := f.clockNow.Unix()
+
+	mk := func(name string, expiresAt int64) store.Retained {
+		t.Helper()
+		src := filepath.Join(f.newRoot, name)
+		r := store.Retained{
+			SourcePath: src, SwappedPath: src,
+			RetainedPath:       retainedPathFor(src, "10-1700000000"),
+			SourceBytes:        10,
+			SwappedFingerprint: "4:1700000001",
+			RetainedAt:         now - 3600,
+			ExpiresAt:          expiresAt,
+		}
+		if err := os.MkdirAll(filepath.Dir(r.RetainedPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.RetainedPath, []byte("original!!"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, []byte("swap"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.Retain(context.Background(), r); err != nil {
+			t.Fatalf("Retain: %v", err)
+		}
+		return r
+	}
+	open := mk("open.mkv", now+1) // one second of window left
+	due := mk("due.mkv", now)     // expires this very second
+
+	rep := f.u.ReleaseExpired(context.Background())
+
+	if _, err := os.Stat(open.RetainedPath); err != nil {
+		t.Fatalf("a retained original one second short of its expiry was deleted (%v): the window closed early", err)
+	}
+	if !f.kept(t, open.SourcePath) {
+		t.Fatal("the record of a retention one second short of its expiry was dropped")
+	}
+	if _, err := os.Stat(due.RetainedPath); !notThere(err) {
+		t.Errorf("a retained original whose expiry second has come is still on disk (stat: %v)", err)
+	}
+	if f.kept(t, due.SourcePath) {
+		t.Error("the record of a retention whose expiry second has come was kept")
+	}
+	if rep.Released != 1 || rep.BytesReturned != 10 || rep.Unrestorable != 0 || rep.Unrooted != 0 {
+		t.Errorf("report = %+v, want exactly the one due retention released, 10 bytes returned", rep)
+	}
+
+	// The next second, the open one is due too: the boundary moves with the clock, and
+	// the retention kept above was kept by its expiry, not by anything else about it.
+	f.clockNow = f.clockNow.Add(time.Nanosecond)
+	if rep := f.u.ReleaseExpired(context.Background()); rep.Released != 1 || f.kept(t, open.SourcePath) {
+		t.Errorf("one second later the open retention was not released: %+v, record kept %v", rep, f.kept(t, open.SourcePath))
+	}
+}

@@ -197,6 +197,18 @@ func TestTempConstructionName_MatchesOnlyWhatTheConstructionProduces(t *testing.
 		"Show." + TempMarker + ".mkv",
 		"Show." + TempMarker + ".12.mkv",
 		"Show.S01E01.1080p." + TempMarker + ".mp4",
+		// The edges of the character classes, as TestRetainedName_ pins them for the other
+		// construction (swap.go allDigits and isSimpleExt, CONDITIONALS_BOUNDARY on each
+		// bound), with and without the working suffix.
+		"Show." + TempMarker + ".10.avi",
+		"Show." + TempMarker + ".9.mkz" + TempSuffix,
+		"Show." + TempMarker + ".AVI",
+		"Show." + TempMarker + ".MKZ" + TempSuffix,
+		"Show." + TempMarker + ".m2t0",
+		"Show." + TempMarker + ".m2t9" + TempSuffix,
+	}
+	for n := 0; n < maxPathCandidates; n++ {
+		held = append(held, filepath.Base(tempPath("/lib/tv", "Show", "mkv", n)))
 	}
 	for _, base := range held {
 		if !IsTempConstructionName(base) {
@@ -209,6 +221,17 @@ func TestTempConstructionName_MatchesOnlyWhatTheConstructionProduces(t *testing.
 		".Show.mkv",
 		"Show." + RetainedMarker + ".mkv", // the OTHER construction, matched by the other matcher
 		TempMarker + ".mkv",               // no stem
+		// No stem with the infix at index 0 (swap.go splitConstruction `i <= 0`,
+		// CONDITIONALS_BOUNDARY). A name this matcher accepts is one the stale-temp sweep
+		// may delete, so a hidden file of this shape must never match.
+		"." + TempMarker + ".mkv",
+		"." + TempMarker + ".mkv" + TempSuffix,
+		"Show." + TempMarker + ".mk`",
+		"Show." + TempMarker + ".mk{",
+		"Show." + TempMarker + ".MK@",
+		"Show." + TempMarker + ".MK[",
+		"Show." + TempMarker + ".mk:",
+		"Show." + TempMarker + ".1:.mkv",
 		"Show." + TempMarker + ".mkv.part",
 		"Show." + TempMarker + ".x1.mkv",
 		"Show." + TempMarker + ".",
