@@ -51,6 +51,10 @@ type StreamPlan struct {
 	// audioFallback records that applying the audio selection would have left the output
 	// with NO audio at all, so every audio stream was carried forward instead.
 	audioFallback bool
+
+	// defaultAudioLanguage is the root's default_audio_language in canonical form, "" where
+	// it is unset (DefaultDispositionArgs).
+	defaultAudioLanguage string
 }
 
 // SelectionNotAppliedNoAudio is the stable token a row records when the audio selection
@@ -90,6 +94,8 @@ func DeriveStreamPlan(streams []probe.Stream, prof config.Profile, sourceVideoCo
 		id:               planID.Add(1),
 		remuxOnly:        prof.RemuxOnlyEnabled(),
 		sourceVideoCodec: sourceVideoCodec,
+
+		defaultAudioLanguage: prof.DefaultAudioLanguageCode(),
 	}
 	audio := languageSet(prof.AudioLanguageCodes())
 	subs := languageSet(prof.SubtitleLanguageCodes())
@@ -267,74 +273,115 @@ func (p *StreamPlan) MapArgs() []string {
 	return args
 }
 
-// DefaultDispositionArgs hands the `default` disposition on when this plan DROPS the track
-// that carried it, so a selection never leaves a type with no default track and a player
-// choosing at random (docs/profiles.md#stream-selection).
+// DefaultDispositionArgs is the `default` disposition this plan decides, written on the
+// command line: the root's default_audio_language where a kept track can carry it, and
+// otherwise the default track handed on where this plan DROPS the one that carried it, so a
+// selection never leaves a type with no default track and a player choosing at random
+// (docs/profiles.md#stream-selection). transformedInPlace names the source indexes of the
+// carried tracks the audio plan re-encodes in their own place.
 //
-// For audio and then subtitles: when a dropped stream of the type carried `default` and no
-// intended stream of it does, the first intended stream of the type in output order that is
-// not commentary takes `+default`, preferring one the encode copies over one transformedInPlace
-// names (the source indexes of the carried tracks the audio plan re-encodes in their own
-// place). `+` adds the flag to the dispositions the stream already copies from the source,
-// so nothing else it carries is cleared. Nothing is written when the source's default survives,
-// when the source had none, or when every kept stream of the type is commentary: a commentary
-// track is never made the default one. An added track (a kept original's re-encode, a downmix)
-// is not an intended stream, so it is never chosen either.
+// default_audio_language: where it is set and an intended audio stream in that language is
+// neither commentary nor in transformedInPlace, the first such stream in output order takes
+// `+default` and every other intended audio stream that carries `default` takes `-default`
+// (`+` and `-` touch that one flag and nothing else the stream carries). Where no kept stream
+// qualifies, audio is decided as if the key were unset.
+//
+// The hand-on, for audio (unless the language decided it) and then subtitles: when a
+// dropped stream of the type carried `default` and no intended stream of it does, the first
+// intended stream of the type in output order that is not commentary takes `+default`,
+// preferring one the encode copies over one transformedInPlace names. Nothing is written
+// when the source's default survives, when the source had none, or when every kept stream
+// of the type is commentary: a commentary track is never made the default one. An added
+// track (a kept original's re-encode, a downmix) is not an intended stream, so it is never
+// chosen either.
 //
 // The flag is spelled out rather than left to ffmpeg: the pinned ffmpeg marks a default only
 // where a type has two or more output streams, none default, and the command line sets no
 // disposition at all, and its Matroska muxer passes the flag through as it is. A plan that
-// drops nothing writes nothing, so its command line is the one it always was.
+// drops nothing and sets no default language writes nothing here.
 func (p *StreamPlan) DefaultDispositionArgs(transformedInPlace map[int]bool) []string {
-	if p == nil || len(p.dropped) == 0 {
+	if p == nil {
+		return nil
+	}
+	args := p.languageDefaultArgs(transformedInPlace)
+	if args == nil {
+		args = p.handOnArgs(probe.TypeAudio, "a", transformedInPlace)
+	}
+	return append(args, p.handOnArgs(probe.TypeSubtitle, "s", transformedInPlace)...)
+}
+
+// languageDefaultArgs is default_audio_language's half of DefaultDispositionArgs, nil where
+// the key is unset or no kept audio stream qualifies.
+func (p *StreamPlan) languageDefaultArgs(transformedInPlace map[int]bool) []string {
+	if p.defaultAudioLanguage == "" {
+		return nil
+	}
+	var kept []probe.Stream
+	pick := -1
+	for _, s := range p.intended {
+		if s.Type != probe.TypeAudio {
+			continue
+		}
+		if pick < 0 && s.Language == p.defaultAudioLanguage && !s.Commentary && !transformedInPlace[s.Index] {
+			pick = len(kept)
+		}
+		kept = append(kept, s)
+	}
+	if pick < 0 {
 		return nil
 	}
 	var args []string
-	for _, kind := range []struct{ typ, spec string }{
-		{probe.TypeAudio, "a"},
-		{probe.TypeSubtitle, "s"},
-	} {
-		droppedDefault := false
-		for _, s := range p.dropped {
-			if s.Type == kind.typ && s.Default {
-				droppedDefault = true
+	for i, s := range kept {
+		switch {
+		case i == pick:
+			args = append(args, "-disposition:a:"+strconv.Itoa(i), "+default")
+		case s.Default:
+			args = append(args, "-disposition:a:"+strconv.Itoa(i), "-default")
+		}
+	}
+	return args
+}
+
+// handOnArgs is the hand-on half of DefaultDispositionArgs for one type, spec its stream
+// specifier letter.
+func (p *StreamPlan) handOnArgs(typ, spec string, transformedInPlace map[int]bool) []string {
+	droppedDefault := false
+	for _, s := range p.dropped {
+		if s.Type == typ && s.Default {
+			droppedDefault = true
+		}
+	}
+	if !droppedDefault {
+		return nil
+	}
+	var kept []probe.Stream
+	for _, s := range p.intended {
+		if s.Type == typ {
+			if s.Default {
+				return nil
 			}
+			kept = append(kept, s)
 		}
-		if !droppedDefault {
-			continue
+	}
+	pick := -1
+	for i, s := range kept {
+		if !s.Commentary && !transformedInPlace[s.Index] {
+			pick = i
+			break
 		}
-		var kept []probe.Stream
-		keptDefault := false
-		for _, s := range p.intended {
-			if s.Type == kind.typ {
-				kept = append(kept, s)
-				keptDefault = keptDefault || s.Default
-			}
-		}
-		if keptDefault {
-			continue
-		}
-		pick := -1
+	}
+	if pick < 0 {
 		for i, s := range kept {
-			if !s.Commentary && !transformedInPlace[s.Index] {
+			if !s.Commentary {
 				pick = i
 				break
 			}
 		}
-		if pick < 0 {
-			for i, s := range kept {
-				if !s.Commentary {
-					pick = i
-					break
-				}
-			}
-		}
-		if pick < 0 {
-			continue
-		}
-		args = append(args, "-disposition:"+kind.spec+":"+strconv.Itoa(pick), "+default")
 	}
-	return args
+	if pick < 0 {
+		return nil
+	}
+	return []string{"-disposition:" + spec + ":" + strconv.Itoa(pick), "+default"}
 }
 
 // NoInferredDefaultArgs keeps the pinned ffmpeg from marking a default track the source

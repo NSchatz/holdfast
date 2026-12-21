@@ -32,6 +32,11 @@ const (
 	keepCommentaryKey    = "keep_commentary"
 	remuxOnlyKey         = "remux_only"
 
+	// defaultAudioLanguageKey names the language whose first kept audio track is made the
+	// default one. It is not one of the four selection keys: it selects nothing, and decides
+	// only which kept track a player picks first (DefaultAudioLanguageCode).
+	defaultAudioLanguageKey = "default_audio_language"
+
 	// encoderKey is spelled here because the per-layer mutual exclusion below names it,
 	// and a refusal that named a key by a literal could go on naming one that had been
 	// renamed.
@@ -100,6 +105,36 @@ func (p Profile) AudioLanguageCodes() []string { return canonicalLanguages(p.Aud
 // SubtitleLanguageCodes is the subtitle half of AudioLanguageCodes.
 func (p Profile) SubtitleLanguageCodes() []string { return canonicalLanguages(p.SubtitleLanguages) }
 
+// DefaultAudioLanguageCode is this profile's default_audio_language in its canonical form
+// (lowercased, trimmed), the form a stream's language tag is compared in; "" where the key
+// is unset, which makes no language the default one.
+func (p Profile) DefaultAudioLanguageCode() string {
+	return strings.ToLower(strings.TrimSpace(p.DefaultAudioLanguage))
+}
+
+// renderDefaultAudioLanguage is default_audio_language as `validate` prints it and the digest
+// reads it: canonical, so `ENG` and `eng` are one value, and the `none` token where unset.
+func renderDefaultAudioLanguage(v string) string {
+	if c := strings.ToLower(strings.TrimSpace(v)); c != "" {
+		return c
+	}
+	return noLanguages
+}
+
+// LanguageCodeError refuses a configured value that is not a language code, naming the key
+// it was written under and the value as written.
+type LanguageCodeError struct {
+	// Key is the configuration key the value was written under.
+	Key string
+	// Value is the value as written.
+	Value string
+}
+
+func (e *LanguageCodeError) Error() string {
+	return fmt.Sprintf("%s %q is not a language code: it must be three alphabetic characters (an ISO "+
+		"639-2 code, e.g. eng, jpn, fre), compared case-insensitively", e.Key, e.Value)
+}
+
 // CommentaryKept reports whether container-marked commentary streams are carried forward
 // under this root, defaulting to TRUE when unset. Dropping a commentary track is a choice
 // and never a side effect of a language filter.
@@ -148,6 +183,11 @@ func (p Profile) validateSelection() error {
 					"code und - is KEPT whatever this list says", k.key, code)
 			}
 		}
+	}
+	// default_audio_language is one code in the same form. Unset ("") is the default; a value
+	// of whitespace alone is written, and is not a code.
+	if p.DefaultAudioLanguage != "" && !validLanguageCode(p.DefaultAudioLanguage) {
+		return &LanguageCodeError{Key: defaultAudioLanguageKey, Value: p.DefaultAudioLanguage}
 	}
 	return nil
 }

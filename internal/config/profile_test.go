@@ -90,6 +90,7 @@ audio_languages: [eng, jpn]
 subtitle_languages: [eng]
 keep_commentary: false
 remux_only: false
+default_audio_language: jpn
 deinterlace: off
 max_height: 1080
 downscale_acknowledged: true
@@ -127,41 +128,42 @@ max_load: 1.5
 	yes := true
 	eight := 8
 	want := Profile{
-		Encoder:           "cpu",
-		CRF:               18,
-		Preset:            "medium",
-		PixelFormat:       "yuv420p10le",
-		ContainerExt:      "mkv",
-		MinBitrateKbps:    1200,
-		MinSavingsPercent: 5,
-		SkipHardlinked:    &no,
-		VmafEnable:        &yes,
-		MinVmaf:           93,
-		VmafMinPool:       55,
-		VmafMinChroma:     28,
-		VmafSubsample:     2,
-		VmafModel:         "version=vmaf_v0.6.1",
-		AudioLanguages:    []string{"eng", "jpn"},
-		SubtitleLanguages: []string{"eng"},
-		KeepCommentary:    &no,
-		RemuxOnly:         &no,
-		MaxHeight:         1080,
-		DownscaleAck:      &yes,
-		AudioReencode:     "on",
-		AudioCodec:        "eac3",
-		AudioMonoKbps:     96,
-		AudioStereoKbps:   224,
-		Audio51Kbps:       768,
-		KeepOriginalAudio: &yes,
-		AudioDownmix:      "stereo",
-		AudioLoudness:     "ebu_r128",
-		HWFallback:        "software",
-		HWDecode:          "hardware",
-		KeepBitDepth:      &no,
-		SubtitleSidecars:  "text",
-		Crop:              "auto",
-		DolbyVisionP7:     "convert",
-		X265OpenGOP:       &no,
+		Encoder:              "cpu",
+		CRF:                  18,
+		Preset:               "medium",
+		PixelFormat:          "yuv420p10le",
+		ContainerExt:         "mkv",
+		MinBitrateKbps:       1200,
+		MinSavingsPercent:    5,
+		SkipHardlinked:       &no,
+		VmafEnable:           &yes,
+		MinVmaf:              93,
+		VmafMinPool:          55,
+		VmafMinChroma:        28,
+		VmafSubsample:        2,
+		VmafModel:            "version=vmaf_v0.6.1",
+		AudioLanguages:       []string{"eng", "jpn"},
+		SubtitleLanguages:    []string{"eng"},
+		KeepCommentary:       &no,
+		RemuxOnly:            &no,
+		DefaultAudioLanguage: "jpn",
+		MaxHeight:            1080,
+		DownscaleAck:         &yes,
+		AudioReencode:        "on",
+		AudioCodec:           "eac3",
+		AudioMonoKbps:        96,
+		AudioStereoKbps:      224,
+		Audio51Kbps:          768,
+		KeepOriginalAudio:    &yes,
+		AudioDownmix:         "stereo",
+		AudioLoudness:        "ebu_r128",
+		HWFallback:           "software",
+		HWDecode:             "hardware",
+		KeepBitDepth:         &no,
+		SubtitleSidecars:     "text",
+		Crop:                 "auto",
+		DolbyVisionP7:        "convert",
+		X265OpenGOP:          &no,
 
 		PlayabilityColdStarts: &eight,
 		PlayabilitySegments:   &no,
@@ -396,6 +398,10 @@ func TestProfileKnobSetIsClosedAndSingleSourced(t *testing.T) {
 		// streams survive - so they are knobs and the digest covers them, unlike the path
 		// filters below, which decide whether a file is looked at at all.
 		"audio_languages", "subtitle_languages", "keep_commentary", "remux_only",
+		// The language whose first kept audio track is made the default one. It decides which
+		// track a replacement marks default, so it is a knob; digested only where set, so a
+		// root that does not set it digests as it always did.
+		"default_audio_language",
 		// The deinterlace knob. It decides what is done to a file in the strongest sense
 		// this configuration has - the replacement is no longer the same content as the
 		// source - so it is a knob and the digest covers it, conditionally: see Digest.

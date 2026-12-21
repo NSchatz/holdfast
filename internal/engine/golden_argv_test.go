@@ -985,12 +985,22 @@ func engineArgvCases() []engineArgvCase {
 		root: "audio_languages: [eng]\nsubtitle_languages: [eng]"})
 	add(engineArgvCase{name: "streams/default-kept/audio-jpn", source: "default-jpn.mkv",
 		root: "audio_languages: [jpn]"})
+	// default_audio_language: the default audio moves to the first English track; a language
+	// no track is in writes what the unset key writes (nothing, the source's default kept).
+	add(engineArgvCase{name: "streams/default-audio-language/eng", source: "default-jpn.mkv",
+		root: "default_audio_language: eng"})
+	add(engineArgvCase{name: "streams/default-audio-language/top-level", source: "default-jpn.mkv",
+		top: "default_audio_language: eng"})
+	add(engineArgvCase{name: "streams/default-audio-language/none-kept", source: "default-jpn.mkv",
+		root: "default_audio_language: ger"})
 	add(engineArgvCase{name: "streams/mov-text", source: "subs.mp4"})
 	add(engineArgvCase{name: "streams/mov-text/into-mkv", source: "subs.mp4", root: "container_ext: mkv"})
 	add(engineArgvCase{name: "remux-only", root: "remux_only: true", core: true})
 	add(engineArgvCase{name: "remux-only/audio-eng", source: "streams.mkv", root: "remux_only: true\naudio_languages: [eng]"})
 	add(engineArgvCase{name: "remux-only/default-dropped/audio-eng", source: "default-jpn.mkv",
 		root: "remux_only: true\naudio_languages: [eng]"})
+	add(engineArgvCase{name: "remux-only/default-audio-language/eng", source: "default-jpn.mkv",
+		root: "remux_only: true\ndefault_audio_language: eng"})
 	add(engineArgvCase{name: "remux-only/pictures-font", source: "pictures-font.mkv", root: "remux_only: true"})
 
 	// Attached pictures.

@@ -731,8 +731,27 @@ the type is commentary none is marked. The flag is written on the encode's comma
 (`-disposition:a:N +default`, which adds it to whatever else the track carries) rather than
 left to ffmpeg: the pinned ffmpeg infers a default only for a type with two or more output
 streams and only on a command line that sets no disposition at all, and its Matroska muxer
-writes the flag through as it is. This is the whole of the rule: there is no key choosing
-which language is the default.
+writes the flag through as it is.
+
+**`default_audio_language` chooses the default audio track by language.**
+
+```yaml
+default_audio_language: eng    # unset (the default): no language is preferred
+```
+
+Where it is set and a kept audio track in that language is neither commentary nor
+re-encoded in its own place by [`audio_reencode`](#audio), the first such track is marked
+default (`-disposition:a:N +default`) and every other kept audio track that carries the flag
+loses it (`-disposition:a:N -default`); `+` and `-` touch that one flag and nothing else a
+track carries. An added track (a downmix, a kept original's re-encode) is never the default.
+Where no kept track qualifies (none is in the language, the selection dropped it, or it is
+commentary or re-encoded), audio is decided exactly as if the key were unset, by the rule
+above. Subtitles are never decided by it. The code is one ISO-639-2 code in the form a
+language list takes (three letters, compared case-insensitively; `english` and `en` are
+refused at startup, naming the key). It may be written at the top level and inside a
+`library_roots` entry, where the entry's value replaces the inherited one, and it is a profile
+knob: setting it moves the root's digest, and leaving it unset moves nothing, so a
+configuration that does not name it builds exactly the command line it always built.
 
 **Otherwise every track keeps the `default` flag the source gave it**, and ffmpeg is not
 allowed to add one. Left to itself, the pinned ffmpeg marks the first track of a type as the

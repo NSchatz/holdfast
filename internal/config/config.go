@@ -79,7 +79,7 @@ var knownKeys = map[string]bool{
 	workerModeKey: true, workerInsecureHTTPKey: true, workerTLSCAKey: true,
 	serverTLSCertKey: true, serverTLSKeyKey: true,
 	excludePathsKey: true, includePathsKey: true,
-	audioLanguagesKey: true, subtitleLanguagesKey: true,
+	audioLanguagesKey: true, subtitleLanguagesKey: true, defaultAudioLanguageKey: true,
 	keepCommentaryKey: true, remuxOnlyKey: true, subtitleSidecarsKey: true, cropKey: true, dolbyVisionP7Key: true,
 	audioReencodeKey: true, audioCodecKey: true, audioMonoKbpsKey: true, audioStereoKbpsKey: true,
 	audio51KbpsKey: true, audio71KbpsKey: true, keepOriginalAudioKey: true, audioDownmixKey: true,
@@ -213,6 +213,8 @@ func defaultLayer() map[string]any {
 		subtitleLanguagesKey: []string{},
 		keepCommentaryKey:    true,
 		remuxOnlyKey:         false,
+		// No language is made the default one: every kept track keeps the source's flag.
+		defaultAudioLanguageKey: "",
 		// Deinterlacing is OFF, which is what this tool has always done: an interlaced
 		// source is skipped rather than converted. A knob in profileKnobs is seeded from the
 		// top-level value of the same key, so it needs an entry here or a root would inherit
@@ -346,6 +348,15 @@ type Config struct {
 	SubtitleLanguages []string `yaml:"subtitle_languages"`
 	KeepCommentary    *bool    `yaml:"keep_commentary"`
 	RemuxOnly         *bool    `yaml:"remux_only"`
+
+	// DefaultAudioLanguage is an ISO-639-2 code, in the form AudioLanguages accepts. Where
+	// it is set and a kept audio track in that language is neither commentary nor
+	// transformed, the first such track is made the default audio track and every other kept
+	// audio track loses the flag. Where no kept track qualifies, or the key is unset (the
+	// default), the default audio track is what it would have been without it. It may be
+	// written inside a `library_roots` entry, where it replaces the inherited value, and it
+	// is a profile knob, digested only where set. See selection.go.
+	DefaultAudioLanguage string `yaml:"default_audio_language"`
 
 	// Deinterlace names the filter an INTERLACED source is deinterlaced with, and `off`
 	// (the default) means interlaced sources keep being skipped exactly as they always were.
@@ -1232,43 +1243,44 @@ func pixelFormatAuto(format string) bool {
 // a zero.
 func (c *Config) TopLevelProfile() Profile {
 	return Profile{
-		Encoder:           c.Encoder,
-		CRF:               c.CRF,
-		Preset:            c.Preset,
-		PixelFormat:       c.PixelFormat,
-		ContainerExt:      c.ContainerExt,
-		MinBitrateKbps:    c.MinBitrateKbps,
-		MinSavingsPercent: c.MinSavingsPercent,
-		SkipHardlinked:    c.SkipHardlinked,
-		VmafEnable:        c.VmafEnable,
-		MinVmaf:           c.MinVmaf,
-		VmafMinPool:       c.VmafMinPool,
-		VmafMinChroma:     c.VmafMinChroma,
-		VmafSubsample:     c.VmafSubsample,
-		VmafModel:         c.VmafModel,
-		AudioLanguages:    c.AudioLanguages,
-		SubtitleLanguages: c.SubtitleLanguages,
-		KeepCommentary:    c.KeepCommentary,
-		RemuxOnly:         c.RemuxOnly,
-		Deinterlace:       c.Deinterlace,
-		MaxHeight:         c.MaxHeight,
-		DownscaleAck:      c.DownscaleAck,
-		HWFallback:        c.HWFallback,
-		HWDecode:          c.HWDecode,
-		KeepBitDepth:      c.KeepBitDepth,
-		AudioReencode:     c.AudioReencode,
-		AudioCodec:        c.AudioCodec,
-		AudioMonoKbps:     c.AudioMonoKbps,
-		AudioStereoKbps:   c.AudioStereoKbps,
-		Audio51Kbps:       c.Audio51Kbps,
-		Audio71Kbps:       c.Audio71Kbps,
-		KeepOriginalAudio: c.KeepOriginalAudio,
-		AudioDownmix:      c.AudioDownmix,
-		AudioLoudness:     c.AudioLoudness,
-		SubtitleSidecars:  c.SubtitleSidecars,
-		Crop:              c.Crop,
-		DolbyVisionP7:     c.DolbyVisionP7,
-		X265OpenGOP:       c.X265OpenGOP,
+		Encoder:              c.Encoder,
+		CRF:                  c.CRF,
+		Preset:               c.Preset,
+		PixelFormat:          c.PixelFormat,
+		ContainerExt:         c.ContainerExt,
+		MinBitrateKbps:       c.MinBitrateKbps,
+		MinSavingsPercent:    c.MinSavingsPercent,
+		SkipHardlinked:       c.SkipHardlinked,
+		VmafEnable:           c.VmafEnable,
+		MinVmaf:              c.MinVmaf,
+		VmafMinPool:          c.VmafMinPool,
+		VmafMinChroma:        c.VmafMinChroma,
+		VmafSubsample:        c.VmafSubsample,
+		VmafModel:            c.VmafModel,
+		AudioLanguages:       c.AudioLanguages,
+		SubtitleLanguages:    c.SubtitleLanguages,
+		KeepCommentary:       c.KeepCommentary,
+		RemuxOnly:            c.RemuxOnly,
+		DefaultAudioLanguage: c.DefaultAudioLanguage,
+		Deinterlace:          c.Deinterlace,
+		MaxHeight:            c.MaxHeight,
+		DownscaleAck:         c.DownscaleAck,
+		HWFallback:           c.HWFallback,
+		HWDecode:             c.HWDecode,
+		KeepBitDepth:         c.KeepBitDepth,
+		AudioReencode:        c.AudioReencode,
+		AudioCodec:           c.AudioCodec,
+		AudioMonoKbps:        c.AudioMonoKbps,
+		AudioStereoKbps:      c.AudioStereoKbps,
+		Audio51Kbps:          c.Audio51Kbps,
+		Audio71Kbps:          c.Audio71Kbps,
+		KeepOriginalAudio:    c.KeepOriginalAudio,
+		AudioDownmix:         c.AudioDownmix,
+		AudioLoudness:        c.AudioLoudness,
+		SubtitleSidecars:     c.SubtitleSidecars,
+		Crop:                 c.Crop,
+		DolbyVisionP7:        c.DolbyVisionP7,
+		X265OpenGOP:          c.X265OpenGOP,
 
 		PlayabilityColdStarts: c.PlayabilityColdStarts,
 		PlayabilitySegments:   c.PlayabilitySegments,

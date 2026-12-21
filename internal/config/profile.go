@@ -81,6 +81,10 @@ var profileKnobs = []string{
 	"vmaf_enable", "min_vmaf", "vmaf_min_pool", "vmaf_min_chroma",
 	"vmaf_subsample", "vmaf_model",
 	audioLanguagesKey, subtitleLanguagesKey, keepCommentaryKey, remuxOnlyKey,
+	// The language whose first kept audio track is made the default one, on the deinterlace
+	// knob's terms: it contributes to the digest only where it is set, so a root that does
+	// not set it digests as it did before the key existed.
+	defaultAudioLanguageKey,
 	// The deinterlace knob is LAST, and its digest contribution is conditional (see
 	// Digest): a root that does not ask for a deinterlace digests to exactly what this
 	// build computed for it before the knob existed, which is what keeps a terminal row
@@ -199,6 +203,9 @@ type Profile struct {
 	SubtitleLanguages []string `yaml:"subtitle_languages"`
 	KeepCommentary    *bool    `yaml:"keep_commentary"`
 	RemuxOnly         *bool    `yaml:"remux_only"`
+	// DefaultAudioLanguage is the language whose first kept audio track is made the default
+	// one, as written; "" (the default) chooses no language. See selection.go.
+	DefaultAudioLanguage string `yaml:"default_audio_language"`
 
 	// Deinterlace is the filter an interlaced source under this root is deinterlaced with,
 	// `off` (the default) leaving it skipped. "" is the same statement as `off`, which is
@@ -353,6 +360,7 @@ func (p Profile) values() []string {
 		renderLanguages(p.SubtitleLanguages),
 		strconv.FormatBool(p.CommentaryKept()),
 		strconv.FormatBool(p.RemuxOnlyEnabled()),
+		renderDefaultAudioLanguage(p.DefaultAudioLanguage),
 		renderDeinterlace(p.Deinterlace),
 		renderMaxHeight(p.MaxHeight),
 		strconv.FormatBool(p.DownscaleAcknowledged()),
@@ -448,6 +456,8 @@ func digestSilent(knob, value string) bool {
 		return silent
 	}
 	switch knob {
+	case defaultAudioLanguageKey:
+		return value == noLanguages
 	case deinterlaceKey:
 		return value == deinterlace.Off
 	case maxHeightKey:
