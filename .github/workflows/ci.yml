@@ -46,7 +46,7 @@ jobs:
           # refuses one, exit 4, rather than scan for the wrong person).
           fetch-depth: 0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: false
@@ -57,7 +57,7 @@ jobs:
       # this step: scripts/ui.sh takes it from corepack, which reads the version and the
       # sha512 of its package from web/package.json. No dependency cache: the install is seconds, and a
       # cache is one more thing that could hand the gate packages the lockfile did not name.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: web/.node-version
           check-latest: false
