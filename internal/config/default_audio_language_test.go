@@ -60,7 +60,7 @@ func TestDefaultAudioLanguage_IsARootKnobWithATopLevelDefault(t *testing.T) {
 func TestDefaultAudioLanguage_RefusesAMalformedCode(t *testing.T) {
 	state := t.TempDir()
 	a := filepath.Join(state, "a")
-	for _, bad := range []string{"en", "english", "e1g", "eng,jpn", " "} {
+	for _, bad := range []string{"en", "english", "e1g", "eng,jpn", "e n"} {
 		for where, cfg := range map[string]string{
 			"top level": "state_dir: " + state + "\ndefault_audio_language: \"" + bad + "\"\nlibrary_roots:\n  - " + a + "\n",
 			"a root":    "state_dir: " + state + "\nlibrary_roots:\n  - path: " + a + "\n    default_audio_language: \"" + bad + "\"\n",
