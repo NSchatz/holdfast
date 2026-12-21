@@ -1317,5 +1317,40 @@ if [ "$ui_bad" -eq 0 ]; then
   note "ok: the web UI is built on Node $ui_node (web/.node-version, and the Dockerfile's node:$ui_from_tag stage) with ${ui_pm%%+*} pinned by sha512, all $ui_dep_count packages in web/package.json are exact versions under a committed lockfile, and NOTICE names svelte $ui_svelte"
 fi
 
+# --- 13. Plain hyphens only: no en or em dash in a tracked file ----------------------
+# CLAUDE.md's style rule, "Plain hyphens only, no en or em dashes", held by a check rather
+# than by a sentence: a clause break is " - " and a range is "1-5". The two characters are
+# COMPOSED from their UTF-8 bytes, so this file does not contain what it bans, and matched
+# as fixed bytes (`-F`, LC_ALL=C), so the check needs no PCRE build of git.
+#
+# The allowlist is two whole files, by pathspec, and nothing else: LICENSE and NOTICE hold
+# licence and copyright text that must stay exactly as its upstream wrote it. A test that
+# needs a dash as INPUT writes it as a Go escape (\u2014), which keeps the source plain.
+#
+# Like section 4, BOTH the worktree and the index are scanned, with `-a` (binary files too),
+# and git's own exit status is checked: grep exits 0=found, 1=none, >1=error, and an error
+# is RED, never a silent "ok".
+en_dash="$(printf '\342\200\223')"   # U+2013, composed
+em_dash="$(printf '\342\200\224')"   # U+2014, composed
+dash_scan() {  # <extra-git-grep-args...> - prints matches, returns git's own exit status
+  LC_ALL=C git -C "$here" grep -naF "$@" -e "$en_dash" -e "$em_dash" -- . ':(exclude)LICENSE' ':(exclude)NOTICE' 2>&1
+}
+set +e
+dash_wt="$(dash_scan)";            rc_dash_wt=$?
+dash_idx="$(dash_scan --cached)";  rc_dash_idx=$?
+set -e
+if [ "$rc_dash_wt" -gt 1 ] || [ "$rc_dash_idx" -gt 1 ]; then
+  bad "git grep could not run (worktree exit $rc_dash_wt, index exit $rc_dash_idx) - the plain-hyphen check did NOT execute. Refusing to report green.
+$(printf '%s\n%s\n' "$dash_wt" "$dash_idx" | sed 's/^/       /')"
+else
+  dashes="$(printf '%s\n%s\n' "$dash_wt" "$dash_idx" | grep -v '^$' | sort -u || true)"
+  if [ -z "$dashes" ]; then
+    note "ok: no tracked file but LICENSE and NOTICE carries an en or em dash, in the worktree OR the index"
+  else
+    bad "EN OR EM DASH in a tracked file - plain hyphens only (CLAUDE.md): write \" - \" for a clause break and \"1-5\" for a range, or a Go escape (\\u2014) where a test needs the character as input:
+$(printf '%s\n' "$dashes" | head -20 | sed 's/^/       /')"
+  fi
+fi
+
 [ "$fail" -eq 0 ] || exit 1
 echo "pins agree"

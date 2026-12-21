@@ -74,7 +74,7 @@ OLD_ENV="TRANSCODE""_SERVER_AUTH_TOKEN"
 OLD_CRF="TRANSCODE""_CRF"
 OLD_METRIC="transcode""_files_total"
 
-declared=88
+declared=92
 pass=0; failed=0
 repo="$work/repo"
 
@@ -847,6 +847,37 @@ sed -i '/^    "vite": /d' "$repo/web/package.json"
 expect 1 "a NOTICE with no Svelte entry is caught" "svelte MISSING FROM NOTICE"
 grep -q 'web/package.json does not name .vite.' <<<"$guard_out" \
   || { printf '::error::selftest: a manifest that stopped naming vite was not reported\n' >&2; failed=$((failed + 1)); pass=$((pass - 1)); }
+reset
+
+# =====================================================================================
+# The plain-hyphen check (section 13). The dashes are composed from their bytes, so this
+# file stays plain too.
+# =====================================================================================
+EN_DASH="$(printf '\342\200\223')"
+EM_DASH="$(printf '\342\200\224')"
+
+# --- 88. An em dash added to ordinary source.
+printf '\n// a clause %s with an em dash\n' "$EM_DASH" >> "$repo/internal/version/version.go"
+expect 1 "an em dash in a tracked source file is caught" "EN OR EM DASH in a tracked file"
+reset
+
+# --- 89. An en dash in a range, in a doc.
+printf '\ncases 1%s5\n' "$EN_DASH" >> "$repo/docs/development.md"
+expect 1 "an en dash in a tracked doc is caught" "EN OR EM DASH in a tracked file"
+reset
+
+# --- 90. A dash STAGED but deleted from the worktree is what `git commit` ships. Pins the
+#         --cached pass.
+printf 'a %s b\n' "$EM_DASH" > "$repo/testdata/staged-dash.txt"
+git -C "$repo" add -f testdata/staged-dash.txt
+rm -f "$repo/testdata/staged-dash.txt"
+expect 1 "an em dash STAGED but deleted from the worktree is caught (pins the --cached scan)" "EN OR EM DASH in a tracked file"
+reset
+
+# --- 91. The allowlist genuinely exempts NOTICE: upstream licence text keeps its own dashes.
+printf '\n  Copyright (c) 2026 Example Upstream %s all rights reserved\n' "$EM_DASH" >> "$repo/NOTICE"
+git -C "$repo" add NOTICE
+expect 0 "an em dash in NOTICE is exempt (third-party licence text stays verbatim)"
 reset
 
 echo

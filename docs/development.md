@@ -63,7 +63,12 @@ tool proves its unhappy paths.
   enforces it in `check`, reading the identity from the repository's first commit at run
   time, so the rule carries no copy of what it guards.
 - Conventional Commits.
-- Plain hyphens only - no en or em dashes, anywhere.
+- Plain hyphens only - no en or em dashes, anywhere: " - " for a clause break, "1-5" for a
+  range, and a Go escape (`\u2014`) where a test needs the character as input.
+  `scripts/check-pins.sh` (section 13) fails on either character in any tracked file, in the
+  worktree or the index, on every PR and in `check`; `LICENSE` and `NOTICE` alone are exempt,
+  because licence text stays exactly as its upstream wrote it. `scripts/check-pins-selftest.sh`
+  proves it still bites.
 - No dates and no narrated history in `CLAUDE.md`. Git holds that. Work arrives as tasks
   from the owner's agent harness, not from a roadmap in the umbrella (decided by the owner,
   T2, T8); the retired program's brief, goal files and ledgers are pinned at
