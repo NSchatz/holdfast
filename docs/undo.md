@@ -128,7 +128,8 @@ would itself have chosen) is discounted. A foreign extra link still skips, uncha
 ## When the window closes
 
 At the **start of every scan pass**, holdfast releases every retention whose window has
-passed, and reports what that returned:
+passed (unless `undo_retain_until_played` holds it past the window; see
+[below](#retain-until-played)), and reports what that returned:
 
 ```text
 undo window: released retained original(s) released=3 bytes_returned=12884901888 unrestorable=0
@@ -161,6 +162,69 @@ releases one. The pass counts such records and logs a `warn` naming one of them 
 [`holdfast reroot`](reroot.md), which carries them to the root's new path; the next pass
 after the reroot releases them there. (A retained original that IS on disk is released at its
 recorded path as always, under a configured root or not.)
+
+## Holding an original until it has been played
+
+<a id="retain-until-played"></a>
+
+The window closes on a clock, and a playback fault does not. In
+[issue #200](https://github.com/NSchatz/holdfast/issues/200) a replacement passed every gate and
+stalled most players 34 minutes in; the first failed playback came three days after the swap, a day
+after the 24-hour window had released the original, so `holdfast restore` could not help. Three
+keys, all off unless `undo_retain_until_played` is written, keep an original past its window until
+the file has actually been played:
+
+```yaml
+undo_window_hours: 24
+playback_source: tautulli          # required: the evidence the hold waits on
+undo_retain_until_played: 0.9      # off unset (0); above 0 and at most 1
+undo_retain_ceiling_hours: 720     # at most this long after the swap, played or not (default 720, 30 days)
+undo_retain_min_free_gb: 0         # free-space floor per filesystem; 0 (default) is no floor
+```
+
+With `undo_retain_until_played` set, an original whose window has closed is **not** released by
+the window. The release at the start of each scan pass releases it on the first of:
+
+- **A playback past the fraction.** The playback evidence ([playback_source](design/playback-evidence.md))
+  has recorded a session on the swapped file - its path and the fingerprint of the bytes swapped in -
+  that ended at or past `undo_retain_until_played` of the file, or within 3 minutes of its end (the
+  same reading the evidence gives a play-through, so a long film's credits do not hold it), **and**
+  the evidence does not call the file a suspected stall. A suspected stall holds its original
+  whatever else played it: in the issue the film played to the end on one client and stalled on
+  three others.
+- **The ceiling.** `undo_retain_ceiling_hours` have passed since the swap, played or not. Many files
+  in a library are never watched, and without a ceiling their originals would be held for ever.
+- **The floor.** The filesystem holding the original has less than `undo_retain_min_free_gb` free.
+  The originals held past their window on that filesystem are released **oldest first**, the free
+  space read again after each one, until it is back at the floor or none is left, each one a `warn`
+  record. A filesystem whose free space cannot be read releases nothing.
+
+None of the three ever releases an original **earlier** than the window would: one still inside its
+window is untouched by all of them, the floor included. The retention only ever delays a release.
+
+**No evidence is never a yes.** The hold reads the sessions the playback poll has recorded in the
+ledger; it asks no media server anything itself. A Tautulli that is down, a poll that has never read
+the history to its end, or sessions that cannot be read from the ledger leave every original past
+its window held to the ceiling (or the floor), and each pass says so at `warn`. Only a playback
+already recorded releases one early. `holdfast run` reads the same ledger and polls nothing, so
+under `run` alone only what an earlier `serve` recorded can release an original before the ceiling.
+
+**Validation.** The fraction must be above 0 and at most 1; the ceiling at least
+`undo_window_hours`; and the hold needs `undo_window_hours` above 0 and `playback_source` set.
+Each refusal names the keys. A floor written without `undo_retain_until_played` is refused too,
+rather than read as a guard that is not there. All three are daemon-level keys.
+
+**What it costs and where it shows.** Every original held is still inside
+`bytes_held_by_undo_window`. `GET /api/summary` carries an `undo_retention` block (null while the
+hold is off) with how many originals are held past their window, their bytes, and the evidence
+source's last failure and coverage; `/metrics` carries `holdfast_undo_originals_held_past_window`
+and `holdfast_bytes_held_past_undo_window` ([docs/api-reference.md](api-reference.md)). A pass that
+released any says how many went on a playback and how many at the ceiling, and `holdfast restore`
+lists a held original as held until a playback, with the ceiling's time left. `holdfast restore`
+restores a held original exactly as it does one inside its window.
+
+**Turning it off** releases, on the next pass, every original whose window has closed: the window
+closes them as it always did.
 
 ## Turning it back off
 

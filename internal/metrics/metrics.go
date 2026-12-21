@@ -62,6 +62,8 @@ type Metrics struct {
 	queue *queueCollector
 	// playback is playback evidence's collector, held so SetPlayback can reach it.
 	playback *playbackCollector
+	// undoRetain is the retention-past-the-window series, off until SetUndoRetention.
+	undoRetain *undoRetainCollector
 }
 
 // SetLiveEngine says whether the process publishing this metric set runs with
@@ -174,6 +176,8 @@ func New(st store.Store, log *slog.Logger) *Metrics {
 	m.reg.MustRegister(newHealthCollector(st, log))
 	m.playback = newPlaybackCollector(log)
 	m.reg.MustRegister(m.playback)
+	m.undoRetain = newUndoRetainCollector(log)
+	m.reg.MustRegister(m.undoRetain)
 	m.reg.MustRegister(collectors.NewGoCollector())
 	m.reg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m

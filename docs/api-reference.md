@@ -11,7 +11,7 @@ per-field reference `README.md` points at rather than restates.
 |---|---|---|
 | `GET /` | - | a plain-text page naming the endpoints and carrying the AGPL section 13 source offer. Never gated: it holds no library datum. A request whose `Accept` header names `text/html` is answered, on a build that embeds the web UI, with the web UI's page instead, carrying the same offer ([design](design/web-ui.md#root)). The web UI shows the summary, queue, history, health and node reads and drives pause, resume, the two scans and the exclusions through the endpoints in this table, with the token it is given sent as `Authorization: Bearer`; it calls nothing else, so this API remains the full interface ([views](design/web-ui.md#views), [controls](design/web-ui.md#controls)) |
 | `GET /assets/*` | - | the static files the web UI's page names (its script and stylesheet), by exact name; `404` for anything else and on a build that embeds no UI. Never gated: they hold no library datum |
-| `GET /api/summary` | read | counts per status + bytes reclaimed (**lifetime** and this-run) + paused/scanning + the **whole-ledger aggregates** + `bytes_held_by_undo_window` (the figure the SSE snapshot and the `/metrics` gauge report) + the **per-root sizing figures** under `roots` and `roots_unattributed` (see *Sizing a run* below). With `dry_run: false` the per-status counts report `would-transcode` rows inside `pending` |
+| `GET /api/summary` | read | counts per status + bytes reclaimed (**lifetime** and this-run) + paused/scanning + the **whole-ledger aggregates** + `bytes_held_by_undo_window` (the figure the SSE snapshot and the `/metrics` gauge report) + the **per-root sizing figures** under `roots` and `roots_unattributed` (see *Sizing a run* below) + `undo_retention`, what is held past the undo window (null unless `undo_retain_until_played` is set). With `dry_run: false` the per-status counts report `would-transcode` rows inside `pending` |
 | `GET /api/queue` | read | pending + active jobs, capped, with `queue_total` - see *The total behind a cap* |
 | `GET /api/history?limit=N&status=S&cursor=C` | read | terminal jobs (done/skipped/failed, plus `would-transcode`, `indeterminate` and `applied-despite-error`) with their recorded outcome, newest first, one capped page at a time, optionally filtered by status, with `history_total` and `next_cursor` - see *`GET /api/history` - filtering and paging* |
 | `GET /api/events` | read | SSE: a fresh snapshot on every state change |
@@ -938,6 +938,20 @@ Beside the fields above the summary carries the held figure and a block per conf
   most once every 30 seconds however often the summary is polled. The held and free figures are read on
   every request.
 - **It is a read.** It writes no row, and it does not open, move, release or re-date a retained original.
+- **`undo_retention`** is `null` unless `undo_retain_until_played` is set
+  ([docs/undo.md](undo.md#retain-until-played)). With it set it is an object:
+
+  | Field | What it is |
+  |---|---|
+  | `until_played_fraction`, `ceiling_hours`, `min_free_gb` | `undo_retain_until_played`, `undo_retain_ceiling_hours` and `undo_retain_min_free_gb` as the daemon runs them |
+  | `originals_held_past_window` | live retentions whose undo window has closed and that are still held; the `holdfast_undo_originals_held_past_window` gauge |
+  | `bytes_held_past_window` | their bytes: the part of `bytes_held_by_undo_window` held only because of the retention; the `holdfast_bytes_held_past_undo_window` gauge |
+  | `evidence_source` | `playback_source` |
+  | `evidence_covered_through` | Unix time the newest poll that read that source's history to its end began; `null` until one has |
+  | `evidence_last_failure` | the failure class of the newest poll (`request-failed`, `unparseable-response`, `error-result`, `ledger-failed`), `null` when it succeeded or none has run. While it is set, nothing past its window is released before the ceiling except on a playback already recorded, or by the floor |
+
+  The two held figures are `null` when the retention table could not be read, and the two evidence figures
+  when the poll state could not be; the response is still `200`.
 - The SSE snapshot carries the top-level `bytes_held_by_undo_window` and not the per-root block: a frame is
   published on every state change, and a filesystem read per root per frame is a cost no subscriber asked
   for.
@@ -1273,6 +1287,8 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   | `holdfast_vmaf_chroma` | the worst frame's chroma PSNR, **in dB** (not a 0-100 VMAF) | whether the COLOUR survived. The VMAF model is luma-only, so this is the only series that sees a flattened or desaturated encode. Around 40 dB is healthy; a fall toward `vmaf_min_chroma` (30 dB by default) is colour damage |
   | `holdfast_queue_depth{state}` | jobs in each status, read from the store at scrape time. With `dry_run: false` there is no `would-transcode` state: those rows are counted in `pending`, as they are in the summary | live queue depth and ledger growth. A `pending` that only climbs means work is arriving faster than it is being done |
   | `holdfast_bytes_held_by_undo_window` | bytes the undo window is still HOLDING, read at scrape time | why free space has not gone up. A retained original is a second link to the source's bytes, so reclaimed space is not returned to the filesystem until the window releases it. Falls as originals age out |
+  | `holdfast_undo_originals_held_past_window` | retained originals whose undo window has closed and that `undo_retain_until_played` still holds, read at scrape time | how many swaps are waiting on a playback (or the ceiling, or the floor) before their original goes ([docs/undo.md](undo.md#retain-until-played)). Absent unless `undo_retain_until_played` is set |
+  | `holdfast_bytes_held_past_undo_window` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` held only because the retention kept it past the window: the space a playback, the ceiling or `undo_retain_min_free_gb` will return. Absent on the same terms |
   | `holdfast_health_sweep_files_checked_total{result}` | files the library health sweep fully decoded and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
   | `holdfast_health_sweep_corrupt_files` | files the newest FINISHED health sweep found corrupt, read at scrape time | the damage the library holds as of that sweep. Absent until a sweep has finished: nobody having looked is not zero. Alert on any rise |
   | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |

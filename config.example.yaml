@@ -34,7 +34,7 @@
 # subtitle_languages, keep_commentary, remux_only, deinterlace, max_height,
 # downscale_acknowledged, keep_bit_depth, playability_cold_starts, playability_segments, the audio
 # keys below. Anything else inside an entry refuses to start: workers,
-# cores_per_worker, x265_cpus, state_dir, server_*, undo_window_hours,
+# cores_per_worker, x265_cpus, state_dir, server_*, undo_window_hours, undo_retain_*,
 # history_retention_rows, run_window, max_load and the notification keys describe the
 # PROCESS, not a library, and stay at the top level.
 #
@@ -764,6 +764,17 @@ dry_run: false
 # retained is SKIPPED rather than swapped, so the window never becomes a promise that
 # quietly is not kept.
 # undo_window_hours: 0       # 0 = off (default); e.g. 24 keeps an original for a day
+#
+# Holding an original until it has been played (docs/undo.md#retain-until-played). OFF
+# unless undo_retain_until_played is written. With it, an original whose window has closed
+# is kept until the playback evidence (playback_source, required) records a session on
+# the swapped file past that fraction of it that is not a suspected stall, or until the
+# ceiling after the swap, whichever comes first. A Tautulli that cannot be read holds every
+# original to the ceiling; nothing is ever released earlier than the window would.
+# undo_retain_until_played: 0.9   # 0 = off (default); above 0 and at most 1
+# undo_retain_ceiling_hours: 720  # at most this long after the swap (default 720; >= undo_window_hours)
+# undo_retain_min_free_gb: 0      # below this free on a filesystem, its held originals are
+#                                 #   released oldest first until it is back (0 = no floor)
 
 # --- what a swap carries from the source ---
 # The replacement is written by ffmpeg under holdfast's own umask and uid:gid, and the

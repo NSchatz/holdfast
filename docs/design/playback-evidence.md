@@ -17,8 +17,9 @@ Under `holdfast serve`, with `playback_source: tautulli`, the daemon reads Tautu
 history every `playback_poll_minutes`, attributes each finished session to the swapped file whose
 bytes it played, and derives one verdict per file. A suspected stall is said in the log, on
 `GET /api/playback` and in `/metrics`, with the `holdfast restore` command that would walk the swap
-back while the original is still retained. Nothing restores, re-encodes, releases or holds a file
-on the strength of it. With the key unset (the default) none of this runs and Tautulli is asked
+back while the original is still retained. Nothing restores, re-encodes or releases a file on the
+strength of it; the one thing it can do is HOLD an original longer, and only where
+`undo_retain_until_played` asks for that ([below](#retention)). With the key unset (the default) none of this runs and Tautulli is asked
 for nothing it was not asked before.
 
 ## Why it exists
@@ -239,11 +240,19 @@ the streaming pause shares small.
 
 **Nothing restores automatically.** `holdfast restore` overwrites a library file with older bytes,
 which is why it is a local command and never an HTTP endpoint
-([layout](../layout.md)); the report names it and an operator runs it. Nor does the evidence move
-the undo window: a retained original is released when its window closes whatever the evidence
-says. Holding originals until each file had been played through was considered and not chosen by
-the owner - many files in a library are never watched, so that hold would never end - and is not
-built.
+([layout](../layout.md)); the report names it and an operator runs it.
+
+<a id="retention"></a>
+
+**The evidence can only hold an original longer, and only when asked.** With
+`undo_retain_until_played` unset (the default) a retained original is released when its window
+closes, whatever the evidence says. Holding originals until each file had been played through was
+first considered and not chosen, because many files in a library are never watched and that hold
+would never end. `undo_retain_until_played` is that hold with an end: an original past its window
+is released on a recorded session past the fraction that is not part of a suspected stall, at
+`undo_retain_ceiling_hours`, or by the `undo_retain_min_free_gb` floor, whichever comes first, and
+no evidence holds it to the ceiling ([docs/undo.md](../undo.md#retain-until-played)). It never
+releases an original earlier than the window would, and it reads only what the poll recorded.
 
 ## What is not established
 
