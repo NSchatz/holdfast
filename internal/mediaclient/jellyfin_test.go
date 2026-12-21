@@ -52,8 +52,8 @@ func jellyfinSessionsBody(files ...string) string {
 // TestJellyfin_RescanReportsTheOneDirectoryBelowALibraryLocation: after a swap Jellyfin is
 // read for its library folders, then sent ONE POST /Library/Media/Updated naming the file's
 // directory as Jellyfin sees it, in the documented PascalCase body. The key travels in the
-// Authorization header's MediaBrowser scheme and in X-Emby-Token, never in the URL, and
-// reaches no record.
+// Authorization header's MediaBrowser scheme only (never the legacy X-Emby-Token), never in
+// the URL, and reaches no record.
 func TestJellyfin_RescanReportsTheOneDirectoryBelowALibraryLocation(t *testing.T) {
 	jf := newFake(t, jellyfinHandler(jellyfinFolders, nil))
 	logs, log := newRecorder()
@@ -88,8 +88,8 @@ func TestJellyfin_RescanReportsTheOneDirectoryBelowALibraryLocation(t *testing.T
 		if got := r.Header.Get("Authorization"); got != `MediaBrowser Token="`+jellyfinSecret+`"` {
 			t.Errorf("%s %s carried Authorization %q, want the MediaBrowser scheme with the key", r.Method, r.Path, got)
 		}
-		if r.Header.Get("X-Emby-Token") != jellyfinSecret {
-			t.Errorf("%s %s did not carry the key in X-Emby-Token", r.Method, r.Path)
+		if _, sent := r.Header["X-Emby-Token"]; sent {
+			t.Errorf("%s %s carried the legacy X-Emby-Token header, want Authorization only", r.Method, r.Path)
 		}
 		if strings.Contains(strings.ToLower(r.RawQuery), "api") || strings.Contains(r.RawQuery, jellyfinSecret) {
 			t.Errorf("%s %s carries a key in its URL: %q", r.Method, r.Path, r.RawQuery)

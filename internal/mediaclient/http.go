@@ -1,5 +1,5 @@
 // Package mediaclient is holdfast's native clients for the media servers that describe the
-// library it rewrites: Radarr, Sonarr, Plex and Jellyfin (with Emby, which shares its API).
+// library it rewrites: Radarr, Sonarr, Plex and Jellyfin.
 //
 // It does two things, and both are off until a target's address and credential are
 // configured (docs/design/media-clients.md#media-clients, docs/post-swap-hook.md):

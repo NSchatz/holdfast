@@ -1150,10 +1150,9 @@ dry_run: false
 #                              #   cannot be asked, nothing is held (it fails open) and one
 #                              #   warning says so. plex_token is a SECRET REFERENCE and
 #                              #   must be an ADMIN token (the server owner's).
-# jellyfin_url: ""             # e.g. http://jellyfin:8096 (Emby too: its API is shared;
-# jellyfin_api_key: ""         #   add /emby if Emby is served under it). After a swap,
-# jellyfin_path_map: []        #   Jellyfin is told the file's DIRECTORY was modified, only
-#                              #   when it lies below a library folder (never the folder
+# jellyfin_url: ""             # e.g. http://jellyfin:8096. After a swap,
+# jellyfin_api_key: ""         #   Jellyfin is told the file's DIRECTORY was modified, only
+# jellyfin_path_map: []        #   when it lies below a library folder (never the folder
 #                              #   itself). A file Jellyfin is PLAYING is held, exactly as
 #                              #   with Plex; with both on, either one playing holds it.
 #                              #   jellyfin_api_key is a SECRET REFERENCE to an API key

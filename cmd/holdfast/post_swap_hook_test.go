@@ -464,7 +464,7 @@ func TestMediaClients_JellyfinIsToldTheDirectoryAndAFileItPlaysIsHeld(t *testing
 	}
 	for _, req := range jellyfin.seen() {
 		if req.Header.Get("Authorization") != `MediaBrowser Token="`+jellyfinSentinel+`"` ||
-			req.Header.Get("X-Emby-Token") != jellyfinSentinel || strings.Contains(req.RawQuery, jellyfinSentinel) {
+			req.Header.Get("X-Emby-Token") != "" || strings.Contains(req.RawQuery, jellyfinSentinel) {
 			t.Errorf("%s %s did not carry the key in its headers only", req.Method, req.Path)
 		}
 	}
@@ -1036,7 +1036,7 @@ func TestPostSwapHook_AC15_TheDeploymentDocumentStatesTheWarningAndTheFigures(t 
 		"asking again every 15 seconds", "reused for 2 seconds", ".holdfast-undo",
 		"every 10 minutes", "reused for 60 seconds", "A flat Plex library is not refreshed",
 		"a session left paused pins a worker",
-		"must be an admin token", "It fails open", "awaiting the owner's ratification",
+		"must be an admin token", "It fails open", "the owner has **ratified** it",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/post-swap-hook.md does not state %q", want)

@@ -93,7 +93,7 @@ and fixes the trust gaps:
 - **Radarr, Sonarr, Plex and Jellyfin are told, and a file being played is left alone.** Off by
   default. With a target's address and credential set, a committed swap asks the one Radarr movie
   or Sonarr series that owns the file's directory to rescan (`RescanMovie`, `RescanSeries`), asks
-  Plex for a partial scan of that directory, and tells Jellyfin (or Emby) that directory changed -
+  Plex for a partial scan of that directory, and tells Jellyfin that directory changed -
   once each, off the encode workers, and a failed request is a warning that changes nothing about
   the job. With Plex or Jellyfin configured, a file either is playing is not started and not
   swapped until it stops; [the hold only delays](docs/design/media-clients.md#play-hold), and it

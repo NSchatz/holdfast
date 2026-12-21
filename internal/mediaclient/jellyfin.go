@@ -13,8 +13,8 @@ import (
 	"github.com/NSchatz/holdfast/internal/secret"
 )
 
-// Jellyfin is the client for one Jellyfin server, and for an Emby server, which shares the
-// API it uses.
+// Jellyfin is the client for one Jellyfin server. Emby shares much of this API, but it is
+// untested and unsupported here.
 //
 // What it rests on is Jellyfin's own source at the release tag v12.4 (commit 83d0d0e7f76e,
 // https://github.com/jellyfin/jellyfin/tree/v12.4) and the stable OpenAPI document
@@ -23,12 +23,11 @@ import (
 //
 //   - The credential is an API key (Dashboard, API Keys). It travels in
 //     `Authorization: MediaBrowser Token="<key>"`, which AuthorizationContext.cs always
-//     accepts. `X-Emby-Token` is accepted by Jellyfin only while `EnableLegacyAuthorization`
-//     is true, which v12 turns off by default; it is sent as well, because it is the header
-//     Emby documents (https://dev.emby.media/doc/restapi/API-Key-Authentication.html), and
-//     Jellyfin reads the Authorization header first. Neither is ever put in a URL here: the
-//     `ApiKey` and `api_key` query parameters both servers accept are never used. An API key
-//     carries the administrator role (CustomAuthenticationHandler.cs).
+//     accepts. It is the only header sent: the legacy `X-Emby-Token` is accepted by
+//     Jellyfin only while `EnableLegacyAuthorization` is true, which v12 turns off by
+//     default. The key is never put in a URL here: the `ApiKey` and `api_key` query
+//     parameters Jellyfin accepts are never used. An API key carries the administrator role
+//     (CustomAuthenticationHandler.cs).
 //   - `GET /Library/VirtualFolders` (LibraryStructureController.cs, policy
 //     FirstTimeSetupOrElevated) answers an array of VirtualFolderInfo, each with
 //     `Locations`, a string array of the library's folders on disk.
@@ -48,11 +47,6 @@ import (
 //     that is the spelling read and sent.
 //
 // ASSUMED, because no live server was asked (this program never contacts one):
-//   - that Emby answers the same three requests with the same shapes. Emby's REST reference
-//     lists `POST /Library/Media/Updated` with `Updates[].Path` and `UpdateType`, `GET
-//     /Sessions` with `NowPlayingItem` and `GET /Library/VirtualFolders`; that Emby fills
-//     `NowPlayingItem.Path`, and the base path it is served under (its examples show
-//     `/emby`, which then belongs in jellyfin_url), are not established.
 //   - that Jellyfin's refresher, when two reports in sibling directories arrive inside its
 //     LibraryMonitorDelay, merges them up to their common parent (LibraryMonitor.cs
 //     CreateRefresher): that coalescing is the server's own, and can widen one refresh to
@@ -80,7 +74,6 @@ func jellyfinAuthorization(key string) string {
 func NewJellyfin(baseURL string, key secret.Value, paths config.PathMap) *Jellyfin {
 	return &Jellyfin{paths: paths, call: newCallerAuth(baseURL, []authHeader{
 		{name: "Authorization", render: jellyfinAuthorization},
-		{name: "X-Emby-Token"},
 	}, key, map[string]string{"Accept": "application/json"})}
 }
 

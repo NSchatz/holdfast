@@ -17,7 +17,7 @@ The ten keys:
 | `radarr_api_key` | the Radarr API key, sent in the `X-Api-Key` header | Radarr is not asked to rescan after a swap |
 | `sonarr_api_key` | the Sonarr API key, sent in the `X-Api-Key` header | Sonarr is not asked to rescan after a swap |
 | `plex_token` | a Plex **admin** token, sent in the `X-Plex-Token` header | Plex is not asked for a partial scan after a swap, and no file is held for being played |
-| `jellyfin_api_key` | a Jellyfin (or Emby) API key, sent in the `Authorization: MediaBrowser Token="..."` header and in `X-Emby-Token` | Jellyfin is not told about a swap, and no file is held for being played in it |
+| `jellyfin_api_key` | a Jellyfin API key, sent in the `Authorization: MediaBrowser Token="..."` header | Jellyfin is not told about a swap, and no file is held for being played in it |
 | `webhook_token` | the credential a Sonarr or Radarr `Connect > Webhook` connection presents to `/api/webhook/sonarr` and `/api/webhook/radarr`, as a bearer token or as the password of HTTP Basic authentication | both intake endpoints answer 403 and queue nothing |
 | `node_token` | the bearer token a worker node presents to the lease endpoints under `/api/node/v1`, and the one a `holdfast worker` reads to present it | worker nodes are off: no lease is granted and those endpoints answer 403 |
 | `server_tls_key` | the PEM private key of the certificate `serve` presents (`server_tls_cert`) | with `server_tls_cert` absent too, `serve` listens without TLS, as it always has; with `server_tls_cert` set it refuses to start |

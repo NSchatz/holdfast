@@ -19,7 +19,7 @@ Read [the warning](#x265-warning) before you enable `radarr_url` or `sonarr_url`
 | Radarr | `radarr_url` + `radarr_api_key` | `RescanMovie` for the one movie that owns the file's directory | nothing |
 | Sonarr | `sonarr_url` + `sonarr_api_key` | `RescanSeries` for the one series that owns the file's directory | nothing |
 | Plex | `plex_url` + `plex_token` | a partial scan of the file's directory | a file being played is held ([the play hold](#play-hold)) |
-| Jellyfin (or Emby) | `jellyfin_url` + `jellyfin_api_key` | the file's directory is reported as modified | a file being played is held ([the play hold](#play-hold)) |
+| Jellyfin | `jellyfin_url` + `jellyfin_api_key` | the file's directory is reported as modified | a file being played is held ([the play hold](#play-hold)) |
 
 A target is enabled when its address and its credential are both set. One without the other
 refuses to start, naming the key.
@@ -77,7 +77,7 @@ puts an original back (restore is a local command and stays network-free).
   `{"Updates": [{"Path": "<directory>", "UpdateType": "Modified"}]}`, once the directory is known
   to lie below one of the libraries' folders (the longest, on whole components). Jellyfin walks up
   from that directory to the nearest item it knows and refreshes it. The API key travels in the
-  `Authorization: MediaBrowser Token="..."` header, and in `X-Emby-Token` for Emby, never in a
+  `Authorization: MediaBrowser Token="..."` header only, never in a
   URL. A directory no library folder owns sends nothing, because Jellyfin would walk up from it to
   whatever it does know. **A flat Jellyfin library is not refreshed** either: a directory that is
   a library's folder itself sends nothing, for the reason a flat Plex library does not.
@@ -101,9 +101,8 @@ its nearest known ancestor), `LibraryStructureController.cs` (`GET /Library/Virt
 `Locations`), `SessionController.cs` and `SessionManager.cs` (`GET /Sessions`; an API key sees
 every session), `MediaBrowser.Model/Dto/SessionInfoDto.cs` (`NowPlayingItem`) and
 `Jellyfin.Server.Implementations/Security/AuthorizationContext.cs` (the `MediaBrowser` scheme;
-`X-Emby-Token` only while `EnableLegacyAuthorization` is on, off by default from v12). Emby's REST
-reference (<https://dev.emby.media/reference/RestAPI.html>) lists the same three requests and the
-`X-Emby-Token` header; that Emby answers them as Jellyfin does is `ASSUMED`, not checked.
+the legacy `X-Emby-Token` only while `EnableLegacyAuthorization` is on, off by default from v12,
+so holdfast does not send it). Emby shares much of this API, but it is untested and unsupported.
 
 ### What a failure does
 
@@ -247,7 +246,7 @@ after Plex does.
 **It fails open.** When Plex cannot be asked - the connection refused, a non-2xx answer, an
 answer that does not parse, no answer in time - no file is held, and one `warn` record says so.
 Nothing more is said until Plex answers again. This mirrors the Tautulli pause, which also fails
-open, and it is **awaiting the owner's ratification**: the alternative, holding every file while
+open, and the owner has **ratified** it: the alternative, holding every file while
 Plex is unreachable, would stop all work for as long as Plex is down. Jellyfin's hold is the same,
 with the same 2 and 60 second figures, and each server fails open on its own: Plex being down
 neither holds a file nor stops Jellyfin's hold, and the other way round.
@@ -269,8 +268,7 @@ feed of new files while anything at all is streaming, and it runs under `serve` 
 - `radarr_api_key` and `sonarr_api_key` are each application's API key (Settings > General).
 - **`jellyfin_api_key` is an API key** made in Jellyfin's Dashboard under API Keys. Jellyfin gives
   an API key the administrator role, which the library-folder list needs, and lets it see every
-  session. For Emby, an API key from its server settings; if Emby is served under `/emby`, that
-  base path belongs in `jellyfin_url`.
+  session.
 - All four are **references**, never values: `file:<path>` or `cmd:<argv>`. A literal in the
   config file or in `HOLDFAST_PLEX_TOKEN`, `HOLDFAST_JELLYFIN_API_KEY`, `HOLDFAST_SONARR_API_KEY`
   or `HOLDFAST_RADARR_API_KEY` refuses to start. See [`docs/secrets.md`](secrets.md).

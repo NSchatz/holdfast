@@ -896,7 +896,7 @@ type Config struct {
 	PlexToken     string  `yaml:"plex_token"`
 	PlexPathMap   PathMap `yaml:"plex_path_map"`
 
-	// JellyfinURL + JellyfinAPIKey enable the Jellyfin target (Emby shares its API), only when
+	// JellyfinURL + JellyfinAPIKey enable the Jellyfin target, only when
 	// BOTH are set (default off), on the same terms as Plex: after a swap Jellyfin is told the
 	// file's directory changed, and a file Jellyfin is playing is not replaced until it stops.
 	// With Plex and Jellyfin both enabled a file either of them is playing is held.

@@ -667,20 +667,20 @@ func TestTargetsFor_BuildsOnlyTheEnabledTargetsInOrder(t *testing.T) {
 	_, log := newRecorder()
 	run(t, targets, log, swapped("/lib/Film/film.mkv"))
 	for name, tc := range map[string]struct {
-		f           *fake
-		header, key string
+		f                 *fake
+		header, key, want string
 	}{
-		"radarr":   {radarr, "X-Api-Key", "radarr_api_key"},
-		"sonarr":   {sonarr, "X-Api-Key", "sonarr_api_key"},
-		"plex":     {plex, "X-Plex-Token", "plex_token"},
-		"jellyfin": {jellyfin, "X-Emby-Token", "jellyfin_api_key"},
+		"radarr":   {radarr, "X-Api-Key", "radarr_api_key", "value-of-radarr_api_key"},
+		"sonarr":   {sonarr, "X-Api-Key", "sonarr_api_key", "value-of-sonarr_api_key"},
+		"plex":     {plex, "X-Plex-Token", "plex_token", "value-of-plex_token"},
+		"jellyfin": {jellyfin, "Authorization", "jellyfin_api_key", `MediaBrowser Token="value-of-jellyfin_api_key"`},
 	} {
 		posts := tc.f.posts()
 		if len(posts) != 1 {
 			t.Errorf("%s: %d request(s) sent, want 1 (its own path map decides the owner)", name, len(posts))
 			continue
 		}
-		if got := posts[0].Header.Get(tc.header); got != "value-of-"+tc.key {
+		if got := posts[0].Header.Get(tc.header); got != tc.want {
 			t.Errorf("%s was sent %q in %s, want the value resolved for %s", name, got, tc.header, tc.key)
 		}
 	}

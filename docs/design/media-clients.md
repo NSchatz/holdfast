@@ -149,21 +149,21 @@ A failed question is reused for 60 seconds where an answer is reused for 2, so a
 which Plex accepts connections and never answers costs the workers one timeout a minute.
 
 The argument against it is real: an operator who enabled the hold expects it to hold. That is
-why the outage is a `warn`, why it is said again after every recovery, and why this choice is
-recorded as **awaiting the owner's ratification** rather than as settled.
+why the outage is a `warn` and why it is said again after every recovery. The owner has
+**ratified** failing open: it is settled, not provisional.
 
 Jellyfin's hold fails open on the same terms and the same figures, and each server fails open
-alone: one server's outage holds nothing and leaves the other's hold in force. Whether a hold
-over two servers should fail closed while ONE of them answers is part of the same open choice.
+alone: one server's outage holds nothing and leaves the other's hold in force. The owner ratified
+that per-server rule too, so a hold over two servers does not fail closed while only one of them
+answers.
 
 ## Credentials
 
 The four credentials are references, in `config.SecretBearingKeys`, resolved once at start to a
 `secret.Value` and handed to one client each. Each travels in a request header - `X-Api-Key`,
-`X-Plex-Token`, and for Jellyfin `Authorization: MediaBrowser Token="..."` beside `X-Emby-Token`
-- and never in a URL, so no request URL is credential-bearing. Jellyfin accepts `X-Emby-Token`
-only while its `EnableLegacyAuthorization` is on, which v12 turns off by default; it is sent too
-because it is the header Emby documents, and Jellyfin reads `Authorization` first. A Jellyfin key
+`X-Plex-Token`, and for Jellyfin `Authorization: MediaBrowser Token="..."` alone - and never in a
+URL, so no request URL is credential-bearing. The legacy `X-Emby-Token` is not sent: Jellyfin
+accepts it only while its `EnableLegacyAuthorization` is on, which v12 turns off by default. A Jellyfin key
 holding a character that would break the quoted value is not rendered into `Authorization`, so
 such a request is answered as unauthorized rather than carrying something other than the key. A failed request
 is still never logged as its error text, because a Go `*url.Error` quotes the request URL and an
@@ -173,10 +173,11 @@ credential header cannot be carried to an address the operator did not configure
 
 <a id="jellyfin"></a>
 
-## Jellyfin and Emby
+## Jellyfin
 
-The Jellyfin client is the Plex client's shape over Jellyfin's API, and it serves Emby too,
-which shares that API: one target, `jellyfin_url`, `jellyfin_api_key` and `jellyfin_path_map`.
+The Jellyfin client is the Plex client's shape over Jellyfin's API: one target, `jellyfin_url`,
+`jellyfin_api_key` and `jellyfin_path_map`. Emby shares much of that API, but it is untested and
+unsupported.
 
 - **After a swap**: `GET /Library/VirtualFolders` for the libraries' folders, then, for a
   directory that lies below one of them and is not one of them, one
@@ -202,9 +203,7 @@ which shares that API: one target, `jellyfin_url`, `jellyfin_api_key` and `jelly
 `Emby.Server.Implementations/Dto/DtoService.cs`, `src/Jellyfin.Extensions/Json/JsonDefaults.cs`,
 `Jellyfin.Server.Implementations/Security/AuthorizationContext.cs`,
 `MediaBrowser.Model/Configuration/ServerConfiguration.cs` and
-`Jellyfin.Api/Auth/CustomAuthenticationHandler.cs`. Emby: the REST reference at
-<https://dev.emby.media/reference/RestAPI.html> (`postLibraryMediaUpdated`, `getSessions`) and
-<https://dev.emby.media/doc/restapi/API-Key-Authentication.html>.
+`Jellyfin.Api/Auth/CustomAuthenticationHandler.cs`.
 
 <a id="webhook-intake"></a>
 
@@ -300,13 +299,11 @@ path is given:
 
 ## What is not established
 
-No goal of this program contacts a real Plex, Jellyfin, Emby, Sonarr or Radarr, so everything
+No goal of this program contacts a real Plex, Jellyfin, Sonarr or Radarr, so everything
 above is proved against fakes built from the documented shapes. Marked `ASSUMED` in `internal/mediaclient` and
 left for the owner's live check: that a real Plex session carries `Media[].Part[].file`; that
 the refresh path's `sectionId` is the section's `key`; the camelCase spelling of `seriesId` and
-`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder. For Jellyfin: that Emby answers
-the same three requests with the same shapes, fills `NowPlayingItem.Path`, and where its base path
-is; that Jellyfin's refresher may merge reports for sibling directories up to their common parent,
+`movieId` in a command body; and how Plex's partial scan treats the `.holdfast-undo` folder. For Jellyfin: that Jellyfin's refresher may merge reports for sibling directories up to their common parent,
 which can be a whole library folder; and how Jellyfin's ignore rules treat `.holdfast-undo`. The
 live check (`scripts/client-report.sh`) does not cover Jellyfin yet.
 
