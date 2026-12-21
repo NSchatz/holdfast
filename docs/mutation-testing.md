@@ -62,7 +62,8 @@ names), prints which directory it used, and otherwise leaves `TMPDIR` as the cal
 
 ## The mutation domain
 
-The domain is the module MINUS the list below. Every Go file outside these paths is
+The domain is the module MINUS the list below, PLUS the slices further down (named files of
+an excluded package, judged by named tests). Every Go file outside these paths is
 mutable, including files in packages that carry no tests at all: those score NOT COVERED,
 which the floor's figure ignores, and they begin to count on the day someone tests them.
 
