@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1402,5 +1403,209 @@ func TestS0162_AC8_ScorePassErrorIsUnmeasuredAndSourceIntact(t *testing.T) {
 	if o := failed[0].Outcome; o == nil || !strings.Contains(o.Reason, "VMAF measurement failed") ||
 		!strings.Contains(o.Reason, "log pipe") {
 		t.Errorf("the recorded reason must say the measurement failed and why; got %+v", o)
+	}
+}
+
+// ---- the gates' own boundaries ------------------------------------------------
+//
+// internal/engine is outside the mutation domain (.gremlins.yaml: its suite is too slow to
+// re-run once per mutant), so no mutation run reports what survives here. Each test below
+// pins one comparison on the path to a source's deletion at its exact boundary, and names
+// the mutant (file, comparison, gremlins mutator) it kills.
+
+// TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects pins the three VMAF floors at
+// their exact values. A measurement EQUAL to every floor passes; one ULP below any one of
+// them is rejected by that floor's own gate. Kills, in verify.go vmafGateCropped:
+//
+//   - `res.HarmonicMean < prof.MinVmaf`, CONDITIONALS_BOUNDARY (`<` to `<=`): the equal
+//     mean would be rejected;
+//   - `res.Min < prof.VmafMinPool`, CONDITIONALS_BOUNDARY: the equal worst frame would be;
+//   - `res.ChromaMin < prof.VmafMinChroma`, CONDITIONALS_BOUNDARY: the equal chroma would be.
+//
+// The one-ULP rows are the direction that deletes sources: a floor that let through
+// anything below it would accept an encode the operator's own number refuses.
+func TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	mkH264(t, ffmpeg, src, "8M")
+
+	const mean, pool, chroma = 95.0, 60.0, 30.0
+	below := func(f float64) float64 { return math.Nextafter(f, math.Inf(-1)) }
+	at := func(m, mn, c float64) vmaf.Result {
+		return vmaf.Result{HarmonicMean: m, Min: mn, ChromaMin: c,
+			ChromaMetric: vmaf.ChromaMetricName, PixelFormat: "yuv420p10le"}
+	}
+	cases := []struct {
+		name     string
+		result   vmaf.Result
+		wantGate string // "" is a pass
+	}{
+		{"every statistic exactly at its floor passes", at(mean, pool, chroma), ""},
+		{"the mean one ULP below min_vmaf", at(below(mean), pool, chroma), GateVmafMean},
+		{"the worst frame one ULP below vmaf_min_pool", at(mean, below(pool), chroma), GateVmafMin},
+		{"the chroma one ULP below vmaf_min_chroma", at(mean, pool, below(chroma)), GateVmafChroma},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := buildEngine(t, ffmpeg, ffprobe, dir, nil, func(c *config.Config) {
+				c.VmafEnable = boolPtr(true)
+				c.MinVmaf, c.VmafMinPool, c.VmafMinChroma = mean, pool, chroma
+			})
+			eng.vmafScore = func(context.Context, vmaf.Request) (vmaf.Result, error) { return tc.result, nil }
+			_, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(),
+				deinterlace.Filter{}, downscale.Scale{})
+			if tc.wantGate == "" {
+				if err != nil || gate != "" || class != "" {
+					t.Fatalf("a measurement exactly at every floor (%+v) was rejected: gate=%q class=%q err=%v - "+
+						"a floor is the lowest value accepted", tc.result, gate, class, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("a measurement one ULP below a floor (%+v) was ACCEPTED", tc.result)
+			}
+			if gate != tc.wantGate || class != store.FailureDeterministic {
+				t.Errorf("gate=%q class=%q (%v), want gate %q, class %q", gate, class, err, tc.wantGate, store.FailureDeterministic)
+			}
+		})
+	}
+}
+
+// TestLengthParity_TheDurationToleranceIsInclusiveAtItsExactValue pins duration parity at
+// the tolerance itself. Two real files whose measured durations differ by d: a tolerance of
+// exactly d passes, one ULP less rejects. Kills, in verify.go lengthParity,
+// `math.Abs(din-dout) > e.Cfg.DurationToleranceSec`:
+//
+//   - CONDITIONALS_BOUNDARY (`>` to `>=`): the tolerance itself would be rejected;
+//   - ARITHMETIC_BASE (`din-dout` to `din+dout`): the sum of two durations exceeds their
+//     difference, so the exact-tolerance pair would be rejected.
+//
+// The tolerance is set from the durations the gate itself reads, so the case does not
+// depend on what a container rounds a duration to. The rejecting row is the one that keeps
+// a truncated encode from replacing its source.
+func TestLengthParity_TheDurationToleranceIsInclusiveAtItsExactValue(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mkv")
+	mkH264(t, ffmpeg, in, "300k") // 2 s
+	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+		"-i", "testsrc2=duration=1.5:size=320x240:rate=10",
+		"-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "--", out)
+
+	eng := buildEngine(t, ffmpeg, ffprobe, dir, nil, nil)
+	ctx := context.Background()
+	din, okIn := eng.Probe.DurationSec(ctx, in)
+	dout, okOut := eng.Probe.DurationSec(ctx, out)
+	if !okIn || !okOut || din <= dout {
+		t.Fatalf("fixture drifted: durations in=%v(%v) out=%v(%v), want two known durations with in longer",
+			din, okIn, dout, okOut)
+	}
+	d := din - dout
+
+	eng.Cfg.DurationToleranceSec = d
+	if class, err := eng.lengthParity(ctx, in, out); err != nil || class != "" {
+		t.Errorf("a drift of exactly the tolerance (%gs) was rejected: class=%q err=%v", d, class, err)
+	}
+	eng.Cfg.DurationToleranceSec = math.Nextafter(d, 0)
+	class, err := eng.lengthParity(ctx, in, out)
+	if err == nil || !strings.Contains(err.Error(), "duration parity failed") {
+		t.Fatalf("a drift one ULP past the tolerance (%gs > %gs) was not rejected by duration parity: %v",
+			d, eng.Cfg.DurationToleranceSec, err)
+	}
+	if class != store.FailureDeterministic {
+		t.Errorf("class = %q, want %q", class, store.FailureDeterministic)
+	}
+}
+
+// TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo pins the packet-count
+// fallback (no duration on either side) at its exact tolerance, |pin-pout| <= pin*0.02+2.
+// With a 50-packet source the tolerance is exactly 3: 47 and 53 pass, 46 and 54 reject.
+// Kills, in verify.go lengthParity,
+// `math.Abs(float64(pin-pout)) > float64(pin)*0.02+2`:
+//
+//   - CONDITIONALS_BOUNDARY (`>` to `>=`): 47 and 53 would be rejected;
+//   - ARITHMETIC_BASE on `+2` (to `-2`) and on `*0.02` (to `/0.02`): the first makes the
+//     tolerance -1 and rejects 47, the second makes it 2502 and passes 46;
+//   - ARITHMETIC_BASE on `pin-pout` (to `pin+pout`): rejects every row.
+//
+// The rejecting rows are a truncated (or padded) encode with no duration to measure it by,
+// which only this fallback stands between and the deletion of the source.
+func TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	raw := func(name string, frames int) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		// Raw Annex B H.264 carries no duration, so lengthParity takes the packet path.
+		ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+			"-i", "testsrc2=duration=6:size=160x120:rate=10", "-frames:v", fmt.Sprint(frames),
+			"-c:v", "libx264", "-preset", "ultrafast", "-bsf:v", "h264_mp4toannexb", "-f", "h264", "--", p)
+		return p
+	}
+	eng := buildEngine(t, ffmpeg, ffprobe, dir, nil, nil)
+	ctx := context.Background()
+	in := raw("in.h264", 50)
+	if _, ok := eng.Probe.DurationSec(ctx, in); ok {
+		t.Fatal("fixture drifted: the raw source reports a duration, so lengthParity never reaches packet parity")
+	}
+	if n, ok := eng.Probe.PacketCount(ctx, in); !ok || n != 50 {
+		t.Fatalf("fixture drifted: the source counts %d packet(s) (%v), want 50", n, ok)
+	}
+	for _, tc := range []struct {
+		frames int
+		pass   bool
+	}{
+		{47, true}, {53, true}, // |diff| == 3 == 50*0.02+2
+		{46, false}, {54, false}, // |diff| == 4
+	} {
+		out := raw(fmt.Sprintf("out-%d.h264", tc.frames), tc.frames)
+		if n, ok := eng.Probe.PacketCount(ctx, out); !ok || n != tc.frames {
+			t.Fatalf("fixture drifted: the %d-frame output counts %d packet(s) (%v)", tc.frames, n, ok)
+		}
+		class, err := eng.lengthParity(ctx, in, out)
+		switch {
+		case tc.pass && err != nil:
+			t.Errorf("a %d-packet output of a 50-packet source is within 50*0.02+2 = 3 and was rejected: %v", tc.frames, err)
+		case !tc.pass && (err == nil || !strings.Contains(err.Error(), "packet-count parity failed")):
+			t.Errorf("a %d-packet output of a 50-packet source is outside 50*0.02+2 = 3 and was not rejected by packet parity: %v", tc.frames, err)
+		case !tc.pass && class != store.FailureDeterministic:
+			t.Errorf("a %d-packet output: class = %q, want %q", tc.frames, class, store.FailureDeterministic)
+		}
+	}
+}
+
+// TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings pins "strictly smaller" at
+// its boundary. With min_savings_percent 0 the savings limit is the source's own size, so
+// the strict comparison is the only thing refusing an output of exactly that size: a
+// byte-identical copy of an HEVC source (right codec, same length, same streams) is
+// rejected by the size gate and by nothing before it. Kills, in verify.go verifyAgainst,
+// `sout < sin` CONDITIONALS_BOUNDARY (`<` to `<=`).
+func TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	mkHevc(t, ffmpeg, src, "300k")
+	body, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(dir, "same-size.mkv")
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := buildEngine(t, ffmpeg, ffprobe, dir, nil, func(c *config.Config) { c.MinSavingsPercent = 0 })
+	top := eng.Cfg.TopLevelProfile()
+	if top.MinSavingsPercent != 0 {
+		t.Fatalf("fixture drifted: the profile carries min_savings_percent %d, want 0", top.MinSavingsPercent)
+	}
+	_, gate, class, err := eng.verifyOutput(context.Background(), src, tmp, top, "hevc",
+		planFor(t, eng, src, top), deinterlace.Filter{}, downscale.Scale{})
+	if err == nil {
+		t.Fatal("an output exactly the size of its source was ACCEPTED: nothing was reclaimed, and the source would be replaced")
+	}
+	if gate != GateSize || class != store.FailureDeterministic || !strings.Contains(err.Error(), "size-increase reject") {
+		t.Errorf("gate=%q class=%q err=%v, want the size gate's deterministic rejection", gate, class, err)
 	}
 }
