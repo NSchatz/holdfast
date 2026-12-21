@@ -89,156 +89,93 @@ unleash:
   timeout-coefficient: 200
 
 # THE SLICES: named files of an EXCLUDED package brought back into the domain, judged by
-# named tests of that package. Read by scripts/mutation-gate only; the runner ignores a
-# top-level key it does not know. docs/mutation-testing.md carries the same files, held
-# equal by `make mutation-shape`.
+# NAMED tests of that package rather than its whole suite. Read by scripts/mutation-gate
+# only; the runner ignores a top-level key it does not know. docs/mutation-testing.md lists
+# the same files, held equal by `make mutation-shape`, and says how a slice runs.
+#
+# The tests are named, not matched: the gate lists the package's tests and refuses a name
+# that matches nothing, so a renamed test cannot silently shrink the slice. They are the
+# fast ones - a stubbed prober or VMAF, or a two-second fixture - and every mutant of the
+# slice pays for all of them, so the gate prints what each costs when it checks they are
+# green. Measured on a hosted runner (mutation.yml, 2026-12-21): these 71 take 18.6 s
+# together; the 146 tests of the files they come from take 128 s, and the rest of the
+# package is the real-encode suite. A test that needs a full encode does not belong here.
 holdfast-slices:
   - package: internal/engine
     files: [verify.go, swap.go, undo.go, source_room.go]
     tests:
+      # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
+      - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
+      - TestVmafGate_FloorsAreFinalAndAnUnmeasurableRunIsNot
+      - TestVmafGate_UnnameableComparisonFormatIsARejection
+      - TestVmafGate_NamesTheComparisonFormatFromBothStreams
       - TestVmafGate_ChromaFloorRejectsAndNamesTheMetric
       - TestVmafGate_ChromaAboveTheFloorStillSwaps
       - TestVmafGate_ChromaFloorAtZeroDoesNotReject
-      - TestVmafGate_UnmeasurableMetricIsARejection
-      - TestVmafGate_TheScoredStreamIsRecordedOnPassAndAbsentWhenNothingWasCompared
-      - TestVerify_RejectsAnOutputMissingAVideoStream
-      - TestVerify_RejectsAnOutputWhoseVideoStreamsCannotBeCounted
-      - TestVerify_EveryRejectionCarriesTheClassOfItsVerdict
-      - TestVmafGate_FloorsAreFinalAndAnUnmeasurableRunIsNot
-      - TestVmafGate_NamesTheComparisonFormatFromBothStreams
-      - TestVmafGate_UnnameableComparisonFormatIsARejection
-      - TestVerify_RejectsAnOutputMissingAnIntendedStream
-      - TestVerify_RejectsAnOutputCarryingAStreamTheMapDoesNotIntend
-      - TestIntendedMap_CarriesEveryVideoStreamIncludingAttachedPictures
-      - TestIntendedMap_RejectsACoverPictureStandingInForAVideoStream
-      - TestVerify_RejectsAnOutputWhoseStreamsCannotBeEnumerated
-      - TestProcessFile_SkipsASourceWhoseStreamsCannotBeEnumerated
-      - TestIntendedMap_TheArgvAndTheGateReadOneDerivation
-      - TestRemuxOnly_SkipsTheVmafGateAndRecordsWhy
-      - TestRemuxOnly_RejectsAnOutputWhoseVideoIsNotIdentical
-      - TestRemuxOnly_HoldsTheOutputToEveryStructuralGate
-      - TestS0162_AC8_ScorePassErrorIsUnmeasuredAndSourceIntact
-      - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
       - TestLengthParity_TheDurationToleranceIsInclusiveAtItsExactValue
       - TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo
       - TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings
+      - TestVerify_RejectsAnOutputMissingAVideoStream
+      - TestVerify_RejectsAnOutputMissingAnIntendedStream
+      - TestVerify_RejectsAnOutputCarryingAStreamTheMapDoesNotIntend
+      - TestVerify_RejectsAnOutputWhoseStreamsCannotBeEnumerated
+      - TestTiming_AListingThatCannotBeComparedIsRefusedAndClassified
+      - TestClosedGOP_AnUnrunReadDoesNotHideAFoundMismatch
+      - TestClosedGOP_AnOpenGOPOutputUnderAClosedPlanIsRefused
+      - TestPlayability_ACheckThatCannotRunIsTransient
+      - TestPlayability_TheListingIsReadOnce
+      - TestRemuxOnly_RejectsAnOutputWhoseVideoIsNotIdentical
+      - TestRemuxOnly_HoldsTheOutputToEveryStructuralGate
+      # swap.go: the working-name construction and its parsers, the failed-swap decision, the hold-backs.
+      - TestRetainedName_MatchesOnlyWhatTheConstructionProduces
+      - TestTempConstructionName_MatchesOnlyWhatTheConstructionProduces
+      - TestWorkingNames_TheRetainedSuffixGivesWayToTheNameLimit
+      - TestWorkingNames_TheWorkingSuffixGivesWayToTheNameLimit
+      - TestDecideFailedSwap_TheFourCasesAreExhaustive
+      - TestResidualWindowFor_UndeterminedTakesTheNetworkWindow
+      - TestResolvedForm_ComparesPathsTheWayTheDefinitionsDo
+      - TestCoverageBoundedEnumerate_ARetainedReplacementIsHeldWithNoRecordAtAll
+      - TestCoverageBoundedEnumerate_HoldsBackExactlyTheRecordedPaths
+      - TestCoverageBoundedSweep_LeavesATempARecordNames
+      - TestHoldBacksTheDoorUsesAreTheOnesInForce
+      - TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt
       - TestSwapS1_OnLocalStorageTheSourceIsConfirmedUntouched
       - TestSwapS1_OnNetworkStorageTheOutcomeIsIndeterminateNotUntouched
-      - TestSwapS1_OverTheRealClassificationAnIntactSourceIsUntouchedNotParked
-      - TestSwapS2_AppliedIsReportedAppliedWhateverTheStorage
       - TestSwapS2_AFileStillAtTheReplacementPathIsParkedNotApplied
       - TestSwapS3_AppliedBehindAStaleCacheIsIndeterminate
-      - TestSwap_TheClassificationIsTakenAtSwapTime
       - TestSwap_ARestatThatFailsIsIndeterminate
       - TestSwap_AnObservationMatchingNeitherRecordIsIndeterminate
       - TestSwap_IndistinguishablePreSwapRecordsAreIndeterminate
       - TestSwap_CrossFilesystemCauseIsReportedDistinctlyAndNamesBothPaths
       - TestSwap_AnotherFailureIsNotAttributedToTheCrossFilesystemCause
-      - TestGuard_RecordsWhatItComparedAndWhichWindowApplies
       - TestGuard_TheWindowFollowsTheStorageAtTHEMOMENTTHEGUARDRUNS
-      - TestSwap_ASuccessfulSwapReportsExactlyWhatItReportedBefore
-      - TestRestart_TheParkedJobSurvivesAndWithholdsExactlyTwoFiles
-      - TestUnwritableStore_HoldsBothFilesReportsEverythingAndTheNextRunStillLeavesItAlone
-      - TestUnwritableStore_TheAppliedOutcomeIsAlsoHeldAndReported
-      - TestApplied_ALaterRunOffersTheSourcePathAndTheORDINARYRuleSkipsIt
-      - TestResolved_TheNextRunDoesExactlyWhatTheDispositionsSay
-      - TestResolved_ARetainedReplacementIsLeftAloneUnderTheOTHERDeterminationToo
-      - TestRetained_AFreshEncodeNeitherOverwritesNorIsBlockedByARetainedReplacement
-      - TestRetainedName_MatchesOnlyWhatTheConstructionProduces
       - TestStaleTempSweep_StillDiscardsWorkInProgressButNeverARetainedReplacement
-      - TestDecideFailedSwap_TheFourCasesAreExhaustive
-      - TestResidualWindowFor_UndeterminedTakesTheNetworkWindow
-      - TestObserver_TheTwoNewOutcomesAreEmittedAsThemselves
-      - TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt
-      - TestResolvedForm_ComparesPathsTheWayTheDefinitionsDo
-      - TestCoverageBoundedEnumerate_HoldsBackExactlyTheRecordedPaths
-      - TestCoverageBoundedEnumerate_ARetainedReplacementIsHeldWithNoRecordAtAll
-      - TestCoverageBoundedSweep_LeavesATempARecordNames
-      - TestUndo_RetainsTheOriginalBeforeTheSwap
-      - TestUndo_RetentionCostsNoSpace
-      - TestUndo_TheRetainedOriginalIsTheSourceInodeDuringTheSwap
-      - TestUndo_SkipsTheFileWhenTheOriginalCannotBeRetained
-      - TestUndo_ARetentionFailureIsReEvaluatedOnTheNextScan
-      - TestUndo_TurningTheWindowOffClearsAStaleRetentionFailureSkip
-      - TestUndo_OurOwnRetainedLinkDoesNotTripTheHardlinkGuard
-      - TestUndo_AForeignExtraLinkIsStillSkipped
-      - TestUndo_ARetainedOriginalIsNeverEnumerated
-      - TestUndo_ReleasesAnExpiredRetentionAndReportsWhatItReturned
-      - TestUndo_TheScanPassReleasesAndReportsIt
-      - TestUndo_ARecordWithNoRetainedOriginalIsUnrestorableAndReturnsNothing
+      - TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry
+      - TestStrayTemp_AProbeThatCannotBeRunHoldsRatherThanReleases
+      - TestStrayTemp_AnFfprobeThatAnswersNothingAtAllHoldsToo
+      - TestStrayTemp_TheCodecQuestionAsksWhatThisBuildCouldHaveWrittenNotWhatIsConfigured
+      - TestStrayTemp_HeldOnlyWhereTheConstructionCouldHaveProducedTheName
+      # undo.go: retention paths, expiry, release and restore.
+      - TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSooner
       - TestUndo_ReleaseKeepsAMissingRetentionUnderNoConfiguredRoot
       - TestUndo_RestoreRefusesAndKeepsAMissingRetentionUnderNoConfiguredRoot
       - TestUndo_AnUnreadableRetainedOriginalKeepsItsRecord
-      - TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSooner
-      - TestSourceRoom_AJobThatCannotFitIsRefusedBeforeEncodingAndTheScanContinues
-      - TestSourceRoom_TheHostsFiguresAreARefusal
-      - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
-      - TestSourceRoom_RetainedOriginalsAreNeverCreditedBack
-      - TestSourceRoom_TwoJobsOnOneFilesystemCannotBothPassOnTheSameFreeBytes
-      - TestSourceRoom_AJobStopsBeingHeldTheMomentItExits
-      - TestSourceRoom_AFailedFreeSpaceLookupWarnsOnceAndTheJobContinues
-      - TestNoRoom_IsASkipThatTheFirstScanWithRoomReclaims
-      - TestNoRoom_TheMarginRefusesWhatWouldOtherwiseFit
-      - TestNoRoom_TheMarginIsHonouredAtTheBoundary
-      - TestNoRoom_TheMarginIsKeptBesideTheOtherJobsReservations
+      - TestUndo_RetentionCostsNoSpace
+      - TestUndo_AForeignExtraLinkIsStillSkipped
+      - TestUndo_ARetainedOriginalIsNeverEnumerated
+      - TestUndo_TheRetainedOriginalIsTheSourceInodeDuringTheSwap
+      - TestUndo_TheScanPassReleasesAndReportsIt
+      - TestUndo_ReleasesAnExpiredRetentionAndReportsWhatItReturned
+      - TestUndo_ARecordWithNoRetainedOriginalIsUnrestorableAndReturnsNothing
+      - TestSwapUndo_AnIndeterminateOutcomeHOLDSTheRetainedOriginal
+      - TestSwapUndo_AnUntouchedSourceReleasesTheRetentionItNoLongerNeeds
+      - TestS0177AC11_AnUnrecordedLinkAtEitherRetainedNameIsNotReadAsForeign
+      # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free
       - TestRoomProperty_ConcurrentJobsOnOneFilesystem
-      - TestStrayTemp_TheSweepKeepsAFinishedReplacementAndStillTakesAPartialEncode
-      - TestStrayTemp_HeldOnlyWhereTheConstructionCouldHaveProducedTheName
-      - TestTempConstructionName_MatchesOnlyWhatTheConstructionProduces
-      - TestStrandedReplacement_AWholeLaterRunLeavesItAloneAndStillDoesItsWork
-      - TestStrayTemp_TheCodecQuestionAsksWhatThisBuildCouldHaveWrittenNotWhatIsConfigured
-      - TestStrayTemp_AProbeThatCannotBeRunHoldsRatherThanReleases
-      - TestStrayTemp_AnFfprobeThatAnswersNothingAtAllHoldsToo
-      - TestStrayTemp_NothingBesideItHoldsWhateverElseCouldNotBeEstablished
-      - TestStrayTemp_AFileThisProcessCannotReadHoldsEvenWithItsSourceBesideIt
-      - TestStrayTemp_TheSourceBesideQuestionIsAskedBeforeAnythingThatCanFail
-      - TestStrayTemp_ACodecNoEncoderHereWritesIsStillSwept
-      - TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry
-      - TestSwapUndo_AnUntouchedSourceReleasesTheRetentionItNoLongerNeeds
-      - TestSwapUndo_AnIndeterminateOutcomeHOLDSTheRetainedOriginal
-      - TestTiming_AVariableRateSourceKeepsItsTimesThroughTheEncode
-      - TestTiming_TheGateRefusesAnEncodeThatCollapsedTheTimestamps
-      - TestTiming_AContainerThatStoresNoPresentationTimeIsReadByItsDecodeTimes
-      - TestTiming_ASourceWhoseFirstPacketsADecoderCannotShowIsNotRefused
-      - TestTiming_LeadingPicturesADecoderShowsAreNotAllowedFor
-      - TestTiming_ADecodeTimedSourceCutBetweenKeyframesIsHeldFrameForFrame
-      - TestTiming_UntimedPacketsAreCountedByTheDecoder
-      - TestTiming_ASourceThatCarriesFramesOnOneInstantIsNotRefusedForThem
-      - TestTiming_TheGateHoldsARemux
-      - TestTiming_AListingThatCannotBeComparedIsRefusedAndClassified
-      - TestVerify_ChapterParity
-      - TestChapterParity_RealEncodeCarriesTheChaptersAndSwaps
-      - TestHoldBacksTheDoorUsesAreTheOnesInForce
-      - TestRunOneshotMarksItsPassInFlight
-      - TestWorkingNames_TheWorkingSuffixGivesWayToTheNameLimit
-      - TestWorkingNames_TheRetainedSuffixGivesWayToTheNameLimit
-      - TestS0177AC1_TheWorkingFileBesideTheSourceEndsInHoldfastPart
-      - TestS0177AC2_TheAcceptedCopyBesideTheSourceEndsInHoldfastPart
-      - TestS0177AC3_TheReplacementIsSwappedToItsOwnNameInItsExtensionsContainer
-      - TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension
-      - TestS0177AC5_AnOutputExtensionWithNoKnownContainerFailsTheJobNamingIt
-      - TestS0177AC6_AFailedOrRefusedEncodeLeavesNoHoldfastPartFile
-      - TestS0177AC9_AClosedWindowReleasesANewFormRetentionAndReportsIt
-      - TestS0177AC11_AnUnrecordedLinkAtEitherRetainedNameIsNotReadAsForeign
-      - TestS0177AC12_ARetentionCarriesAnUnrecordedEarlierLinkToTheNewName
-      - TestS0177AC13_AScanPassSweepsAPartialEncodeAtEitherWorkingName
-      - TestS0177AC14_AStrandedReplacementAtEitherWorkingNameSurvivesTwoPasses
-      - TestS0177AC15_NewFormNamesAreNeverSourcesWhateverVideoExtsSays
-      - TestSwap_ReplacementCarriesTheSourcesOwnerWhenPermitted
-      - TestSwap_OwnershipNotPermittedProceedsAndIsLoggedOncePerRun
-      - TestSwap_PreserveMtimeCarriesTheSourcesModTime
-      - TestSwap_PreserveMtimeStillProducesAFreshFingerprint
-      - TestSwap_MetadataFailureFailsTheSwapWithTheSourceUntouched
-      - TestSwap_MetadataFailureOnTheContainerChangingShapeAlsoLeavesBothFilesAlone
-      - TestSwap_MetadataIsAppliedBeforeTheDurabilityBarrierAndOutsideTheRefingerprintWindow
-      - TestClosedGOP_AnOpenGOPOutputUnderAClosedPlanIsRefused
-      - TestClosedGOP_TheSameOutputUnderAnOpenOrUnsetPlanPasses
-      - TestClosedGOP_HoldfastsOwnClosedEncodePasses
-      - TestPlayability_AnOutputThatDoesNotStartAtAKeyframeIsRefused
-      - TestPlayability_TheKeysTurnItOff
-      - TestPlayability_ACheckThatCannotRunIsTransient
-      - TestPlayability_TheListingIsReadOnce
-      - TestClosedGOP_AnUnrunReadDoesNotHideAFoundMismatch
-      - TestRegress0088F1_AcceptsAnOutputCarryingADroppedCommentaryTrack
+      - TestNoRoom_TheMarginIsHonouredAtTheBoundary
+      - TestNoRoom_TheMarginIsKeptBesideTheOtherJobsReservations
+      - TestNoRoom_TheMarginRefusesWhatWouldOtherwiseFit
+      - TestSourceRoom_TheHostsFiguresAreARefusal
+      - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
