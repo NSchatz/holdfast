@@ -168,7 +168,7 @@ if [ -f "$repo/mutation-runner-report.json" ]; then
   echo "::error::mutation selftest AC-3: the runner was invoked for an empty scope" >&2
   failed=$((failed + 1))
 else
-  grep -q '"score": null' "$repo/mutation-report.json" \
+  grep -q '^  "score": null' "$repo/mutation-report.json" \
     && grep -q '"in_scope": false' "$repo/mutation-report.json" \
     && printf '  ok  AC-3 defeated: the report carries a NULL score and in_scope false, never a zero\n' \
     && pass=$((pass + 1)) \
@@ -221,7 +221,7 @@ cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" 
 run_expect 0 AC-1 "a diff-scoped run scores the changed in-domain file" 'internal/schedule/selftest_probe.go' 'mutation score'
 if grep -q 'selftest_probe.go' "$repo/mutation-report.json" \
    && ! grep -q 'internal/store/selftest_probe.go' "$repo/mutation-report.json" \
-   && ! grep -q '"score": null' "$repo/mutation-report.json"; then
+   && ! grep -q '^  "score": null' "$repo/mutation-report.json"; then
   printf '  ok  AC-1 defeated: the report names the mutated file and a score, and the EXCLUDED file is absent\n'
   pass=$((pass + 1))
 else
