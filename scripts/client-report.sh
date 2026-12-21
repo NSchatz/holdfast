@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# client-report.sh - the owner's live check of their own Plex, Sonarr or Radarr: it sends the
+# client-report.sh - the owner's live check of their own Plex, Jellyfin, Sonarr or Radarr: it sends the
 # requests holdfast's shipped clients send, and writes a redacted report for the owner to
 # commit (brief T49). No goal, test or gate ever runs it against a real service.
 #
 #   scripts/client-report.sh --service plex   --config /srv/holdfast/config.yaml --image holdfast:live \
 #       --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
-#   scripts/client-report.sh --service sonarr --config ./config.yaml             # host mode: go run
+#   scripts/client-report.sh --service jellyfin --config ./config.yaml           # host mode: go run
+#   scripts/client-report.sh --service sonarr --config ./config.yaml
 #   scripts/client-report.sh --service radarr --config ./config.yaml --bin ./holdfast-client-report
 #   scripts/client-report.sh --verify testdata/client-reports/plex-2026-10-02.json
 #
@@ -21,8 +22,9 @@
 # write it if the resolved credential or the configured address is anywhere in its bytes.
 #
 # The checks are read-only unless ONE write check is asked for by name: --refresh-dir (plex:
-# one partial refresh of that one directory) or --rescan-dir (sonarr, radarr: one
-# RescanSeries or RescanMovie, by id, for the owner of that directory).
+# one partial refresh of that one directory; jellyfin: one POST /Library/Media/Updated naming
+# that one directory) or --rescan-dir (sonarr, radarr: one RescanSeries or RescanMovie, by id,
+# for the owner of that directory).
 #
 # What it refuses: a missing tool (named), an existing report (never overwritten), and
 # everything the Go half refuses. Every refusal writes no report and exits non-zero.
@@ -36,12 +38,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat <<'EOF'
-usage: client-report.sh --service plex|sonarr|radarr --config CONFIG [--out PATH]
+usage: client-report.sh --service plex|jellyfin|sonarr|radarr --config CONFIG [--out PATH]
                         [--image REF [--docker-arg ARG]... | --bin PATH]
                         [--refresh-dir DIR | --rescan-dir DIR]
        client-report.sh --verify REPORT [--image REF | --bin PATH]
 
-  --service KIND    the service to check: plex, sonarr or radarr (required)
+  --service KIND    the service to check: plex, jellyfin, sonarr or radarr (required)
   --config CONFIG   the holdfast configuration naming the service: its `<service>_url`, its
                     credential by reference and its path map are read exactly as holdfast
                     reads them (required)
@@ -56,7 +58,8 @@ usage: client-report.sh --service plex|sonarr|radarr --config CONFIG [--out PATH
                     --docker-arg=--network=media
   --bin PATH        host mode with a built binary (go build -o PATH ./scripts/clientreport)
                     instead of `go run`
-  --refresh-dir DIR plex only, a WRITE: one partial refresh of that one directory
+  --refresh-dir DIR plex or jellyfin only, a WRITE: one partial refresh (plex) or one media
+                    update (jellyfin) of that one directory
   --rescan-dir DIR  sonarr or radarr only, a WRITE: one rescan command, by id, for the
                     series or movie that owns that directory
   --verify REPORT   check that an existing report carries only what a report may carry
@@ -145,8 +148,8 @@ fi
 
 # --- the check ------------------------------------------------------------------------------------
 case "$SERVICE" in
-  plex|sonarr|radarr) ;;
-  *) usage >&2; die "--service must be plex, sonarr or radarr" ;;
+  plex|jellyfin|sonarr|radarr) ;;
+  *) usage >&2; die "--service must be plex, jellyfin, sonarr or radarr" ;;
 esac
 [ -n "$CONFIG" ] || { usage >&2; die "--config is required"; }
 [ -f "$CONFIG" ] || die "no configuration at $CONFIG"

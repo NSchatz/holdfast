@@ -1,6 +1,6 @@
 # Client reports
 
-`scripts/client-report.sh` is how a result from a real Plex, Sonarr or Radarr reaches this
+`scripts/client-report.sh` is how a result from a real Plex, Jellyfin, Sonarr or Radarr reaches this
 repository. The gate and CI never contact one: the clients in `internal/mediaclient` are proven
 against fakes ([`docs/design/media-clients.md`](design/media-clients.md#media-clients)). A report
 is the evidence from a real service, run by the owner against their own installation and
@@ -10,8 +10,9 @@ committed under `testdata/client-reports/`. It is the same pattern as
 ## What it does
 
 1. Reads the service's address, its credential and its path map from a holdfast configuration,
-   exactly as holdfast reads them: `plex_url`, `plex_token` and `plex_path_map`, or the `sonarr_`
-   and `radarr_` keys ([`docs/post-swap-hook.md`](post-swap-hook.md)). The credential is a
+   exactly as holdfast reads them: `plex_url`, `plex_token` and `plex_path_map`, the
+   `jellyfin_url`, `jellyfin_api_key` and `jellyfin_path_map` keys, or the `sonarr_` and `radarr_`
+   keys ([`docs/post-swap-hook.md`](post-swap-hook.md)). The credential is a
    `file:` or `cmd:` reference resolved inside the process that sends the requests
    ([`docs/secrets.md`](secrets.md)); it is never an argument and never in the environment. Only
    the checked service's credential is resolved.
@@ -50,6 +51,20 @@ The sessions check settles what the play hold assumes
 `Metadata[].Media[].Part[].file` is present. It is only observed while something is playing, so
 start a playback before running the Plex check.
 
+**Jellyfin** (the key is an API key from Dashboard, API Keys; it travels in
+`Authorization: MediaBrowser Token="..."` alone, as the shipped client sends it, and a 401 or 403
+is recorded as `unauthorized`):
+
+| request | what is recorded |
+|---|---|
+| `GET /System/Info/Public` | the server `version`, and `product`: `Jellyfin Server` when the server names itself that, `other` when it names anything else (an Emby server, which holdfast does not support). It needs no key, so it says nothing about one; `GET /System/Info` would, but it needs an elevated key and answers far more than a version. |
+| `GET /Library/VirtualFolders` | the number of libraries and how many the shipped decoding reads; for each its `collection_type` (`movies`, `tvshows`, `music`, `musicvideos`, `homevideos`, `boxsets`, `books`, `mixed`, `other`, or empty when null), its number of locations, and whether every location is an absolute path; how many configured library roots, through `jellyfin_path_map`, land inside a library location, and how many contain one. |
+| `GET /Sessions` | the number of sessions and how many the shipped decoding reads; how many are playing (carry a `NowPlayingItem`), how many of those carry an absolute `NowPlayingItem.Path`, and how many the play hold would act on (a path the path map covers). `every_playing_session_carries_path` is null when nothing was playing. The path itself is never recorded. |
+
+The sessions check settles what Jellyfin's play hold assumes: that a playing session's
+`NowPlayingItem.Path` is filled, in the spelling `jellyfin_path_map` is written against. Start a
+playback before running the Jellyfin check too.
+
 **Sonarr and Radarr:**
 
 | request | what is recorded |
@@ -66,11 +81,15 @@ The checks above only read. A write is sent only when the owner types its flag:
 
 - `--refresh-dir <dir>` (Plex): one partial refresh of that one directory,
   `POST /library/sections/{section}/refresh?path={directory}`.
+- `--refresh-dir <dir>` (Jellyfin): the library that owns that directory is found with
+  `GET /Library/VirtualFolders`, and one `POST /Library/Media/Updated` names that one directory.
+  A directory that is itself a library location, or that no library owns, is not sent.
 - `--rescan-dir <dir>` (Sonarr, Radarr): the series or movie that owns that directory is found
   and sent one `RescanSeries` or `RescanMovie` carrying its id.
 
 `<dir>` is a directory as holdfast sees it. Both are the requests a swap would cause, built by
-the same code, which cannot build a whole-section refresh or a command with no id; with no owner
+the same code, which cannot build a whole-section refresh, an update for a whole library location
+or a command with no id; with no owner
 found, nothing is sent and the report says so. The report records the lookup, whether an owner
 was found, whether the request was sent and accepted, its status, and for Sonarr and Radarr the
 command's `name` and `status` as answered (`queued`, `started` and so on). Read
@@ -81,10 +100,11 @@ command's `name` and `status` as answered (`queued`, `started` and so on). Read
 Nothing a service answers is copied into a report. The report is one closed structure
 (`scripts/clientreport/report.go`): numbers, booleans, and strings that are either this build's
 own words (the request labels, the failure classes, the section types, `sonarr` and `radarr`,
-the command names and statuses) or shaped like a version number. A string from a service that is
+the command names and statuses, `Jellyfin Server` and Jellyfin's collection types) or shaped like
+a version number. A string from a service that is
 neither becomes `other` or `unrecognized`. So a report has no field for an address, host name,
-port, URL, token or API key, machine identifier, library or section title, series or movie
-title, file or directory path, user name or device name, and the directory given to a write flag
+port, URL, token or API key, machine identifier or server id, server name, library or section
+title, series or movie title, file or directory path, user name or device name, and the directory given to a write flag
 is not recorded either.
 
 Two checks then run over the encoded report, and either one refusing means no file is written:
@@ -123,6 +143,8 @@ resolves. From a clone of `main`:
 docker build --build-arg COMMIT="$(git rev-parse --short HEAD)" -t holdfast:live .
 # Plex (start a playback first, so the sessions check has something to observe)
 scripts/client-report.sh --service plex --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
+# Jellyfin (start a playback first too)
+scripts/client-report.sh --service jellyfin --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
 # Sonarr
 scripts/client-report.sh --service sonarr --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
 # Radarr
@@ -136,6 +158,7 @@ The optional write checks, one directory each:
 
 ```bash
 scripts/client-report.sh --service plex --refresh-dir "/media/movies/Example Film (2001)" --out testdata/client-reports/plex-2026-10-02-refresh.json --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
+scripts/client-report.sh --service jellyfin --refresh-dir "/media/movies/Example Film (2001)" --out testdata/client-reports/jellyfin-2026-12-21-refresh.json --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
 scripts/client-report.sh --service sonarr --rescan-dir "/media/tv/Example Show" --out testdata/client-reports/sonarr-2026-10-02-rescan.json --config /srv/holdfast/config.yaml --image holdfast:live --docker-arg=-v --docker-arg=/srv/holdfast/secrets:/run/secrets:ro
 ```
 
@@ -174,5 +197,15 @@ Read 2026-10-02:
   `cancelled`, `orphaned`):
   <https://raw.githubusercontent.com/Sonarr/Sonarr/develop/src/Sonarr.Api.V3/openapi.json> and
   <https://raw.githubusercontent.com/Radarr/Radarr/develop/src/Radarr.Api.V3/openapi.json>.
+- Jellyfin, read 2026-12-21 at tag `v12.4` (<https://github.com/jellyfin/jellyfin/tree/v12.4>):
+  `GET /System/Info/Public` has no `[Authorize]` on the method or the controller
+  (`Jellyfin.Api/Controllers/SystemController.cs`) and answers a `PublicSystemInfo`
+  (`MediaBrowser.Model/System/PublicSystemInfo.cs`) whose `Version` is the server's version and
+  whose `ProductName` is the entry assembly's product (`Emby.Server.Implementations/SystemManager.cs`,
+  `ApplicationHost.cs`), `Jellyfin Server` (`Jellyfin.Server/Properties/AssemblyInfo.cs`);
+  `GET /System/Info` needs `FirstTimeSetupOrIgnoreParentalControl`. A library's `CollectionType`
+  is a `CollectionTypeOptions` (`MediaBrowser.Model/Entities/CollectionTypeOptions.cs`). The
+  library, session and update requests are the shipped client's, sourced in
+  [`docs/design/media-clients.md`](design/media-clients.md#jellyfin).
 - The `eventType` `Test` body of the Webhook connection's test is ASSUMED from the applications'
   webhook payloads; no live application was asked.

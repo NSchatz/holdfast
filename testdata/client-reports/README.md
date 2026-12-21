@@ -2,7 +2,7 @@
 
 One JSON file per service and day, named `<service>-<YYYY-MM-DD>.json` (with an optional
 `-<suffix>` for a write check), written by `scripts/client-report.sh` against the owner's own
-Plex, Sonarr or Radarr and committed by the owner. Each records what the requests holdfast's
+Plex, Jellyfin, Sonarr or Radarr and committed by the owner. Each records what the requests holdfast's
 shipped clients send came to: versions, HTTP status codes, counts, booleans and failure classes.
 
 A report carries no address, host name, port, URL, credential, machine identifier, title, path,

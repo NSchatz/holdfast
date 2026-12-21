@@ -12,13 +12,14 @@ import (
 )
 
 // Schema is the report's schema number. A change to any field below moves it.
-const Schema = 1
+const Schema = 2
 
 // The service kinds.
 const (
-	servicePlex   = "plex"
-	serviceSonarr = "sonarr"
-	serviceRadarr = "radarr"
+	servicePlex     = "plex"
+	serviceSonarr   = "sonarr"
+	serviceRadarr   = "radarr"
+	serviceJellyfin = "jellyfin"
 )
 
 // The request labels: the method and path of each request a report can name. They are this
@@ -33,10 +34,23 @@ const (
 	reqSonarrList   = "GET /api/v3/series"
 	reqRadarrList   = "GET /api/v3/movie"
 	reqArrCommand   = "POST /api/v3/command"
+	reqJellyInfo    = "GET /System/Info/Public"
+	reqJellyFolders = "GET /Library/VirtualFolders"
+	reqJellySession = "GET /Sessions"
+	reqJellyUpdated = "POST /Library/Media/Updated"
 )
 
 var requestLabels = []string{reqPlexIdentity, reqPlexSections, reqPlexSessions, reqPlexRefresh,
-	reqArrStatus, reqSonarrList, reqRadarrList, reqArrCommand}
+	reqArrStatus, reqSonarrList, reqRadarrList, reqArrCommand,
+	reqJellyInfo, reqJellyFolders, reqJellySession, reqJellyUpdated}
+
+// The Jellyfin product name and collection types a report may carry (mediaclient's
+// vocabulary, spelled out so Verify holds each field to its own set).
+var (
+	jellyfinProducts        = []string{"", mediaclient.OtherValue, "Jellyfin Server"}
+	jellyfinCollectionTypes = []string{"", mediaclient.OtherValue, "movies", "tvshows", "music", "musicvideos",
+		"homevideos", "boxsets", "books", "mixed"}
+)
 
 const (
 	dateLayout   = "2006-01-02"
@@ -71,9 +85,10 @@ type Report struct {
 	Config   ConfigFacts `json:"config"`
 	// CredentialAccepted is false when a request that needs the credential was answered 401
 	// or 403, true when one succeeded, and null when the service was never reached.
-	CredentialAccepted *bool       `json:"credential_accepted"`
-	Plex               *PlexReport `json:"plex,omitempty"`
-	Arr                *ArrReport  `json:"arr,omitempty"`
+	CredentialAccepted *bool           `json:"credential_accepted"`
+	Plex               *PlexReport     `json:"plex,omitempty"`
+	Arr                *ArrReport      `json:"arr,omitempty"`
+	Jellyfin           *JellyfinReport `json:"jellyfin,omitempty"`
 }
 
 // Build is the holdfast build that ran the check.
@@ -174,6 +189,53 @@ type ArrLibrary struct {
 	ALibraryRootMapsOntoTheirPath bool `json:"a_library_root_maps_onto_an_item_path"`
 }
 
+// JellyfinReport is the Jellyfin check.
+type JellyfinReport struct {
+	Info      JellyfinInfo      `json:"info"`
+	Libraries JellyfinLibraries `json:"libraries"`
+	Sessions  JellyfinSessions  `json:"sessions"`
+	Refresh   *WriteReport      `json:"refresh,omitempty"`
+}
+
+// JellyfinInfo is the server's version, and whether it names itself Jellyfin.
+type JellyfinInfo struct {
+	Request
+	Version string `json:"version"`
+	Product string `json:"product"`
+}
+
+// JellyfinLibraries is the libraries (virtual folders), as counts and booleans.
+type JellyfinLibraries struct {
+	Request
+	Count                        int               `json:"count"`
+	LibrariesTheClientReads      int               `json:"libraries_the_client_reads"`
+	Libraries                    []JellyfinLibrary `json:"libraries"`
+	EveryLocationIsAbsolute      bool              `json:"every_location_is_absolute"`
+	LibraryRootsInsideALocation  int               `json:"library_roots_inside_a_location"`
+	LibraryRootsContainingOne    int               `json:"library_roots_containing_a_location"`
+	ALibraryRootMapsIntoALibrary bool              `json:"a_library_root_maps_into_a_library"`
+}
+
+// JellyfinLibrary is one library.
+type JellyfinLibrary struct {
+	CollectionType          string `json:"collection_type"`
+	Locations               int    `json:"locations"`
+	EveryLocationIsAbsolute bool   `json:"every_location_is_absolute"`
+}
+
+// JellyfinSessions is the sessions, as counts: whether a playing session carries
+// `NowPlayingItem.Path`, which the play hold reads. Never the path itself.
+type JellyfinSessions struct {
+	Request
+	Count                   int `json:"count"`
+	SessionsTheClientReads  int `json:"sessions_the_client_reads"`
+	SessionsPlaying         int `json:"sessions_playing"`
+	SessionsPlayingWithPath int `json:"sessions_playing_with_path"`
+	SessionsTheHoldActsOn   int `json:"sessions_the_hold_acts_on"`
+	// EveryPlayingSessionCarriesPath is null when no session was playing: nothing was observed.
+	EveryPlayingSessionCarriesPath *bool `json:"every_playing_session_carries_path"`
+}
+
 // WriteReport is the one write check, present only when the owner asked for it.
 type WriteReport struct {
 	Lookup     Request `json:"lookup"`
@@ -199,7 +261,7 @@ func encode(r *Report) ([]byte, error) {
 // ownWords is every string this build itself can put into a report: the vocabulary of the
 // clients' facts, the service kinds, the request labels and the two URL schemes.
 func ownWords() map[string]bool {
-	words := map[string]bool{"": true, servicePlex: true, serviceSonarr: true, serviceRadarr: true,
+	words := map[string]bool{"": true, servicePlex: true, serviceSonarr: true, serviceRadarr: true, serviceJellyfin: true,
 		"http": true, "https": true, unknown: true}
 	for _, w := range mediaclient.Vocabulary() {
 		words[w] = true
@@ -278,7 +340,7 @@ func Verify(encoded []byte) error {
 	var versions []string
 	var writes []*WriteReport
 	switch {
-	case r.Service == servicePlex && r.Plex != nil && r.Arr == nil:
+	case r.Service == servicePlex && r.Plex != nil && r.Arr == nil && r.Jellyfin == nil:
 		requests = append(requests, r.Plex.Identity.Request, r.Plex.Sections.Request, r.Plex.Sessions.Request)
 		versions = append(versions, r.Plex.Identity.Version)
 		writes = append(writes, r.Plex.Refresh)
@@ -290,7 +352,23 @@ func Verify(encoded []byte) error {
 				return errors.New("a section type is not one a report may carry")
 			}
 		}
-	case (r.Service == serviceSonarr || r.Service == serviceRadarr) && r.Arr != nil && r.Plex == nil:
+	case r.Service == serviceJellyfin && r.Jellyfin != nil && r.Plex == nil && r.Arr == nil:
+		j := r.Jellyfin
+		requests = append(requests, j.Info.Request, j.Libraries.Request, j.Sessions.Request)
+		versions = append(versions, j.Info.Version)
+		writes = append(writes, j.Refresh)
+		if !in(j.Info.Product, jellyfinProducts...) {
+			return errors.New("its product name is not one a report may carry")
+		}
+		if j.Libraries.Libraries == nil {
+			return errors.New("its library list is missing")
+		}
+		for _, l := range j.Libraries.Libraries {
+			if !in(l.CollectionType, jellyfinCollectionTypes...) {
+				return errors.New("a collection type is not one a report may carry")
+			}
+		}
+	case (r.Service == serviceSonarr || r.Service == serviceRadarr) && r.Arr != nil && r.Plex == nil && r.Jellyfin == nil:
 		requests = append(requests, r.Arr.Status.Request, r.Arr.Library.Request)
 		versions = append(versions, r.Arr.Status.Version)
 		writes = append(writes, r.Arr.Rescan)
