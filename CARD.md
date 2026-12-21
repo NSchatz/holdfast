@@ -13,7 +13,7 @@ a source only after the replacement passed every gate. Public repository, AGPL.
   (`docs/api-reference.md`); its generated schema at `GET /api/schema`.
 - Prometheus metrics at `/metrics`, and shoutrrr notifications (`internal/metrics`, `internal/notify`).
 - Intake from Sonarr and Radarr webhooks and `POST /api/scan`; post-swap rescans of Radarr,
-  Sonarr and Plex, and a Plex play hold (`docs/post-swap-hook.md`).
+  Sonarr, Plex and Jellyfin, and a Plex and Jellyfin play hold (`docs/post-swap-hook.md`).
 - Remote worker nodes over a lease protocol (`docs/design/nodes.md`).
 - A redacted hardware report and client report a GPU or media host can run
   (`scripts/hw-report.sh`, `scripts/client-report.sh`; `docs/hardware-reports.md`).

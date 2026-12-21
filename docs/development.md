@@ -50,7 +50,7 @@ tool proves its unhappy paths.
   `make install-hooks` (the one setup step) puts it on the pre-commit path. Both `secret-scan` and
   its self-test ride `make check`. Synthetic `config.example.yaml` only; real `config.yaml` is gitignored.
 - A credential is reached BY REFERENCE. `server_auth_token`, `server_read_token`, `notify_url`,
-  `tautulli_api_key`, `radarr_api_key`, `sonarr_api_key`, `plex_token`, `webhook_token`, `node_token` and `server_tls_key` carry
+  `tautulli_api_key`, `radarr_api_key`, `sonarr_api_key`, `plex_token`, `jellyfin_api_key`, `webhook_token`, `node_token` and `server_tls_key` carry
   `file:<path>` or `cmd:<argv>`, never a value, and a literal in the file or in `HOLDFAST_*` refuses to
   start - a credential in holdfast's environment is inherited by every `ffmpeg` child.
   `config.SecretBearingKeys` is the closed list; a new credential-bearing key joins it or it is not one. A
@@ -83,8 +83,8 @@ and only with a `rename-guard-allow` marker.
 `docs/secrets.md` the reference forms, the resolver contract and its documented timeout bound, the
 scanner's ruleset, exit codes and one setup step, and the identity scan · `docs/docker.md` deployment
 (volumes, permissions, TZ, GPU passthrough, security posture) · `docs/migration.md` the cutover from the
-Bash transcoder and Tdarr · `docs/post-swap-hook.md` the Radarr, Sonarr and Plex clients: their keys and
-requests, the arr re-download warning, the drain bound and the Plex play hold · `docs/requeue.md` what a
+Bash transcoder and Tdarr · `docs/post-swap-hook.md` the Radarr, Sonarr, Plex and Jellyfin clients: their keys and
+requests, the arr re-download warning, the drain bound and the play hold · `docs/requeue.md` what a
 terminal row records about the configuration it was decided under, and the lever for the rows a
 configuration change cannot reason about · `docs/reroot.md` carrying the ledger across a library root
 that moved: what it rewrites, the evidence it takes and what it refuses · `docs/test-mass.md` how much

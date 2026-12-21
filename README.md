@@ -90,15 +90,16 @@ and fixes the trust gaps:
   `GET /api/playback` and the `holdfast_playback_*` metrics - with the `holdfast restore` command
   while the original is still retained. It never restores or re-encodes anything itself
   ([docs/design/playback-evidence.md](docs/design/playback-evidence.md#playback-evidence)).
-- **Radarr, Sonarr and Plex are told, and a file being played is left alone.** Off by default.
-  With a target's address and credential set, a committed swap asks the one Radarr movie or
-  Sonarr series that owns the file's directory to rescan (`RescanMovie`, `RescanSeries`) and asks
-  Plex for a partial scan of that directory - once each, off the encode workers, and a failed
-  request is a warning that changes nothing about the job. With Plex configured, a file Plex is
-  playing is not started and not swapped until it stops; [the hold only
-  delays](docs/design/media-clients.md#play-hold), and it fails open. Each target has its own
-  [path map](docs/design/media-clients.md#path-maps) (`radarr_path_map`, `sonarr_path_map`,
-  `plex_path_map`), since each usually sees the library under different mounts.
+- **Radarr, Sonarr, Plex and Jellyfin are told, and a file being played is left alone.** Off by
+  default. With a target's address and credential set, a committed swap asks the one Radarr movie
+  or Sonarr series that owns the file's directory to rescan (`RescanMovie`, `RescanSeries`), asks
+  Plex for a partial scan of that directory, and tells Jellyfin that directory changed -
+  once each, off the encode workers, and a failed request is a warning that changes nothing about
+  the job. With Plex or Jellyfin configured, a file either is playing is not started and not
+  swapped until it stops; [the hold only delays](docs/design/media-clients.md#play-hold), and it
+  fails open. Each target has its own [path map](docs/design/media-clients.md#path-maps)
+  (`radarr_path_map`, `sonarr_path_map`, `plex_path_map`, `jellyfin_path_map`), since each usually
+  sees the library under different mounts.
   Read the re-download warning first
   ([docs/post-swap-hook.md](docs/post-swap-hook.md#x265-warning),
   [docs/design/media-clients.md](docs/design/media-clients.md#media-clients)).

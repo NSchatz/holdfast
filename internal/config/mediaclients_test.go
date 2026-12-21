@@ -22,9 +22,10 @@ func loadValidated(t *testing.T, cfg string) (*Config, error) {
 
 const mediaBase = "library_roots:\n  - /mnt/media\n"
 
-// The three credential keys, and the address each one enables a target with.
+// The four credential keys, and the address each one enables a target with.
 var mediaCredentials = []struct{ key, urlKey string }{
 	{"plex_token", "plex_url"},
+	{"jellyfin_api_key", "jellyfin_url"},
 	{"sonarr_api_key", "sonarr_url"},
 	{"radarr_api_key", "radarr_url"},
 }
@@ -235,7 +236,7 @@ func TestMediaTargets_AC13_APathMapSideThatIsNotAbsoluteIsRefused(t *testing.T) 
 		{"a repeated from", "  - {from: /a, to: /b}\n  - {from: /a/, to: /c}\n", "[1].from"},
 		{"a repeated to", "  - {from: /a, to: /b}\n  - {from: /c, to: /b}\n", "[1].to"},
 	}
-	for _, key := range []string{"radarr_path_map", "sonarr_path_map", "plex_path_map"} {
+	for _, key := range []string{"radarr_path_map", "sonarr_path_map", "plex_path_map", "jellyfin_path_map"} {
 		for _, tc := range cases {
 			t.Run(key+"/"+tc.name, func(t *testing.T) {
 				_, err := loadValidated(t, mediaBase+key+":\n"+tc.yaml)
@@ -263,8 +264,8 @@ func TestMediaTargets_AC13_APathMapSideThatIsNotAbsoluteIsRefused(t *testing.T) 
 	}
 }
 
-// TestMediaTargets_OffByDefaultAndReadAsWritten: with none of the nine keys written no
-// target is enabled, and with all nine written each target carries its own address and map.
+// TestMediaTargets_OffByDefaultAndReadAsWritten: with none of the twelve keys written no
+// target is enabled, and with all twelve written each target carries its own address and map.
 func TestMediaTargets_OffByDefaultAndReadAsWritten(t *testing.T) {
 	c, err := loadValidated(t, mediaBase)
 	if err != nil {
@@ -282,7 +283,9 @@ func TestMediaTargets_OffByDefaultAndReadAsWritten(t *testing.T) {
 		"sonarr_url: http://sonarr.invalid:8989\nsonarr_api_key: file:/run/secrets/sonarr\n"+
 		"sonarr_path_map:\n  - from: /mnt/media/tv\n    to: /tv\n"+
 		"plex_url: http://plex.invalid:32400\nplex_token: file:/run/secrets/plex\n"+
-		"plex_path_map:\n  - {from: /mnt/media, to: /data/media}\n  - {from: /mnt/media/tv, to: /data/shows}\n")
+		"plex_path_map:\n  - {from: /mnt/media, to: /data/media}\n  - {from: /mnt/media/tv, to: /data/shows}\n"+
+		"jellyfin_url: http://jellyfin.invalid:8096/\njellyfin_api_key: cmd:/bin/cat /run/secrets/jellyfin\n"+
+		"jellyfin_path_map:\n  - {from: /mnt/media, to: /media}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,9 +294,10 @@ func TestMediaTargets_OffByDefaultAndReadAsWritten(t *testing.T) {
 		from string
 		to   string
 	}{
-		"radarr": {"http://radarr.invalid:7878", "/mnt/media/movies/Film/a.mkv", "/movies/Film/a.mkv"},
-		"sonarr": {"http://sonarr.invalid:8989", "/mnt/media/tv/Show/S1/e.mkv", "/tv/Show/S1/e.mkv"},
-		"plex":   {"http://plex.invalid:32400", "/mnt/media/tv/Show/S1/e.mkv", "/data/shows/Show/S1/e.mkv"},
+		"radarr":   {"http://radarr.invalid:7878", "/mnt/media/movies/Film/a.mkv", "/movies/Film/a.mkv"},
+		"sonarr":   {"http://sonarr.invalid:8989", "/mnt/media/tv/Show/S1/e.mkv", "/tv/Show/S1/e.mkv"},
+		"plex":     {"http://plex.invalid:32400", "/mnt/media/tv/Show/S1/e.mkv", "/data/shows/Show/S1/e.mkv"},
+		"jellyfin": {"http://jellyfin.invalid:8096", "/mnt/media/tv/Show/S1/e.mkv", "/media/tv/Show/S1/e.mkv"},
 	}
 	names := []string{}
 	for _, target := range c.MediaTargets() {
@@ -306,15 +310,15 @@ func TestMediaTargets_OffByDefaultAndReadAsWritten(t *testing.T) {
 			t.Errorf("%s: Map(%q) = %q, want %q", target.Name, w.from, got, w.to)
 		}
 	}
-	if strings.Join(names, ",") != "radarr,sonarr,plex" {
-		t.Errorf("the targets are reported as %v, want radarr, sonarr, plex in that order", names)
+	if strings.Join(names, ",") != "radarr,sonarr,plex,jellyfin" {
+		t.Errorf("the targets are reported as %v, want radarr, sonarr, plex, jellyfin in that order", names)
 	}
 	defer func() {
 		if recover() == nil {
 			t.Error("MediaTarget with an unknown name did not panic")
 		}
 	}()
-	c.MediaTarget("jellyfin")
+	c.MediaTarget("emby")
 }
 
 // TestPathMap_MapAndReverse is the path map's rule in both directions: the longest prefix

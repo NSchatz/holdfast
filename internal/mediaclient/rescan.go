@@ -33,8 +33,9 @@ type Result struct {
 	// NoOwner is true when the target has no movie, series or section owning Dir, so
 	// nothing was sent.
 	NoOwner bool
-	// WholeLocation is true when Dir is itself a Plex section's location: a refresh
-	// restricted to it would scan the whole location, so nothing was sent.
+	// WholeLocation is true when Dir is itself a Plex section's location or a Jellyfin
+	// library's folder: a refresh restricted to it would scan the whole location, so nothing
+	// was sent.
 	WholeLocation bool
 	// Failure is why the request did not succeed, nil otherwise.
 	Failure *failure
@@ -42,7 +43,7 @@ type Result struct {
 
 // Target is one media server a swap is announced to.
 type Target interface {
-	// Name is radarr, sonarr or plex.
+	// Name is radarr, sonarr, plex or jellyfin.
 	Name() string
 	// Rescan asks the owner of dir (a directory as holdfast sees it) to rescan it, with one
 	// attempt and no retry.
@@ -86,7 +87,7 @@ func NewHook(targets []Target, log *slog.Logger) *Hook {
 }
 
 // TargetsFor builds the enabled rescan targets of a configuration, in its fixed order
-// (radarr, sonarr, plex), from the secrets resolved at start. A target that is not enabled
+// (radarr, sonarr, plex, jellyfin), from the secrets resolved at start. A target that is not enabled
 // contributes nothing.
 func TargetsFor(cfg *config.Config, resolved func(key string) secret.Value) []Target {
 	var out []Target
@@ -101,6 +102,8 @@ func TargetsFor(cfg *config.Config, resolved func(key string) secret.Value) []Ta
 			out = append(out, NewSonarr(t.URL, resolved(t.CredentialKey), t.PathMap))
 		case "plex":
 			out = append(out, NewPlex(t.URL, resolved(t.CredentialKey), t.PathMap))
+		case "jellyfin":
+			out = append(out, NewJellyfin(t.URL, resolved(t.CredentialKey), t.PathMap))
 		}
 	}
 	return out
@@ -165,9 +168,9 @@ func (h *Hook) announce(path string) {
 				"target", t.Name(), "file", path, "directory", res.Dir,
 				"attempted", res.Attempted, "failure", res.Failure.String())
 		case res.WholeLocation:
-			h.log.Info("post-swap rescan not sent: the file's directory is a Plex section location itself, "+
-				"and a scan restricted to it would be a scan of the whole location; Plex's own scheduled "+
-				"scan remains the fallback",
+			h.log.Info("post-swap rescan not sent: the file's directory is a Plex section location itself or "+
+				"a Jellyfin library folder itself, and a scan restricted to it would be a scan of the whole "+
+				"location; the server's own scheduled scan remains the fallback",
 				"target", t.Name(), "file", path, "directory", res.Dir)
 		case res.NoOwner:
 			h.log.Info("post-swap rescan not sent: the target has nothing that owns this directory",

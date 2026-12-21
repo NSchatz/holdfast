@@ -558,8 +558,12 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 	now := time.Now().Unix()
 	unrooted := 0
 	for _, r := range rows {
+		left := remainingWindow(r.ExpiresAt, now)
+		if cfg.UndoRetainEnabled() && r.ExpiresAt <= now {
+			left = heldPastWindow(r.RetainedAt, cfg, now)
+		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
-			r.SourcePath, r.SourceBytes, remainingWindow(r.ExpiresAt, now), r.RetainedPath)
+			r.SourcePath, r.SourceBytes, left, r.RetainedPath)
 		if _, ok := cfg.RootFor(r.RetainedPath); !ok {
 			unrooted++
 		}
@@ -583,6 +587,17 @@ func remainingWindow(expiresAt, now int64) string {
 		return "window closed - released on the next scan"
 	}
 	return left.Round(time.Minute).String() + " left"
+}
+
+// heldPastWindow renders a retention whose window has closed while undo_retain_until_played holds
+// it: what releases it, and how long the ceiling has left.
+func heldPastWindow(retainedAt int64, cfg *config.Config, now int64) string {
+	left := time.Duration(retainedAt+int64(cfg.UndoRetainCeiling().Seconds())-now) * time.Second
+	if left <= 0 {
+		return "window closed, ceiling passed - released on the next scan"
+	}
+	return "window closed - held until a playback passes " + strconv.FormatFloat(cfg.UndoRetainUntilPlayed, 'g', -1, 64) +
+		" of the file, at most " + left.Round(time.Minute).String() + " more"
 }
 
 // restoreOne puts one original back, or refuses and says why. Every refusal exits
@@ -1222,9 +1237,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// interrupt silences it at once.
 	stopProgress := startRunProgress(ctx, eng, stderr)
 	// The media-server clients, beside the reporter and only where one is configured: the
-	// post-swap rescan observes what the pass commits, and the Plex play hold stands at the
-	// door of each job and in front of each swap. The drain runs once the pass is over,
-	// interrupted or not, for at most its bound, and never changes the exit code.
+	// post-swap rescan observes what the pass commits, and the Plex and Jellyfin play hold
+	// stands at the door of each job and in front of each swap. The drain runs once the pass
+	// is over, interrupted or not, for at most its bound, and never changes the exit code.
 	drainMediaClients := attachMediaClients(eng, cfg, secrets, log)
 	defer drainMediaClients()
 
@@ -1470,8 +1485,8 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	}
 	eng.Observer = fanout(observers) // live job-state → SSE + metrics + notifications
 	// The media-server clients, beside those and only where one is configured: the post-swap
-	// rescan joins the fan-out, and the Plex play hold stands at the door of each job and in
-	// front of each swap. They are drained at shutdown, after the engine has stopped.
+	// rescan joins the fan-out, and the Plex and Jellyfin play hold stands at the door of each
+	// job and in front of each swap. They are drained at shutdown, after the engine has stopped.
 	drainMediaClients := attachMediaClients(eng, cfg, secrets, log)
 
 	// Host-fair scheduler: run-window + CPU-load cap + optional Tautulli pause. It
@@ -1547,6 +1562,19 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 		_ = poller.RecordSwaps(ctx)
 		if mx != nil {
 			mx.SetPlayback(poller.Source.Name(), poller.Rules, reads)
+		}
+	}
+	// Retention past the undo window (docs/undo.md#retain-until-played) is decided by the release
+	// at the start of each scan pass, from the evidence the poll above records; its two gauges are
+	// published only where it is on. With no poller, nothing new is recorded and every original
+	// past its window is held to undo_retain_ceiling_hours: said once here, and on every pass.
+	if cfg.UndoRetainEnabled() {
+		if mx != nil {
+			mx.SetUndoRetention(reads)
+		}
+		if poller == nil {
+			log.Warn("undo retention: undo_retain_until_played is set but no playback evidence is being read, so " +
+				"every original past its undo window is held to undo_retain_ceiling_hours")
 		}
 	}
 
