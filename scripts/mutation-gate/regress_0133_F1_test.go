@@ -125,7 +125,7 @@ func TestRegress0133F1_UnscopedRunCannotMeasureTheDomainItIsWiredFor(t *testing.
 	//    which is the answer the scheduled run gets instead of a score.
 	regress0133NoFFmpeg(t)
 	var out, errOut strings.Builder
-	code := requireGreenSuite(root, inDomain, &out, &errOut)
+	code := requireGreenSuite(root, mutation.Config{}, inDomain, &out, &errOut)
 	if code == exitOK {
 		t.Logf("the domain's suite is green with no ffmpeg reachable, so the domain does not need one after all")
 		return

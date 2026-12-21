@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -39,6 +41,114 @@ type Config struct {
 		} `yaml:"threshold"`
 		ExcludeFiles []string `yaml:"exclude-files"`
 	} `yaml:"unleash"`
+	// Slices is read by this gate only; the runner ignores a top-level key it does not
+	// know. See Slice.
+	Slices []Slice `yaml:"holdfast-slices"`
+}
+
+// A Slice brings named files of an EXCLUDED package back into the mutation domain, and
+// re-runs only the named tests of that package per mutant.
+//
+// It exists because an exclusion is all or nothing, and the package whose suite is too
+// slow to re-run per mutant (internal/engine, real encodes behind the real verify gate) is
+// also the package that decides whether a source file may be deleted. A slice measures the
+// riskiest files of that package against the fast tests that assert on them, and leaves
+// the real-encode suite out of every mutant run.
+//
+// The tests are NAMED rather than matched by a pattern, so a renamed or deleted test is a
+// red run (the gate lists the package's tests and refuses a name that matches nothing)
+// instead of a slice that silently runs fewer tests than it says.
+//
+// The same test filter is in force for the runner's coverage pass, so a line only the
+// excluded suite reaches is NOT COVERED rather than LIVED: the slice's score is a
+// statement about what its named tests assert, and nothing else.
+type Slice struct {
+	Package string   `yaml:"package"`
+	Files   []string `yaml:"files"`
+	Tests   []string `yaml:"tests"`
+}
+
+// RunPattern is the anchored `go test -run` expression selecting exactly the slice's
+// tests: no prefix match, no substring match.
+func (s Slice) RunPattern() string {
+	return "^(" + strings.Join(s.Tests, "|") + ")$"
+}
+
+// HasFile reports whether the module-relative path is one of the slice's files.
+func (s Slice) HasFile(rel string) bool {
+	for _, f := range s.Files {
+		if s.Package+"/"+f == rel {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	slicePackageRe = regexp.MustCompile(`^[a-z0-9_]+(/[a-z0-9_]+)*$`)
+	sliceFileRe    = regexp.MustCompile(`^[A-Za-z0-9_]+\.go$`)
+	sliceTestRe    = regexp.MustCompile(`^(Test|Fuzz)[A-Za-z0-9_]*$`)
+)
+
+// SliceFor returns the slice of the package at the module-relative path, if there is one.
+func (c Config) SliceFor(pkg string) (Slice, bool) {
+	for _, s := range c.Slices {
+		if s.Package == pkg {
+			return s, true
+		}
+	}
+	return Slice{}, false
+}
+
+// SliceFiles lists every slice file as a module-relative path, sorted by slice then file.
+func (c Config) SliceFiles() []string {
+	var out []string
+	for _, s := range c.Slices {
+		for _, f := range s.Files {
+			out = append(out, s.Package+"/"+f)
+		}
+	}
+	return out
+}
+
+func validateSlices(c Config, path string) error {
+	seen := map[string]bool{}
+	for i, s := range c.Slices {
+		where := fmt.Sprintf("%s: holdfast-slices[%d] (%q)", path, i, s.Package)
+		if !slicePackageRe.MatchString(s.Package) {
+			return fmt.Errorf("%s: the package must be a module-relative directory such as internal/engine", where)
+		}
+		if seen[s.Package] {
+			return fmt.Errorf("%s: the package is sliced twice - one slice per package, or the two would disagree about its tests", where)
+		}
+		seen[s.Package] = true
+		excludedPkg := false
+		for _, p := range c.ExcludeFiles() {
+			if re, err := regexp.Compile(p); err == nil && re.MatchString(s.Package+"/") {
+				excludedPkg = true
+			}
+		}
+		if !excludedPkg {
+			return fmt.Errorf("%s: the package is NOT excluded, so it is already in the domain whole. A slice of it would mutate its files against fewer tests than the domain runs", where)
+		}
+		if len(s.Files) == 0 {
+			return fmt.Errorf("%s: names no files - a slice that mutates nothing measures nothing", where)
+		}
+		for _, f := range s.Files {
+			if !sliceFileRe.MatchString(f) || strings.HasSuffix(f, "_test.go") {
+				return fmt.Errorf("%s: %q is not a non-test Go file name in the package", where, f)
+			}
+		}
+		if len(s.Tests) == 0 {
+			return fmt.Errorf("%s: names no tests - every mutant would be judged by a test run that runs nothing, and LIVE", where)
+		}
+		for _, t := range s.Tests {
+			if !sliceTestRe.MatchString(t) {
+				return fmt.Errorf("%s: %q is not a top-level Test or Fuzz function name", where, t)
+			}
+		}
+	}
+	return nil
 }
 
 // Floor is the mutation score a run must reach, as a percentage.
@@ -68,6 +178,9 @@ func ReadConfig(root string) (Config, error) {
 	}
 	if len(c.ExcludeFiles()) == 0 {
 		return c, fmt.Errorf("%s declares no mutation domain (unleash.exclude-files is empty) - the domain is the module minus that list, and an empty list means the run includes the suites it cannot finish", path)
+	}
+	if err := validateSlices(c, path); err != nil {
+		return c, err
 	}
 	return c, nil
 }
@@ -133,12 +246,30 @@ type Report struct {
 	Files       []FileReport `json:"files"`
 	Runner      RunnerInfo   `json:"runner"`
 	Domain      Domain       `json:"domain"`
+	// Slices carries each slice's own figure. The floor applies to every slice on its own
+	// as well as to the domain, so a weak slice cannot hide inside a strong domain.
+	Slices []SliceReport `json:"slices"`
+}
+
+// SliceReport is one slice's mutants and its own score. Score is null when the slice ran
+// no mutant (a diff that did not touch it, or a slice whose tests reach none of its lines).
+type SliceReport struct {
+	Package    string   `json:"package"`
+	Killed     int      `json:"killed"`
+	Lived      int      `json:"lived"`
+	NotCovered int      `json:"not_covered"`
+	NotViable  int      `json:"not_viable"`
+	TimedOut   int      `json:"timed_out"`
+	Score      *float64 `json:"score"`
+	Verdict    string   `json:"verdict"`
 }
 
 // Domain records where the run took its exclusion list from, and what was in it.
 type Domain struct {
 	Config       string   `json:"config"`
 	ExcludeFiles []string `json:"exclude_files"`
+	// SliceFiles are the files of excluded packages that were brought back in by a slice.
+	SliceFiles []string `json:"slice_files"`
 }
 
 // WriteReport writes the report atomically: through a temporary beside the destination
@@ -153,6 +284,12 @@ func WriteReport(path string, r Report) error {
 	}
 	if r.Domain.ExcludeFiles == nil {
 		r.Domain.ExcludeFiles = []string{}
+	}
+	if r.Domain.SliceFiles == nil {
+		r.Domain.SliceFiles = []string{}
+	}
+	if r.Slices == nil {
+		r.Slices = []SliceReport{}
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

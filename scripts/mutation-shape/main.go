@@ -44,6 +44,7 @@ const workflowPath = ".github/workflows/mutation.yml"
 const (
 	floorAnchor      = "<!-- mutation-floor -->"
 	exclusionsAnchor = "<!-- mutation-exclusions -->"
+	slicesAnchor     = "<!-- mutation-slices -->"
 )
 
 var fail = false
@@ -158,6 +159,38 @@ func checkAgreement(root string, cfg mutation.Config) {
 	default:
 		note("ok: all %d exclusion(s) appear in both %s and %s", len(cfgExcl), mutation.ConfigName, mutation.DocName)
 	}
+
+	checkSliceAgreement(doc, cfg)
+}
+
+// checkSliceAgreement holds the slice files the gate mutates equal to the ones the document
+// shows a reader. A slice brings part of an excluded package back in, so a disagreement
+// either way misstates what is measured.
+func checkSliceAgreement(doc string, cfg mutation.Config) {
+	cfgFiles := append([]string(nil), cfg.SliceFiles()...)
+	if !strings.Contains(doc, slicesAnchor) && len(cfgFiles) == 0 {
+		return
+	}
+	docFiles, err := tableFirstColumn(doc, slicesAnchor, "sliced file")
+	if err != nil {
+		bad("%s: %v", mutation.DocName, err)
+		return
+	}
+	sort.Strings(cfgFiles)
+	sort.Strings(docFiles)
+	missingFromDoc := difference(cfgFiles, docFiles)
+	missingFromConfig := difference(docFiles, cfgFiles)
+	if len(missingFromDoc) > 0 || len(missingFromConfig) > 0 {
+		bad(`THE SLICE FILES DISAGREE between the two files.
+       %s (holdfast-slices): %s
+       %s (under %s): %s
+       mutated but not written down: %s
+       written down but not mutated: %s`,
+			mutation.ConfigName, strings.Join(cfgFiles, " "), mutation.DocName, slicesAnchor, strings.Join(docFiles, " "),
+			strings.Join(missingFromDoc, " "), strings.Join(missingFromConfig, " "))
+		return
+	}
+	note("ok: all %d slice file(s) appear in both %s and %s", len(cfgFiles), mutation.ConfigName, mutation.DocName)
 }
 
 var floorRe = regexp.MustCompile(`\*\*([0-9]+(?:\.[0-9]+)?)%\*\*`)
@@ -175,13 +208,19 @@ func floorFromDoc(doc string) (float64, error) {
 }
 
 func exclusionsFromDoc(doc string) ([]string, error) {
-	idx := strings.Index(doc, exclusionsAnchor)
+	return tableFirstColumn(doc, exclusionsAnchor, "excluded path")
+}
+
+// tableFirstColumn reads the first cell of every row of the markdown table that follows
+// anchor, skipping the header row (whose first cell is header) and the separator.
+func tableFirstColumn(doc, anchor, header string) ([]string, error) {
+	idx := strings.Index(doc, anchor)
 	if idx < 0 {
-		return nil, fmt.Errorf("carries no %s anchor, so this gate cannot find the exclusion list a reader is being shown", exclusionsAnchor)
+		return nil, fmt.Errorf("carries no %s anchor, so this gate cannot find the list a reader is being shown", anchor)
 	}
 	var out []string
 	started := false
-	for _, line := range strings.Split(doc[idx+len(exclusionsAnchor):], "\n") {
+	for _, line := range strings.Split(doc[idx+len(anchor):], "\n") {
 		t := strings.TrimSpace(line)
 		if !strings.HasPrefix(t, "|") {
 			if started {
@@ -199,13 +238,13 @@ func exclusionsFromDoc(doc string) ([]string, error) {
 			continue // the header separator row
 		}
 		first = strings.Trim(first, "`")
-		if first == "excluded path" {
+		if first == header {
 			continue // the header row
 		}
 		out = append(out, first)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("carries the %s anchor but no table rows under it", exclusionsAnchor)
+		return nil, fmt.Errorf("carries the %s anchor but no table rows under it", anchor)
 	}
 	return out, nil
 }
