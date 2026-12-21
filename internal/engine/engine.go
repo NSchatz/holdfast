@@ -159,6 +159,21 @@ const (
 	// claim rather than parking the file for ever.
 	SkipUndoRetentionFailed = "undo-retention-failed"
 
+	// SkipNoRoom is the free-space guard: the filesystem this job's working file would be
+	// written to - the source's own, or the scratch filesystem when scratch_dir is set -
+	// does not have room for the source plus job_min_free_gb, even with nothing the other
+	// jobs in flight have reserved counted against it. Nothing is encoded and the source
+	// is untouched.
+	//
+	// It is a SKIP and not a failure because nothing about the FILE is wrong: a failure
+	// counts toward max_failures, and a file parked there stays parked after the disk is
+	// cleared until an operator requeues it. It is a MUTABLE guard, like the hardlink one,
+	// so the next scan clears the row before the claim and checks the free space afresh:
+	// clearing the disk is the whole remedy, and nothing has to be requeued. The figures it
+	// was refused on (the directory, the free space, the source size and the margin) are in
+	// its log line, which is at warn because the operator has something to do.
+	SkipNoRoom = "no-room"
+
 	// SkipUndeterminedSourceHeight is the SOURCE-HEIGHT guard: this file's configuration
 	// cannot decide it without knowing how tall the source is, and the probe could not
 	// establish that. Two configurations need it - a root carrying at least one rule whose
@@ -274,7 +289,7 @@ const (
 //
 // It is NOT SkipGuards and the two must not be confused. SkipGuards is the smaller set
 // `requeue --guard` accepts, and it deliberately omits the MUTABLE guards (hardlinked,
-// undo-retention-failed, operator-excluded) because a requeue has nothing to re-open for
+// undo-retention-failed, no-room, operator-excluded) because a requeue has nothing to re-open for
 // a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
 // operation, so a consumer that has to account for every skip this engine can record -
 // the /metrics label set is the standing one - reads THIS list. One built on SkipGuards
@@ -300,6 +315,7 @@ var SkipVocabulary = []string{
 	SkipUnreadableStreamList,
 	SkipSourceDamaged,
 	SkipUndoRetentionFailed,
+	SkipNoRoom,
 	SkipUndeterminedSourceHeight,
 	SkipDownscaleUnacknowledged,
 	SkipUnknownFieldOrder,
@@ -316,7 +332,7 @@ var SkipVocabulary = []string{
 
 // mutableGuardSkips are the skip reasons that are a CONDITION rather than a verdict about
 // the file: a seed that will finish, a retention area that will become writable, a
-// withholding an operator will lift. Each parks its file behind a skipped row, and each is
+// filesystem that will be cleared, a withholding an operator will lift. Each parks its file behind a skipped row, and each is
 // re-evaluated on every scan, so a row carrying one is cleared the moment its guard stops
 // firing and the file re-enters the pipeline on THAT scan.
 //
@@ -333,7 +349,7 @@ var SkipVocabulary = []string{
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing}
+	SkipDynamicHDRToolMissing, SkipNoRoom}
 
 // The GATE vocabulary: WHICH gate or stage refused a job that failed. Like the skip
 // tokens above it is a closed, stable wire format - it is published as a metric label,
@@ -2501,9 +2517,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// BEFORE the encoder has written a byte. It sits after the temp path is chosen because
 		// choosing it only clears a stale temp, which creates nothing and returns that temp's
 		// blocks before they are measured. A job whose source cannot fit even with nothing
-		// reserved fails here, names the figures, leaves the source untouched, and the scan
-		// carries on; one that fits only without what the other jobs in flight there have
+		// reserved skips here (no-room), logs the figures, leaves the source untouched, and
+		// the scan carries on; one that fits only without what the other jobs in flight there have
 		// reserved waits for one of them to end (S0163). See sourceRoomFor.
+		//
+		// A refusal is a SKIP under the mutable no-room guard, not a failure: a full disk
+		// is a condition of the host, and a failure would count toward max_failures and park
+		// the file past the moment the disk is cleared. The next scan checks again.
 		release, err := e.sourceRoomFor(ctx, dir, f, dynamicRoom(fi.Size(), roomIntent(v.dynamic, prof)))
 		if err != nil {
 			if ctx.Err() != nil {
@@ -2511,11 +2531,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				// recorded against the file, and the source is untouched.
 				return ctx.Err()
 			}
-			e.Log.Warn("FAIL (not enough room beside the source, source untouched)", "file", f, "err", err)
+			e.Log.Warn("skip (not enough room beside the source, source untouched; checked again on the next scan)",
+				"file", f, "reason", SkipNoRoom, "err", err)
 			// A node that was offered this job is told why it got none: 503 `no_room`.
 			e.refuseNoRoom(ctx)
-			e.fail(ctx, f, key, GateOther, withSourceDimensions(
-				&store.Outcome{Reason: err.Error(), Profile: ts.Profile, Decision: by}, props))
+			e.finish(ctx, f, key, store.Skipped, e.because(SkipNoRoom, by, prof, ts, props))
 			return nil
 		}
 		// Held until this job exits, by EVERY way out of this function: swapped, skipped,
@@ -2541,8 +2561,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// The per-job free-space pre-check, taken at the moment this job is about to encode
 		// and BEFORE the encoder has written a byte. The startup floor cannot do this job: it
 		// has no per-file size to check against, and a filesystem can fill from outside
-		// holdfast at any point after a run begins. A job that cannot fit fails here, names
-		// the figures, leaves the source untouched, and the scan carries on. One that fits
+		// holdfast at any point after a run begins. A job that cannot fit skips here
+		// (no-room), logs the figures, leaves the source untouched, and the scan carries on. One that fits
 		// only beside what the other jobs in flight on the scratch filesystem have reserved
 		// waits for one of them to end (reserveRoom), and holds its own reservation until
 		// it exits, by every way out.
@@ -2551,10 +2571,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			e.Log.Warn("FAIL (not enough room in the scratch directory, source untouched)", "file", f, "err", err)
+			// The same mutable no-room skip as beside the source, for the same reason.
+			e.Log.Warn("skip (not enough room in the scratch directory, source untouched; checked again on the next scan)",
+				"file", f, "reason", SkipNoRoom, "err", err)
 			e.refuseNoRoom(ctx)
-			e.fail(ctx, f, key, GateOther, withSourceDimensions(
-				&store.Outcome{Reason: err.Error(), Profile: ts.Profile, Decision: by}, props))
+			e.finish(ctx, f, key, store.Skipped, e.because(SkipNoRoom, by, prof, ts, props))
 			return nil
 		}
 		defer release()

@@ -1029,8 +1029,8 @@ func TestNodes_TheWrongSourceDigestFailsBeforeTheGates(t *testing.T) {
 
 // TestWorkerFixture_AFreeSpaceReservationRefusalAtGrantIs503AndTheSourceIsUntouched is P4
 // rule 8: the engine's own free-space reservation refuses the job a node was offered, so the
-// node's poll is answered 503 `no_room`, no lease row exists, and the job fails as it does
-// for a local worker.
+// node's poll is answered 503 `no_room`, no lease row exists, and the job is skipped
+// `no-room` as it is for a local worker, with no failure counted against it.
 func TestWorkerFixture_AFreeSpaceReservationRefusalAtGrantIs503AndTheSourceIsUntouched(t *testing.T) {
 	for _, mode := range []string{"beside the source", "scratch_dir"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1058,8 +1058,9 @@ func TestWorkerFixture_AFreeSpaceReservationRefusalAtGrantIs503AndTheSourceIsUnt
 				t.Errorf("%d lease(s) live after a refused reservation", n)
 			}
 			j, _ := r.row(src)
-			if j.Status != store.Failed || !strings.Contains(j.Outcome.Reason, "not enough room") {
-				t.Errorf("status = %s reason = %q, want the free-space failure a local job records", j.Status, j.Outcome.Reason)
+			if j.Status != store.Skipped || j.Outcome.Reason != SkipNoRoom || j.FailCount != 0 {
+				t.Errorf("status = %s reason = %q fail count = %d, want the %q skip a local job records, with no "+
+					"failure counted", j.Status, j.Outcome.Reason, j.FailCount, SkipNoRoom)
 			}
 			if md5f(t, src) != before {
 				t.Error("the source changed")

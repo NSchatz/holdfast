@@ -600,6 +600,7 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 	// guards, which is exactly what a SkipGuards-shaped implementation gets wrong.
 	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipHardlinked}})
 	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipLowBitrate}})
+	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipNoRoom}})
 
 	// [AC-3] Three ways of arriving with no usable guard: a token this build has never heard
 	// of, an empty reason, and no outcome at all.
@@ -611,6 +612,7 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 	for _, want := range []string{
 		`holdfast_skips_total{guard="hardlinked"} 1`,
 		`holdfast_skips_total{guard="low-bitrate"} 1`,
+		`holdfast_skips_total{guard="no-room"} 1`,
 		`holdfast_skips_total{guard="unclassified"} 3`,
 	} {
 		if !strings.Contains(body, want) {
