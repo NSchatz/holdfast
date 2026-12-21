@@ -58,14 +58,13 @@ func TestDefaultAudioLanguage_IsARootKnobWithATopLevelDefault(t *testing.T) {
 // A value that is not a language code is refused at start, at the top level and in a root,
 // with a typed error naming the key and the value.
 func TestDefaultAudioLanguage_RefusesAMalformedCode(t *testing.T) {
-	state := t.TempDir()
-	a := filepath.Join(state, "a")
+	state, a := t.TempDir(), t.TempDir()
 	for _, bad := range []string{"en", "english", "e1g", "eng,jpn", "e n"} {
 		for where, cfg := range map[string]string{
 			"top level": "state_dir: " + state + "\ndefault_audio_language: \"" + bad + "\"\nlibrary_roots:\n  - " + a + "\n",
 			"a root":    "state_dir: " + state + "\nlibrary_roots:\n  - path: " + a + "\n    default_audio_language: \"" + bad + "\"\n",
 		} {
-			_, err := load(t, cfg)
+			_, err := loadValidated(t, cfg)
 			if err == nil {
 				t.Errorf("%s: default_audio_language %q was accepted", where, bad)
 				continue
@@ -81,7 +80,7 @@ func TestDefaultAudioLanguage_RefusesAMalformedCode(t *testing.T) {
 		}
 	}
 	for _, good := range []string{"eng", "JPN", " fre "} {
-		if _, err := load(t, "state_dir: "+state+"\ndefault_audio_language: \""+good+"\"\nlibrary_roots:\n  - "+a+"\n"); err != nil {
+		if _, err := loadValidated(t, "state_dir: "+state+"\ndefault_audio_language: \""+good+"\"\nlibrary_roots:\n  - "+a+"\n"); err != nil {
 			t.Errorf("default_audio_language %q was refused: %v", good, err)
 		}
 	}
