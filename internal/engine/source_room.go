@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"math"
 	"sync"
 
 	"github.com/NSchatz/holdfast/internal/diskfree"
@@ -146,12 +145,12 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 	// to. A job is admitted only where the free space covers its source AND the margin, so
 	// need is what is compared; what the job HOLDS in the account below is still only its
 	// source's size, because the margin is left once per filesystem rather than once per
-	// job. A sum too large to represent is every byte there is, which refuses.
+	// job. A sum too large to represent is more than any filesystem can report, so it
+	// refuses outright: saturating it to MaxUint64 would admit it beside a free figure of
+	// exactly MaxUint64 (TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free).
 	margin := e.roomMargin()
 	need := size + margin
-	if need < size {
-		need = math.MaxUint64
-	}
+	overflowed := need < size
 	fs := e.filesystemOf(c.dir)
 	warned, waited := false, false
 	for {
@@ -163,11 +162,11 @@ func (e *Engine) reserveRoom(ctx context.Context, source string, sourceBytes int
 
 		e.room.mu.Lock()
 		others := e.room.held[fs]
-		if lookupErr == nil && avail < need {
+		if lookupErr == nil && (overflowed || avail < need) {
 			e.room.mu.Unlock()
 			return nil, c.refuse(avail, size, margin)
 		}
-		// avail >= need here, so avail-need cannot wrap.
+		// avail >= need and need did not overflow here, so avail-need cannot wrap.
 		if lookupErr == nil && avail-need < others {
 			if e.room.freed == nil {
 				e.room.freed = make(chan struct{})

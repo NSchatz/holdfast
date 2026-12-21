@@ -198,11 +198,10 @@ func FuzzReserveRoom(f *testing.F) {
 				release()
 			}
 			if (err == nil || errors.Is(err, context.Canceled)) && avail == math.MaxUint64 && need.BitLen() > 64 {
-				t.Fatalf("KNOWN BUG (see TestReserveRoom_BugSaturatedNeedIsAdmittedAtMaxUint64Free): a %d-byte "+
+				t.Fatalf("REGRESSION (see TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free): a %d-byte "+
 					"source with a %v-byte margin needs %v bytes, more than a uint64 holds, and with %d free and "+
 					"%d held it was %s instead of refused: the overflow guard saturates need to MaxUint64, which a "+
-					"figure of MaxUint64 free satisfies, so the documented 'a sum too large to represent refuses' "+
-					"does not hold there", size, bMargin, need, avail, others, map[bool]string{true: "ADMITTED",
+					"figure of MaxUint64 free satisfies: a sum too large to represent must refuse", size, bMargin, need, avail, others, map[bool]string{true: "ADMITTED",
 					false: "made to WAIT"}[err == nil])
 			}
 			if !errors.Is(err, errRoomRefused) {
@@ -235,16 +234,12 @@ func FuzzReserveRoom(f *testing.F) {
 	})
 }
 
-// KNOWN BUG, left failing on purpose and not fixed here: reserveRoom documents that "a sum too
-// large to represent is every byte there is, which refuses", but its overflow guard saturates
-// need to math.MaxUint64, and the refusal is avail < need. A free-space figure of exactly
-// math.MaxUint64 is therefore NOT less than the saturated need, and the job is admitted although
-// its source and margin together exceed every byte a uint64 can count; with any bytes already
-// held on the filesystem the same job WAITS instead of being refused. It needs a margin of
-// about 2^34 GiB or a source near 2^63 bytes beside a large margin, so it is a boundary defect
-// rather than one a real library meets; the fix (refuse whenever the sum overflowed) is the
-// owner's call. This reds until it is fixed.
-func TestReserveRoom_BugSaturatedNeedIsAdmittedAtMaxUint64Free(t *testing.T) {
+// A source and margin whose sum is too large for a uint64 to count must REFUSE, even where the
+// filesystem reports exactly math.MaxUint64 bytes free. The fuzz test found that the overflow
+// guard once saturated need to math.MaxUint64, which that figure satisfies, so such a job was
+// admitted (or, beside bytes already held, made to wait). Unreachable on a real disk, but the
+// admission has to be right at every boundary it documents.
+func TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free(t *testing.T) {
 	e := &Engine{
 		Log:       discardLogger(),
 		Cfg:       config.Config{JobMinFreeGB: 1 << 34}, // saturates: job_min_free_gb is every byte there is
@@ -259,7 +254,7 @@ func TestReserveRoom_BugSaturatedNeedIsAdmittedAtMaxUint64Free(t *testing.T) {
 	})
 	if err == nil {
 		release()
-		t.Fatalf("KNOWN BUG: a 1-byte source with a %d-byte margin (2^64 bytes needed) was admitted with %d "+
+		t.Fatalf("a 1-byte source with a %d-byte margin (2^64 bytes needed) was admitted with %d "+
 			"byte(s) free; a sum too large to represent must refuse", e.Cfg.JobMinFreeBytes(), uint64(math.MaxUint64))
 	}
 	if !errors.Is(err, errRoomRefused) {
