@@ -1031,8 +1031,10 @@ reports a file whose recent sessions stopped at one point well before the end - 
 clients, or with a resume there that got nowhere - as a **suspected stall**: one `warn` record, `GET /api/playback`
 ([docs/api-reference.md](api-reference.md#playback)) and the `holdfast_playback_*` metrics, with
 the `holdfast restore` command while the original is still retained. It is **report only**: nothing
-is restored, re-encoded, released or held on the strength of it, and the undo window closes on its
-own schedule whatever the evidence says. A Tautulli that cannot be read fails open: no evidence
+is restored, re-encoded or released on the strength of it, and the undo window closes on its own
+schedule whatever the evidence says - unless `undo_retain_until_played` is set, which holds an
+original past its window until a recorded playback passes that fraction of the file, a ceiling or
+a free-space floor ([docs/undo.md](undo.md#retain-until-played)). A Tautulli that cannot be read fails open: no evidence
 changes, and a file swapped since the last good read stays `unknown`.
 
 `playback_source` accepts `tautulli` only; `plex` is refused with the reason (Plex's own history

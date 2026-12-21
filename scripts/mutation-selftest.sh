@@ -19,8 +19,10 @@
 #         including the guard that decides whether it fires at all, is graded here.
 #   AC-6  a runner that cannot be obtained, or cannot execute, exits non-zero naming the
 #         module path, the pin and the command - and reports NO number in place of a score.
-#   AC-8  the floor and the exclusion list in .gremlins.yaml and docs/mutation-testing.md
-#         must agree; either one drifting is red, and the message names both files.
+#   AC-8  the floor, the exclusion list and the slice files in .gremlins.yaml and
+#         docs/mutation-testing.md must agree; either one drifting is red, and the message
+#         names both files. A slice that names a test its package does not have is refused
+#         before anything is mutated.
 #
 # EVERY MUTATION HAPPENS INSIDE A THROWAWAY CLONE. The tree `make check` grades is read
 # and never written, and the last case asserts exactly that.
@@ -30,7 +32,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)" || { echo "::error::mutation selftest: mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
 
-declared=24
+declared=26
 pass=0; failed=0
 repo="$work/repo"
 out=""
@@ -166,7 +168,7 @@ if [ -f "$repo/mutation-runner-report.json" ]; then
   echo "::error::mutation selftest AC-3: the runner was invoked for an empty scope" >&2
   failed=$((failed + 1))
 else
-  grep -q '"score": null' "$repo/mutation-report.json" \
+  grep -q '^  "score": null' "$repo/mutation-report.json" \
     && grep -q '"in_scope": false' "$repo/mutation-report.json" \
     && printf '  ok  AC-3 defeated: the report carries a NULL score and in_scope false, never a zero\n' \
     && pass=$((pass + 1)) \
@@ -219,7 +221,7 @@ cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" 
 run_expect 0 AC-1 "a diff-scoped run scores the changed in-domain file" 'internal/schedule/selftest_probe.go' 'mutation score'
 if grep -q 'selftest_probe.go' "$repo/mutation-report.json" \
    && ! grep -q 'internal/store/selftest_probe.go' "$repo/mutation-report.json" \
-   && ! grep -q '"score": null' "$repo/mutation-report.json"; then
+   && ! grep -q '^  "score": null' "$repo/mutation-report.json"; then
   printf '  ok  AC-1 defeated: the report names the mutated file and a score, and the EXCLUDED file is absent\n'
   pass=$((pass + 1))
 else
@@ -321,7 +323,25 @@ cmd=(env -C "$repo" go test -count=1 ./scripts/mutation-gate)
 run_expect 1 AC-5 "a notification body that lost its de-duplication marker" 'FAIL'
 git -C "$repo" checkout -q -- scripts/mutation-gate/notify.go
 
-# --- 19. the tree the gate grades is never rewritten -----------------------------------
+# --- 19-20. a slice cannot drift from the document or from its package (AC-8) ----------
+sed -i '/^| `internal\/engine\/source_room\.go`/d' "$repo/docs/mutation-testing.md"
+cmd=("${shape[@]}")
+run_expect 1 AC-8 "a slice file the gate mutates and the document never mentions" \
+  'SLICE FILES DISAGREE' 'internal/engine/source_room\.go'
+restore_clone
+
+# A renamed test would make the slice run one test fewer than it says, silently, and the
+# mutants only that test killed would start to live. The slice is touched by the diff so the
+# run reaches it, and it has to stop before the runner is ever asked for.
+sed -i 's|^    tests:$|    tests:\n      - TestSelftestNoSuchTest|' "$repo/.gremlins.yaml"
+printf '\n// selftest: a change inside the slice\n' >> "$repo/internal/engine/source_room.go"
+cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
+run_expect 6 AC-8 "a slice naming a test its package does not have is refused" \
+  'does not have' 'TestSelftestNoSuchTest'
+git -C "$repo" checkout -q -- internal/engine/source_room.go
+restore_clone
+
+# --- 21. the tree the gate grades is never rewritten -----------------------------------
 after="$(cksum "$here/.gremlins.yaml" "$here/docs/mutation-testing.md" "$here/.github/workflows/mutation.yml" 2>/dev/null || true)"
 if [ "$before" = "$after" ] && [ -n "$before" ]; then
   printf '  ok  the graded tree was never written: the configuration, the document and the workflow are byte-identical\n'

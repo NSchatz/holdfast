@@ -428,6 +428,10 @@ type controlState struct {
 	BytesHeldByUndoWindow *int64                `json:"bytes_held_by_undo_window"`
 	Roots                 []rootTotalsDTO       `json:"roots"`
 	RootsUnattributed     unattributedTotalsDTO `json:"roots_unattributed"`
+
+	// UndoRetention is what undo_retain_until_played holds past the undo window (undoretain.go),
+	// null while that key is not written.
+	UndoRetention *undoRetentionDTO `json:"undo_retention"`
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +455,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		BytesHeldByUndoWindow:  held,
 		Roots:                  roots,
 		RootsUnattributed:      unattributed,
+		UndoRetention:          s.undoRetention(r.Context(), time.Now()),
 	})
 }
 

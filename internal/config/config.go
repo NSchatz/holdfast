@@ -67,9 +67,11 @@ var knownKeys = map[string]bool{
 	queueOrderKey:          true,
 	healthSweepIntervalKey: true, healthSweepWorkersKey: true,
 	playbackSourceKey: true, playbackPollKey: true, playbackFractionKey: true,
+	undoRetainPlayedKey: true, undoRetainCeilingKey: true, undoRetainFloorKey: true,
 	radarrURLKey: true, radarrAPIKeyKey: true, radarrPathMapKey: true,
 	sonarrURLKey: true, sonarrAPIKeyKey: true, sonarrPathMapKey: true,
 	plexURLKey: true, plexTokenKey: true, plexPathMapKey: true,
+	jellyfinURLKey: true, jellyfinAPIKeyKey: true, jellyfinPathMapKey: true,
 	webhookTokenKey: true,
 	nodeTokenKey:    true, nodeLeaseTTLKey: true, nodeMaxLeasesKey: true, nodeMaxLeasesPerNodeKey: true,
 	nodeMaxTransfersKey: true, nodeGateSlotsKey: true,
@@ -171,11 +173,17 @@ func defaultLayer() map[string]any {
 		playbackSourceKey:   "",
 		playbackPollKey:     DefaultPlaybackPollMinutes,
 		playbackFractionKey: DefaultPlaybackPlayedFraction,
+		// Retention past the undo window is OFF unless undo_retain_until_played is written: an
+		// existing configuration releases each original when its window closes, as it always did.
+		undoRetainPlayedKey:  0,
+		undoRetainCeilingKey: DefaultUndoRetainCeilingHours,
+		undoRetainFloorKey:   0,
 		// The media-server clients are OFF until a target's address and credential are both
 		// written (I5): an existing configuration sends no request it did not send before.
 		radarrURLKey: "", radarrAPIKeyKey: "",
 		sonarrURLKey: "", sonarrAPIKeyKey: "",
 		plexURLKey: "", plexTokenKey: "",
+		jellyfinURLKey: "", jellyfinAPIKeyKey: "",
 		// The webhook intake is OFF until its credential is written: with no webhook_token
 		// both intake endpoints answer 403 and queue nothing.
 		webhookTokenKey: "",
@@ -646,6 +654,19 @@ type Config struct {
 	// window's promise is that a swap can be walked back.
 	UndoWindowHours int `yaml:"undo_window_hours"`
 
+	// UndoRetainUntilPlayed, when above 0, keeps a retained original past its undo window until
+	// the playback evidence records a session on the swapped file past this fraction of it
+	// (docs/undo.md#retain-until-played). 0 (default) = off: the original is released when the
+	// window closes. Requires undo_window_hours and playback_source.
+	UndoRetainUntilPlayed float64 `yaml:"undo_retain_until_played"`
+	// UndoRetainCeilingHours is how long after the swap such an original is held at most,
+	// played or not (default DefaultUndoRetainCeilingHours). It is at least undo_window_hours.
+	UndoRetainCeilingHours int `yaml:"undo_retain_ceiling_hours"`
+	// UndoRetainMinFreeGB is the free space, in GiB, below which the originals held past their
+	// window on a filesystem are released oldest first until it is back above it. 0 (default) =
+	// no floor. Originals still inside their window are never released by it.
+	UndoRetainMinFreeGB int `yaml:"undo_retain_min_free_gb"`
+
 	// AllowNonLocal opts specific paths in to running on storage holdfast could not
 	// positively identify as local (FILESYSTEM-1). The no-loss contract is stated for a
 	// local filesystem (see internal/startup), and a run whose library roots, state
@@ -894,6 +915,14 @@ type Config struct {
 	PlexToken     string  `yaml:"plex_token"`
 	PlexPathMap   PathMap `yaml:"plex_path_map"`
 
+	// JellyfinURL + JellyfinAPIKey enable the Jellyfin target, only when
+	// BOTH are set (default off), on the same terms as Plex: after a swap Jellyfin is told the
+	// file's directory changed, and a file Jellyfin is playing is not replaced until it stops.
+	// With Plex and Jellyfin both enabled a file either of them is playing is held.
+	JellyfinURL     string  `yaml:"jellyfin_url"`
+	JellyfinAPIKey  string  `yaml:"jellyfin_api_key"`
+	JellyfinPathMap PathMap `yaml:"jellyfin_path_map"`
+
 	// WebhookToken is a SECRET REFERENCE (secrets K1) to the one credential the Sonarr and
 	// Radarr webhook intake accepts (docs/design/media-clients.md#webhook-intake). Empty
 	// (default) leaves both intake endpoints answering 403. It authorises those two endpoints
@@ -967,9 +996,9 @@ type Config struct {
 // what the AC-7 suite in cmd/holdfast enumerates, so a key added here is graded by the
 // literal-refusal cases without being named in them.
 //
-// The three media-server credentials (`radarr_api_key`, `sonarr_api_key`, `plex_token`) are
-// here on the same terms: each is sent in a request header and never in a URL, and a literal
-// one would be inherited by every ffmpeg child.
+// The four media-server credentials (`radarr_api_key`, `sonarr_api_key`, `plex_token`,
+// `jellyfin_api_key`) are here on the same terms: each is sent in a request header and never
+// in a URL, and a literal one would be inherited by every ffmpeg child.
 //
 // `webhook_token` is the credential a Sonarr or Radarr Webhook connection presents to the
 // intake endpoints. It is a bearer credential like the two server tokens, and is here for the
@@ -985,7 +1014,7 @@ type Config struct {
 // readable from every ffmpeg child. `server_tls_cert` is a path to public certificates and
 // is not here.
 var SecretBearingKeys = []string{"server_auth_token", "server_read_token", "notify_url", "tautulli_api_key",
-	radarrAPIKeyKey, sonarrAPIKeyKey, plexTokenKey, webhookTokenKey, nodeTokenKey, serverTLSKeyKey}
+	radarrAPIKeyKey, sonarrAPIKeyKey, plexTokenKey, jellyfinAPIKeyKey, webhookTokenKey, nodeTokenKey, serverTLSKeyKey}
 
 // SecretRefs parses every secret-bearing key into a reference, and is the ONE place
 // that reading happens: Validate calls it so every subcommand refuses a literal at start,
@@ -996,7 +1025,7 @@ var SecretBearingKeys = []string{"server_auth_token", "server_read_token", "noti
 // naming the key and how to convert it, with no part of the value in the message.
 func (c *Config) SecretRefs() ([]secret.Ref, error) {
 	raw := []string{c.ServerAuthToken, c.ServerReadToken, c.NotifyURL, c.TautulliAPIKey,
-		c.RadarrAPIKey, c.SonarrAPIKey, c.PlexToken, c.WebhookToken, c.NodeToken, c.ServerTLSKey}
+		c.RadarrAPIKey, c.SonarrAPIKey, c.PlexToken, c.JellyfinAPIKey, c.WebhookToken, c.NodeToken, c.ServerTLSKey}
 	refs := make([]secret.Ref, 0, len(SecretBearingKeys))
 	for i, key := range SecretBearingKeys {
 		r, err := secret.ParseRef(key, raw[i])
@@ -1562,6 +1591,13 @@ func Load(path string) (*Config, error) {
 	if err := requireWholeKbps(k.Get(x265CPUsKey), x265CPUsKey, "CPUs", path); err != nil {
 		return nil, err
 	}
+	// The retention's ceiling and floor are whole hours and whole gibibytes for the same reason.
+	if err := requireWholeKbps(k.Get(undoRetainCeilingKey), undoRetainCeilingKey, "hours", path); err != nil {
+		return nil, err
+	}
+	if err := requireWholeKbps(k.Get(undoRetainFloorKey), undoRetainFloorKey, "gibibytes", path); err != nil {
+		return nil, err
+	}
 	// Each quality.<key> is a whole number on its encoder's scale, for the same reason:
 	// the decoder would read 20.5 as 20, a quality nobody wrote.
 	if err := requireWholeQuality(k.Get(qualityKey), path); err != nil {
@@ -1615,6 +1651,7 @@ func Load(path string) (*Config, error) {
 	c.VideoExts = normalizeExts(c.VideoExts)
 	c.Roots = roots
 	c.RadarrPathMap, c.SonarrPathMap, c.PlexPathMap = pathMaps[radarrPathMapKey], pathMaps[sonarrPathMapKey], pathMaps[plexPathMapKey]
+	c.JellyfinPathMap = pathMaps[jellyfinPathMapKey]
 	c.WorkerPathMap = pathMaps[workerPathMapKey]
 
 	if err := checkX265CPUs(c.X265CPUs); err != nil {
@@ -2092,6 +2129,9 @@ func (c *Config) validateRest() error {
 	if err := c.validatePlayback(); err != nil {
 		return err
 	}
+	if err := c.validateUndoRetain(); err != nil {
+		return err
+	}
 	if err := c.validateNodes(); err != nil {
 		return err
 	}
@@ -2280,6 +2320,9 @@ func (c *Config) Notices() []string {
 			"`holdfast restore <path>` for that long: it costs no extra space at the moment it is "+
 			"taken (a second hard link to the same data), but the space a swap reclaimed is not "+
 			"returned to the filesystem until the window closes.")
+	}
+	if notice := c.undoRetainNotice(); notice != "" {
+		n = append(n, notice)
 	}
 	// What a swap does to the file's modification time, stated for EVERY configuration and
 	// exactly once: see preserveMtimeNotice.

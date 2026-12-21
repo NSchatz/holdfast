@@ -27,7 +27,8 @@ var (
 //
 //   - adds the post-swap rescan to eng's Observer, beside whatever was observing already,
 //     and starts its one sending goroutine;
-//   - where Plex is one of them, sets eng's play hold;
+//   - where Plex or Jellyfin is one of them, sets eng's play hold: a file either of them is
+//     playing is held, and each fails open on its own;
 //   - states once which targets are on. The record carries names and booleans and no
 //     address or credential.
 //
@@ -46,16 +47,21 @@ func attachMediaClients(eng *engine.Engine, cfg *config.Config, secrets *secret.
 	hook.Start()
 
 	on := map[string]bool{}
+	var holds []*mediaclient.PlayHold
 	for _, t := range targets {
 		on[t.Name()] = true
-		if plex, ok := t.(*mediaclient.Plex); ok {
-			eng.PlayHold = mediaclient.NewPlayHold(plex, mediaHoldCacheTTL, log).Held
-			eng.PlayHoldPoll = mediaHoldPoll
+		if source, ok := t.(mediaclient.PlaySource); ok {
+			holds = append(holds, mediaclient.NewPlayHold(source, mediaHoldCacheTTL, log))
 		}
 	}
+	if len(holds) > 0 {
+		eng.PlayHold = mediaclient.AnyHeld(holds...)
+		eng.PlayHoldPoll = mediaHoldPoll
+	}
 	log.Info("media-server clients: after a swap each enabled target is asked once to rescan the "+
-		"file's directory; a file being played in Plex is held until it stops",
-		"radarr", on["radarr"], "sonarr", on["sonarr"], "plex", on["plex"], "plex_play_hold", on["plex"],
+		"file's directory; a file being played in Plex or Jellyfin is held until it stops",
+		"radarr", on["radarr"], "sonarr", on["sonarr"], "plex", on["plex"], "jellyfin", on["jellyfin"],
+		"plex_play_hold", on["plex"], "jellyfin_play_hold", on["jellyfin"],
 		"request_timeout", mediaclient.RequestTimeout.String(), "drain_bound", mediaDrainBound.String())
 	return func() { hook.Drain(mediaDrainBound) }
 }

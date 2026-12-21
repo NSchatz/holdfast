@@ -10,13 +10,18 @@ project's own licence text or project page. Other tools move: re-check before yo
 *Migrate from Tdarr* guide. If you are choosing between us, choose on the difference, not on a claim of
 uniqueness we would not be able to defend - and the difference does not run one way.
 
-**Where Alchemist is ahead.** Four capabilities, one that holdfast does not have and three it only
-half has, said plainly rather than left out:
+**Where Alchemist is ahead.** Four capabilities, each of which holdfast only half has, said plainly
+rather than left out:
 
 - **A Jellyfin integration** - a narrowed plugin token for enqueue, completion events, job details and
-  library refresh. holdfast ships nothing of the kind for Jellyfin: its media-server clients are
-  Radarr, Sonarr and Plex, each off until configured
-  ([post-swap-hook.md](post-swap-hook.md), [design/media-clients.md](design/media-clients.md#play-hold)).
+  library refresh. holdfast half has this: with `jellyfin_url` and `jellyfin_api_key` set, Jellyfin
+  is told the swapped file's directory changed, and a file Jellyfin is playing is not replaced until
+  it stops, beside the same two behaviours for Plex and the Radarr and Sonarr rescans, each off until
+  configured ([post-swap-hook.md](post-swap-hook.md),
+  [design/media-clients.md](design/media-clients.md#jellyfin)). It is a client holdfast runs against
+  Jellyfin's API with an API key, not a plugin inside Jellyfin: there is no narrowed plugin token, no
+  enqueue from Jellyfin, no completion event and no job detail shown in Jellyfin, and it has been
+  proved against fakes built from Jellyfin's source, not against a running server.
 - **Audio stream rules** - commentary stripping, language filtering, default-track retention. holdfast
   half has this: a root keeps audio and subtitle streams by language and can drop the tracks the
   container marks as commentary (`audio_languages`, `subtitle_languages`, `keep_commentary` -

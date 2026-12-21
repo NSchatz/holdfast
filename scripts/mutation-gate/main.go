@@ -216,8 +216,10 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 		Domain: mutation.Domain{
 			Config:       mutation.ConfigName,
 			ExcludeFiles: cfg.ExcludeFiles(),
+			SliceFiles:   cfg.SliceFiles(),
 		},
 	}
+	rep.Slices = sliceReports(cfg, rep.Files, floor)
 
 	ran := rr.MutantsKilled + rr.MutantsLived
 	if ran == 0 {
@@ -250,10 +252,20 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 		return exitReport
 	}
 
-	if score+1e-9 < floor {
+	domainBelow := score+1e-9 < floor
+	if domainBelow {
 		rep.Verdict = mutation.VerdictBelowFloor
 	} else {
 		rep.Verdict = mutation.VerdictPass
+	}
+	var lowSlices []mutation.SliceReport
+	for _, sr := range rep.Slices {
+		if sr.Verdict == mutation.VerdictBelowFloor {
+			lowSlices = append(lowSlices, sr)
+		}
+	}
+	if len(lowSlices) > 0 {
+		rep.Verdict = mutation.VerdictBelowFloor
 	}
 	if err := mutation.WriteReport(in.outPath, rep); err != nil {
 		fmt.Fprintf(stderr, "::error::mutation gate: could not write %s: %v\n", in.outPath, err)
@@ -261,12 +273,49 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 	}
 
 	printSummary(stdout, rep, in.outPath)
-	if rep.Verdict == mutation.VerdictBelowFloor {
+	// Each slice is graded on its own as well, so a weak slice cannot hide inside a
+	// strong domain.
+	for _, sr := range lowSlices {
+		fmt.Fprintf(stderr, "::error::mutation score %.2f%% of the %s SLICE is BELOW the floor of %.2f%% (%s mode), whatever the domain scored. %d of the %d mutants its named tests RAN survived them. The floor holds for every slice on its own; the remedy is an assertion that kills a survivor - %s names the slice's tests and %s says why.\n",
+			*sr.Score, sr.Package, floor, rep.Mode, sr.Lived, sr.Killed+sr.Lived, mutation.ConfigName, mutation.DocName)
+	}
+	if domainBelow {
 		fmt.Fprintf(stderr, "::error::mutation score %.2f%% is BELOW the floor of %.2f%% (%s mode). %d of the %d mutants the suite RAN survived it: those lines execute under test and nothing asserts on what the mutation changed. The remedy is an assertion that kills a survivor, never a lower floor - %s owns the figure and %s says why.\n",
 			score, floor, rep.Mode, rr.MutantsLived, ran, mutation.ConfigName, mutation.DocName)
+	}
+	if domainBelow || len(lowSlices) > 0 {
 		return exitBelowFloor
 	}
 	return exitOK
+}
+
+// sliceReports folds the per-file counts of each slice's files into that slice's own
+// figure and verdict.
+func sliceReports(cfg mutation.Config, files []mutation.FileReport, floor float64) []mutation.SliceReport {
+	out := make([]mutation.SliceReport, 0, len(cfg.Slices))
+	for _, s := range cfg.Slices {
+		sr := mutation.SliceReport{Package: s.Package, Verdict: mutation.VerdictNoMutants}
+		for _, f := range files {
+			if !s.HasFile(f.FileName) {
+				continue
+			}
+			sr.Killed += f.Killed
+			sr.Lived += f.Lived
+			sr.NotCovered += f.NotCovered
+			sr.NotViable += f.NotViable
+			sr.TimedOut += f.TimedOut
+		}
+		if ran := sr.Killed + sr.Lived; ran > 0 {
+			score := 100 * float64(sr.Killed) / float64(ran)
+			sr.Score = &score
+			sr.Verdict = mutation.VerdictPass
+			if score+1e-9 < floor {
+				sr.Verdict = mutation.VerdictBelowFloor
+			}
+		}
+		out = append(out, sr)
+	}
+	return out
 }
 
 func printSummary(w io.Writer, rep mutation.Report, outPath string) {
@@ -279,6 +328,14 @@ func printSummary(w io.Writer, rep mutation.Report, outPath string) {
 		rep.Mutants.Killed, rep.Mutants.Lived, rep.Mutants.NotCovered, rep.Mutants.NotViable, rep.Mutants.TimedOut, len(rep.Files))
 	if rep.Mutants.TimedOut > 0 {
 		fmt.Fprintf(w, "  note: %d mutant(s) TIMED OUT and are in neither figure. A run with many of those measured the machine as much as the suite; %s carries the timeout budget.\n", rep.Mutants.TimedOut, mutation.ConfigName)
+	}
+	for _, sr := range rep.Slices {
+		score := "null"
+		if sr.Score != nil {
+			score = fmt.Sprintf("%.2f%%", *sr.Score)
+		}
+		fmt.Fprintf(w, "  slice %s: score %s - killed %d, lived %d, not covered %d, not viable %d, timed out %d\n",
+			sr.Package, score, sr.Killed, sr.Lived, sr.NotCovered, sr.NotViable, sr.TimedOut)
 	}
 	fmt.Fprintf(w, "  report: %s\n", outPath)
 }
@@ -381,7 +438,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	var scoped []string
 	if *mode == mutation.ModeDiff {
-		scoped, err = scopeFiles(absRoot, *ref, excludes)
+		scoped, err = scopeFiles(absRoot, *ref, excludes, cfg)
 		if err != nil {
 			fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
 			fmt.Fprintf(stderr, "       A diff-scoped run cannot decide what changed without it. In a pull request that reference is the base branch, and resolving it needs the full history (actions/checkout with fetch-depth: 0).\n")
@@ -392,7 +449,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 				Mode: *mode, DiffRef: *ref, InScope: false, ScopedFiles: []string{},
 				Floor: cfg.Floor(), Score: nil, Verdict: mutation.VerdictNoMutants,
 				Runner: mutation.RunnerInfo{Module: mutation.RunnerModule, Version: *version},
-				Domain: mutation.Domain{Config: mutation.ConfigName, ExcludeFiles: cfg.ExcludeFiles()},
+				Domain: mutation.Domain{Config: mutation.ConfigName, ExcludeFiles: cfg.ExcludeFiles(), SliceFiles: cfg.SliceFiles()},
 			}
 			if err := mutation.WriteReport(*out, rep); err != nil {
 				fmt.Fprintf(stderr, "::error::mutation gate: could not write %s: %v\n", *out, err)
@@ -412,7 +469,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// module": the runner gathers coverage for whatever it is given, and handed the module
 	// root it would run the suites the exclusion list exists to keep out - the real encodes
 	// behind the verify gate among them.
-	pkgs, err := domainPackages(absRoot, excludes, scoped, *mode)
+	pkgs, err := domainPackages(absRoot, excludes, cfg, scoped, *mode)
 	if err != nil {
 		fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
 		return exitConfig
@@ -422,7 +479,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return exitConfig
 	}
 
-	if code := requireGreenSuite(absRoot, pkgs, stdout, stderr); code != exitOK {
+	if code := requireGreenSuite(absRoot, cfg, pkgs, stdout, stderr); code != exitOK {
 		return code
 	}
 
@@ -442,7 +499,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 
 	rawPath := filepath.Join(filepath.Dir(mustAbs(*out)), "mutation-runner-report.json")
-	rr, timedOut, code := invokeRunner(absRoot, runnerBin, *version, *mode, *ref, pkgs, scoped, changed, rawPath, stdout, stderr)
+	rr, timedOut, code := invokeRunner(absRoot, cfg, runnerBin, *version, *mode, *ref, pkgs, scoped, changed, rawPath, stdout, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -456,7 +513,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 // domainPackages lists the package directories the runner may be pointed at: every
 // package in the module whose path is not covered by the exclusion list. In diff mode it
 // is narrowed again to the packages the changed files are in.
-func domainPackages(root string, excludes []*regexp.Regexp, scoped []string, mode string) ([]string, error) {
+func domainPackages(root string, excludes []*regexp.Regexp, cfg mutation.Config, scoped []string, mode string) ([]string, error) {
 	list := exec.Command("go", "list", "-f", "{{.Dir}}", "./...")
 	list.Dir = root
 	out, err := list.Output()
@@ -481,7 +538,9 @@ func domainPackages(root string, excludes []*regexp.Regexp, scoped []string, mod
 		}
 		// The exclusion patterns are written against file paths, so a package is matched
 		// as the prefix its files share.
-		if excluded(rel+"/", excludes) {
+		// A sliced package is excluded and comes back in: its slice decides which of
+		// its files are mutated and which of its tests judge them.
+		if _, sliced := cfg.SliceFor(filepath.ToSlash(rel)); excluded(rel+"/", excludes) && !sliced {
 			continue
 		}
 		if mode == mutation.ModeDiff && !wanted[rel] {
@@ -513,6 +572,13 @@ func compileExcludes(patterns []string) ([]*regexp.Regexp, error) {
 	return out, nil
 }
 
+// inSlice reports whether a module-relative file is one a slice brings back into the
+// domain.
+func inSlice(cfg mutation.Config, rel string) bool {
+	s, ok := cfg.SliceFor(filepath.ToSlash(filepath.Dir(rel)))
+	return ok && s.HasFile(filepath.ToSlash(rel))
+}
+
 func excluded(path string, res []*regexp.Regexp) bool {
 	for _, re := range res {
 		if re.MatchString(path) {
@@ -525,7 +591,7 @@ func excluded(path string, res []*regexp.Regexp) bool {
 // scopeFiles returns the Go files inside the mutation domain that differ from the merge
 // base with ref, sorted. Test files are not in the domain: the runner does not mutate
 // them, and a change that touches only tests has nothing to mutate.
-func scopeFiles(root, ref string, excludes []*regexp.Regexp) ([]string, error) {
+func scopeFiles(root, ref string, excludes []*regexp.Regexp, cfg mutation.Config) ([]string, error) {
 	base, err := git(root, "merge-base", "HEAD", ref)
 	if err != nil {
 		return nil, fmt.Errorf("could not resolve a merge base between HEAD and %q: %w", ref, err)
@@ -541,7 +607,7 @@ func scopeFiles(root, ref string, excludes []*regexp.Regexp) ([]string, error) {
 		switch {
 		case f == "", !strings.HasSuffix(f, ".go"), strings.HasSuffix(f, "_test.go"):
 			continue
-		case excluded(f, excludes):
+		case excluded(f, excludes) && !inSlice(cfg, f):
 			continue
 		}
 		out = append(out, f)
@@ -641,15 +707,112 @@ func git(root string, args ...string) (string, error) {
 // every single mutant is judged caught and the run reports a perfect score it never
 // measured. The suites in the domain are the fast ones by construction, so asking them
 // first costs seconds and removes the whole failure mode.
-func requireGreenSuite(root string, pkgs []string, stdout, stderr io.Writer) int {
-	args := append([]string{"test", "-count=1"}, packagePatterns(pkgs)...)
-	fmt.Fprintf(stdout, "mutation gate: the domain's own suite must be green before anything is mutated (go %s)\n", strings.Join(args[:2], " "))
+func requireGreenSuite(root string, cfg mutation.Config, pkgs []string, stdout, stderr io.Writer) int {
+	var plain []string
+	var sliced []mutation.Slice
+	for _, p := range pkgs {
+		if s, ok := cfg.SliceFor(p); ok {
+			sliced = append(sliced, s)
+			continue
+		}
+		plain = append(plain, p)
+	}
+	if len(plain) > 0 {
+		args := append([]string{"test", "-count=1"}, packagePatterns(plain)...)
+		fmt.Fprintf(stdout, "mutation gate: the domain's own suite must be green before anything is mutated (go %s)\n", strings.Join(args[:2], " "))
+		if code := goTestGreen(root, args, nil, stderr); code != exitOK {
+			return code
+		}
+		fmt.Fprintf(stdout, "  the domain's suite is green across %d package(s)\n", len(plain))
+	}
+	for _, s := range sliced {
+		if code := requireSliceTests(root, s, stdout, stderr); code != exitOK {
+			return code
+		}
+	}
+	return exitOK
+}
+
+// requireSliceTests proves a slice's named tests EXIST and are GREEN, and prints what each
+// one costs, because a mutant re-runs all of them.
+//
+// Existence is checked against the package's own test list. A slice that names a test
+// that was renamed or deleted would otherwise run one test fewer than it says, silently,
+// and the mutants only that test killed would start to LIVE with no change to the slice.
+func requireSliceTests(root string, s mutation.Slice, stdout, stderr io.Writer) int {
+	pattern := s.RunPattern()
+	pkg := "./" + s.Package
+	fmt.Fprintf(stdout, "mutation gate: the %s slice mutates %d file(s) against %d named test(s) (go test -run '%s')\n",
+		s.Package, len(s.Files), len(s.Tests), pattern)
+
+	for _, f := range s.Files {
+		if _, err := os.Stat(filepath.Join(root, s.Package, f)); err != nil {
+			fmt.Fprintf(stderr, "::error::mutation gate: the %s slice in %s names the file %s, which does not exist (%v). A slice that mutates a file that is gone measures nothing for it.\n",
+				s.Package, mutation.ConfigName, f, err)
+			return exitConfig
+		}
+	}
+
+	list := exec.Command("go", "test", "-list", pattern, pkg)
+	list.Dir = root
+	var lbuf strings.Builder
+	list.Stdout = &lbuf
+	list.Stderr = &lbuf
+	if err := list.Run(); err != nil {
+		fmt.Fprintf(stderr, "::error::mutation gate: could not list the tests of %s for its slice: %v\n", s.Package, err)
+		for _, line := range strings.Split(strings.TrimRight(lbuf.String(), "\n"), "\n") {
+			fmt.Fprintf(stderr, "       %s\n", line)
+		}
+		return exitBaseline
+	}
+	found := map[string]bool{}
+	for _, line := range strings.Split(lbuf.String(), "\n") {
+		found[strings.TrimSpace(line)] = true
+	}
+	var missing []string
+	for _, t := range s.Tests {
+		if !found[t] {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(stderr, "::error::mutation gate: the %s slice in %s names %d test(s) that %s does not have: %s\n",
+			s.Package, mutation.ConfigName, len(missing), s.Package, strings.Join(missing, " "))
+		fmt.Fprintf(stderr, "       A renamed or deleted test would make the slice run fewer tests than it says, and the mutants only that test killed would start to LIVE. Name the test as it is now.\n")
+		return exitConfig
+	}
+
+	args := []string{"test", "-count=1", "-v", "-run", pattern, pkg}
+	var out strings.Builder
+	if code := goTestGreen(root, args, &out, stderr); code != exitOK {
+		return code
+	}
+	// What each named test costs, so a slow one that crept in is visible: every mutant of
+	// the slice pays for every one of them.
+	for _, line := range strings.Split(out.String(), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "--- PASS: ") && !strings.HasPrefix(line, " ") || strings.HasPrefix(t, "ok ") {
+			fmt.Fprintf(stdout, "  %s\n", t)
+		}
+	}
+	fmt.Fprintf(stdout, "  the %s slice's %d named test(s) are green\n", s.Package, len(s.Tests))
+	return exitOK
+}
+
+// goTestGreen runs one `go test` and returns exitOK when it passed. On a failure it says
+// why and stops the gate: a mutant is judged by whether the tests FAIL, so on a tree where
+// they already fail every mutant is judged caught.
+func goTestGreen(root string, args []string, keep *strings.Builder, stderr io.Writer) int {
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
 	var buf strings.Builder
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if keep != nil {
+		keep.WriteString(buf.String())
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "::error::mutation gate: THE DOMAIN'S OWN SUITE IS NOT GREEN, so no mutation score can be measured.\n")
 		fmt.Fprintf(stderr, "       tried: go %s (in %s)\n", strings.Join(args, " "), root)
 		fmt.Fprintf(stderr, "       error: %v\n", err)
@@ -662,7 +825,6 @@ func requireGreenSuite(root string, pkgs []string, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "       next: STOPPING, with no score reported. Fix the suite and run this again.\n")
 		return exitBaseline
 	}
-	fmt.Fprintf(stdout, "  the domain's suite is green across %d package(s)\n", len(pkgs))
 	return exitOK
 }
 
@@ -787,7 +949,7 @@ func (p *progress) snapshot() (int, int, int, int) {
 // failure to run. The floor is a statement about the DOMAIN, so that verdict is ignored
 // here and re-derived once over the merged counts. Anything else non-zero means the runner
 // did not complete, and that is exit 4.
-func invokeRunner(root, bin, version, mode, ref string, pkgs, scoped []string, changed map[string][]lineRange, rawPath string, stdout, stderr io.Writer) (runnerReport, int, int) {
+func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref string, pkgs, scoped []string, changed map[string][]lineRange, rawPath string, stdout, stderr io.Writer) (runnerReport, int, int) {
 	var merged runnerReport
 	merged.GoModule = ""
 
@@ -828,11 +990,20 @@ func invokeRunner(root, bin, version, mode, ref string, pkgs, scoped []string, c
 	for i, pkg := range pkgs {
 		reportPath := filepath.Join(work, fmt.Sprintf("%03d.json", i))
 		args := []string{"unleash", "--output", reportPath}
+		slice, sliced := cfg.SliceFor(pkg)
 		// In diff mode the package's OTHER files are kept out of the run, so the runner
 		// only mutates what the change touched. Which of those mutants count is decided
-		// again on the report, by line.
-		if mode == mutation.ModeDiff {
-			others, err := otherFiles(root, pkg, scoped)
+		// again on the report, by line. A sliced package keeps every file that is not
+		// the slice's out in both modes: the rest of it is outside the domain.
+		var keep []string
+		switch {
+		case mode == mutation.ModeDiff:
+			keep = scoped
+		case sliced:
+			keep = cfg.SliceFiles()
+		}
+		if mode == mutation.ModeDiff || sliced {
+			others, err := otherFiles(root, pkg, keep)
 			if err != nil {
 				fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
 				return merged, 0, exitReport
@@ -841,10 +1012,23 @@ func invokeRunner(root, bin, version, mode, ref string, pkgs, scoped []string, c
 				args = append(args, "--exclude-files", "(^|/)"+regexp.QuoteMeta(f)+"$")
 			}
 		}
+		var env []string
+		if sliced {
+			// The runner walks subdirectories of the package it is pointed at; nothing
+			// below a sliced package is in the slice.
+			args = append(args, "--exclude-files", "/")
+			// The runner has no test filter of its own, and `go test` takes one from
+			// GOFLAGS - for the coverage pass AND for every mutant, so a line only the
+			// unnamed tests reach is NOT COVERED rather than LIVED.
+			env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -run="+slice.RunPattern()))
+		}
 		args = append(args, "./"+pkg)
 
 		fmt.Fprintf(stdout, "mutation gate: [%d/%d] %s\n", i+1, len(pkgs), pkg)
-		if code := runOne(root, bin, version, pkg, args, p, stdout, stderr); code != exitOK {
+		if sliced {
+			fmt.Fprintf(stdout, "  slice: %d file(s) (%s), judged by %d named test(s)\n", len(slice.Files), strings.Join(slice.Files, " "), len(slice.Tests))
+		}
+		if code := runOne(root, bin, version, pkg, args, env, p, stdout, stderr); code != exitOK {
 			_ = os.Remove(rawPath)
 			return merged, p.timedOut, code
 		}
@@ -883,9 +1067,10 @@ func invokeRunner(root, bin, version, mode, ref string, pkgs, scoped []string, c
 
 // runOne drives the runner over a single package, streaming its output so the heartbeat
 // has something to count.
-func runOne(root, bin, version, pkg string, args []string, p *progress, stdout, stderr io.Writer) int {
+func runOne(root, bin, version, pkg string, args, env []string, p *progress, stdout, stderr io.Writer) int {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = root
+	cmd.Env = env // nil inherits this process's environment
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		fmt.Fprintf(stderr, "::error::mutation gate: could not read the runner's output: %v\n", err)

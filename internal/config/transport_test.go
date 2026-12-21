@@ -44,8 +44,8 @@ func TestSecretKeys_ServerTLSKeyIsSecretBearingAndRefusesALiteral(t *testing.T) 
 			t.Errorf("%s is in SecretBearingKeys; it is a plain value, not a credential", public)
 		}
 	}
-	if len(SecretBearingKeys) != 10 {
-		t.Errorf("SecretBearingKeys holds %d keys, want the 10 this build has: %v", len(SecretBearingKeys), SecretBearingKeys)
+	if len(SecretBearingKeys) != 11 {
+		t.Errorf("SecretBearingKeys holds %d keys, want the 11 this build has: %v", len(SecretBearingKeys), SecretBearingKeys)
 	}
 
 	refuses := func(t *testing.T, where string, err error) {

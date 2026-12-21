@@ -35,7 +35,8 @@ unleash:
   # gives them a test.
   exclude-files:
     # Real libx265 encodes behind the real verify gate. The Makefile records this suite at
-    # 524 to 568 seconds ALONE under -race, and a mutant re-runs it.
+    # 524 to 568 seconds ALONE under -race, and a mutant re-runs it. Its deletion-path
+    # files come back in through the slice under holdfast-slices below.
     - '^internal/engine/'
     # Measured at 24 seconds: every case measures VMAF over a real encode through libvmaf,
     # once per mutant.
@@ -86,3 +87,95 @@ unleash:
   # and puts the total in the report, so a reader can see how much of the run was decided
   # by a clock.
   timeout-coefficient: 200
+
+# THE SLICES: named files of an EXCLUDED package brought back into the domain, judged by
+# NAMED tests of that package rather than its whole suite. Read by scripts/mutation-gate
+# only; the runner ignores a top-level key it does not know. docs/mutation-testing.md lists
+# the same files, held equal by `make mutation-shape`, and says how a slice runs.
+#
+# The tests are named, not matched: the gate lists the package's tests and refuses a name
+# that matches nothing, so a renamed test cannot silently shrink the slice. They are the
+# fast ones - a stubbed prober or VMAF, or a two-second fixture - and every mutant of the
+# slice pays for all of them, so the gate prints what each costs when it checks they are
+# green. Measured on a hosted runner (mutation.yml, 2026-12-21): these 71 take 18.6 s
+# together; the 146 tests of the files they come from take 128 s, and the rest of the
+# package is the real-encode suite. A test that needs a full encode does not belong here.
+holdfast-slices:
+  - package: internal/engine
+    files: [verify.go, swap.go, undo.go, source_room.go]
+    tests:
+      # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
+      - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
+      - TestVmafGate_FloorsAreFinalAndAnUnmeasurableRunIsNot
+      - TestVmafGate_UnnameableComparisonFormatIsARejection
+      - TestVmafGate_NamesTheComparisonFormatFromBothStreams
+      - TestVmafGate_ChromaFloorRejectsAndNamesTheMetric
+      - TestVmafGate_ChromaAboveTheFloorStillSwaps
+      - TestVmafGate_ChromaFloorAtZeroDoesNotReject
+      - TestLengthParity_TheDurationToleranceIsInclusiveAtItsExactValue
+      - TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo
+      - TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings
+      - TestVerify_RejectsAnOutputMissingAVideoStream
+      - TestVerify_RejectsAnOutputMissingAnIntendedStream
+      - TestVerify_RejectsAnOutputCarryingAStreamTheMapDoesNotIntend
+      - TestVerify_RejectsAnOutputWhoseStreamsCannotBeEnumerated
+      - TestTiming_AListingThatCannotBeComparedIsRefusedAndClassified
+      - TestClosedGOP_AnUnrunReadDoesNotHideAFoundMismatch
+      - TestClosedGOP_AnOpenGOPOutputUnderAClosedPlanIsRefused
+      - TestPlayability_ACheckThatCannotRunIsTransient
+      - TestPlayability_TheListingIsReadOnce
+      - TestRemuxOnly_RejectsAnOutputWhoseVideoIsNotIdentical
+      - TestRemuxOnly_HoldsTheOutputToEveryStructuralGate
+      # swap.go: the working-name construction and its parsers, the failed-swap decision, the hold-backs.
+      - TestRetainedName_MatchesOnlyWhatTheConstructionProduces
+      - TestTempConstructionName_MatchesOnlyWhatTheConstructionProduces
+      - TestWorkingNames_TheRetainedSuffixGivesWayToTheNameLimit
+      - TestWorkingNames_TheWorkingSuffixGivesWayToTheNameLimit
+      - TestDecideFailedSwap_TheFourCasesAreExhaustive
+      - TestResidualWindowFor_UndeterminedTakesTheNetworkWindow
+      - TestResolvedForm_ComparesPathsTheWayTheDefinitionsDo
+      - TestCoverageBoundedEnumerate_ARetainedReplacementIsHeldWithNoRecordAtAll
+      - TestCoverageBoundedEnumerate_HoldsBackExactlyTheRecordedPaths
+      - TestCoverageBoundedSweep_LeavesATempARecordNames
+      - TestHoldBacksTheDoorUsesAreTheOnesInForce
+      - TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt
+      - TestSwapS1_OnLocalStorageTheSourceIsConfirmedUntouched
+      - TestSwapS1_OnNetworkStorageTheOutcomeIsIndeterminateNotUntouched
+      - TestSwapS2_AFileStillAtTheReplacementPathIsParkedNotApplied
+      - TestSwapS3_AppliedBehindAStaleCacheIsIndeterminate
+      - TestSwap_ARestatThatFailsIsIndeterminate
+      - TestSwap_AnObservationMatchingNeitherRecordIsIndeterminate
+      - TestSwap_IndistinguishablePreSwapRecordsAreIndeterminate
+      - TestSwap_CrossFilesystemCauseIsReportedDistinctlyAndNamesBothPaths
+      - TestSwap_AnotherFailureIsNotAttributedToTheCrossFilesystemCause
+      - TestGuard_TheWindowFollowsTheStorageAtTHEMOMENTTHEGUARDRUNS
+      - TestStaleTempSweep_StillDiscardsWorkInProgressButNeverARetainedReplacement
+      - TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry
+      - TestStrayTemp_AProbeThatCannotBeRunHoldsRatherThanReleases
+      - TestStrayTemp_AnFfprobeThatAnswersNothingAtAllHoldsToo
+      - TestStrayTemp_TheCodecQuestionAsksWhatThisBuildCouldHaveWrittenNotWhatIsConfigured
+      - TestStrayTemp_HeldOnlyWhereTheConstructionCouldHaveProducedTheName
+      # undo.go: retention paths, expiry, release and restore.
+      - TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSooner
+      - TestUndo_ReleaseKeepsAMissingRetentionUnderNoConfiguredRoot
+      - TestUndo_RestoreRefusesAndKeepsAMissingRetentionUnderNoConfiguredRoot
+      - TestUndo_AnUnreadableRetainedOriginalKeepsItsRecord
+      - TestUndo_RetentionCostsNoSpace
+      - TestUndo_AForeignExtraLinkIsStillSkipped
+      - TestUndo_ARetainedOriginalIsNeverEnumerated
+      - TestUndo_TheRetainedOriginalIsTheSourceInodeDuringTheSwap
+      - TestUndo_TheScanPassReleasesAndReportsIt
+      - TestUndo_ReleasesAnExpiredRetentionAndReportsWhatItReturned
+      - TestUndo_ARecordWithNoRetainedOriginalIsUnrestorableAndReturnsNothing
+      - TestSwapUndo_AnIndeterminateOutcomeHOLDSTheRetainedOriginal
+      - TestSwapUndo_AnUntouchedSourceReleasesTheRetentionItNoLongerNeeds
+      - TestS0177AC11_AnUnrecordedLinkAtEitherRetainedNameIsNotReadAsForeign
+      # source_room.go: free-space admission, the margin and the other jobs' reservations.
+      - FuzzReserveRoom
+      - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free
+      - TestRoomProperty_ConcurrentJobsOnOneFilesystem
+      - TestNoRoom_TheMarginIsHonouredAtTheBoundary
+      - TestNoRoom_TheMarginIsKeptBesideTheOtherJobsReservations
+      - TestNoRoom_TheMarginRefusesWhatWouldOtherwiseFit
+      - TestSourceRoom_TheHostsFiguresAreARefusal
+      - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
