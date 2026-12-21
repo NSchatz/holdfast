@@ -252,7 +252,8 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 		return exitReport
 	}
 
-	if score+1e-9 < floor {
+	domainBelow := score+1e-9 < floor
+	if domainBelow {
 		rep.Verdict = mutation.VerdictBelowFloor
 	} else {
 		rep.Verdict = mutation.VerdictPass
@@ -272,16 +273,17 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 	}
 
 	printSummary(stdout, rep, in.outPath)
-	if rep.Verdict == mutation.VerdictBelowFloor {
-		fmt.Fprintf(stderr, "::error::mutation score %.2f%% is BELOW the floor of %.2f%% (%s mode). %d of the %d mutants the suite RAN survived it: those lines execute under test and nothing asserts on what the mutation changed. The remedy is an assertion that kills a survivor, never a lower floor - %s owns the figure and %s says why.\n",
-			score, floor, rep.Mode, rr.MutantsLived, ran, mutation.ConfigName, mutation.DocName)
-		return exitBelowFloor
-	}
+	// Each slice is graded on its own as well, so a weak slice cannot hide inside a
+	// strong domain.
 	for _, sr := range lowSlices {
-		fmt.Fprintf(stderr, "::error::mutation score %.2f%% of the %s SLICE is BELOW the floor of %.2f%% (%s mode), whatever the domain scored. %d of the %d mutants its named tests RAN survived them. The floor holds for every slice on its own, so a weak slice cannot hide inside a strong domain; the remedy is an assertion that kills a survivor - %s names the slice's tests and %s says why.\n",
+		fmt.Fprintf(stderr, "::error::mutation score %.2f%% of the %s SLICE is BELOW the floor of %.2f%% (%s mode), whatever the domain scored. %d of the %d mutants its named tests RAN survived them. The floor holds for every slice on its own; the remedy is an assertion that kills a survivor - %s names the slice's tests and %s says why.\n",
 			*sr.Score, sr.Package, floor, rep.Mode, sr.Lived, sr.Killed+sr.Lived, mutation.ConfigName, mutation.DocName)
 	}
-	if len(lowSlices) > 0 {
+	if domainBelow {
+		fmt.Fprintf(stderr, "::error::mutation score %.2f%% is BELOW the floor of %.2f%% (%s mode). %d of the %d mutants the suite RAN survived it: those lines execute under test and nothing asserts on what the mutation changed. The remedy is an assertion that kills a survivor, never a lower floor - %s owns the figure and %s says why.\n",
+			score, floor, rep.Mode, rr.MutantsLived, ran, mutation.ConfigName, mutation.DocName)
+	}
+	if domainBelow || len(lowSlices) > 0 {
 		return exitBelowFloor
 	}
 	return exitOK
