@@ -1,0 +1,88 @@
+package engine
+
+// No swap overwrites or strands a live undo record (docs/undo.md#an-earlier-original-is-still-held).
+//
+// A record is keyed by the path its original was swapped out of, and it is the only thing that
+// can restore or release that original. A second swap at that path would write its own record in
+// its place, and one at a path the record's restore needs would make that restore refuse. So a
+// file waits for as long as a live record names its path or the path its swap publishes to.
+//
+// It is asked three times. Before the claim, so nothing is encoded for a swap that cannot happen
+// and the row of a finished swap is not given up for a wait. Once the target is known, before the
+// encode. And right before the original is linked, with the paths locked (lockSwapPaths) from
+// there until the record is written: the record is written after the rename, where a refusal by
+// the store would come too late.
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/store"
+)
+
+// recordInTheWay returns a live undo record that a swap of f, whose fingerprint is key, would
+// overwrite or strand by writing to paths, or nil. An error is no answer, and licenses no swap.
+//
+// One record is not in the way: the one an interrupted run left for this very file, whose retained
+// original is still another name for f. The swap retains that same link again and brings that
+// record up to date. That holds only while the window is open; with it off the swap would write no
+// record, and leave this one describing a file that is gone.
+func recordInTheWay(ctx context.Context, r LedgerReader, cfg *config.Config, f, key string, paths ...string) (*store.Retained, error) {
+	for _, p := range paths {
+		rows, err := r.LiveRetentionsAt(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range rows {
+			own := cfg.UndoEnabled() && rec.SourcePath == f &&
+				filepath.Clean(rec.RetainedPath) == retainedPathFor(f, key) && sameRegularFile(f, rec.RetainedPath)
+			if !own {
+				return &rec, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// recordInTheWay asks the engine's own ledger.
+func (e *Engine) recordInTheWay(ctx context.Context, f, key string, paths ...string) (*store.Retained, error) {
+	return recordInTheWay(ctx, e.Store, &e.Cfg, f, key, paths...)
+}
+
+// heldArgs is what the log says about a file that waits for rec: which record, where its original
+// is, when its window closes and what happens next.
+func (e *Engine) heldArgs(f string, rec *store.Retained) []any {
+	next := "nothing to do: this file is taken on the first scan after that original is released or restored " +
+		"(`holdfast restore " + rec.SourcePath + "`, which refuses once the file holdfast swapped in has been replaced)"
+	if e.Cfg.UndoRetainEnabled() {
+		next += "; undo_retain_until_played can hold it past its window, until " +
+			utc(rec.RetainedAt+int64(e.Cfg.UndoRetainCeiling().Seconds())) + " at the latest"
+	}
+	return []any{"file", f, "record", rec.SourcePath, "swapped", rec.SwappedPath, "retained", rec.RetainedPath,
+		"window_closes", utc(rec.ExpiresAt), "next", next}
+}
+
+func utc(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }
+
+// swapLeft reports whether f, at fingerprint key, is the very file rec's swap put there: the
+// ordinary state of every swapped file for its whole window, and nothing to say on each scan.
+func swapLeft(rec *store.Retained, f, key string) bool {
+	return rec.SwappedPath == f && rec.SwappedFingerprint == key
+}
+
+// reportUnrecorded says a swap ended with no record of the original it retained, whose bytes stay
+// on disk where nothing restores or releases them. A record the ledger REFUSED, because a live
+// one already names the path, is told apart from one that could not be written, and interrupted
+// says beside either whether this job had been cancelled, so neither hides the other.
+func (e *Engine) reportUnrecorded(ctx context.Context, f, retained string, err error) {
+	args := []any{"file", f, "retained", retained, "err", err, "interrupted", ctx.Err() != nil}
+	if errors.Is(err, store.ErrRetentionLive) {
+		e.Log.Error("swapped, but the ledger refused to record the retained original: a live undo record already names "+
+			"this path and was kept. Both originals are on disk, and `holdfast restore` knows only the recorded one", args...)
+		return
+	}
+	e.Log.Warn("swapped, but could not record the retained original (it will not be released automatically until the record exists)", args...)
+}

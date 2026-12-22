@@ -27,9 +27,9 @@ import (
 // prediction about either. A projection is the COMMAND's business and is derived from rows
 // this install already wrote, never from a property of a file nobody has encoded.
 
-// LedgerReader is the whole of what a read-only pass asks the ledger, and every one of the
-// three is a read: the two record-based hold-backs the enumeration applies, and the live
-// retentions that say which of a file's extra hard links this tool holds itself.
+// LedgerReader is the whole of what a read-only pass asks the ledger, and every one of them
+// is a read: the two record-based hold-backs the enumeration applies, the live retentions that
+// say which of a file's extra hard links this tool holds itself, and the ones that name a path.
 //
 // It is an interface rather than store.Store because a pass whose contract is "the state
 // directory is byte-for-byte what it was" must be able to hold a handle that CANNOT write
@@ -39,6 +39,7 @@ type LedgerReader interface {
 	ParkedIncidents(ctx context.Context) ([]store.SwapIncident, error)
 	ExcludedReplacementPaths(ctx context.Context) ([]string, error)
 	ListRetained(ctx context.Context) ([]store.Retained, error)
+	LiveRetentionsAt(ctx context.Context, path string) ([]store.Retained, error)
 }
 
 // PlanFile is one covered file and the verdict the guard chain reached on it.
@@ -244,6 +245,26 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 	}
 	pf.Bytes = fi.Size()
 
+	// The earlier original, where ProcessFile asks for it. A ledger that cannot say makes this a
+	// file the pass cannot account for, as a run would leave it.
+	heldAt := func(paths ...string) bool {
+		if ledger == nil {
+			return false
+		}
+		rec, err := recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), paths...)
+		if err != nil {
+			pf.Unreadable, pf.Detail = true, errText(err)
+			return true
+		}
+		if rec != nil {
+			pf.Guard = SkipEarlierOriginalHeld
+		}
+		return rec != nil
+	}
+	if heldAt(f) {
+		return pf
+	}
+
 	// The band guard, where ProcessFile asks it: in front of every guard that reads a knob a
 	// rule may supply. A pass that reported what the profile WOULD do to a file this build
 	// cannot place in a band would be reporting a decision the run will not take.
@@ -273,6 +294,8 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 		pf.Detail = FailUnreadable
 	case v.stopped():
 		pf.Guard = v.guard
+	default:
+		heldAt(v.target)
 	}
 	return pf
 }

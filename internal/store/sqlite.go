@@ -1286,11 +1286,13 @@ func scanRetained(sc interface{ Scan(...any) error }) (Retained, error) {
 	return r, nil
 }
 
-// Retain is documented on the Store interface. The upsert replaces an earlier record
-// for the same source path and CLEARS restored_at with it: the row now describes the
-// swap that has just happened, not the one an operator undid before it.
+// Retain is documented on the Store interface. The upsert replaces a RESTORED record for the
+// same source path and CLEARS restored_at with it: the row now describes the swap that has
+// just happened, not the one an operator undid before it. The WHERE is the last line in front
+// of a live one: it is matched in the statement that would replace it, so no caller's earlier
+// look can be out of date.
 func (s *SQLite) Retain(ctx context.Context, r Retained) error {
-	if _, err := s.db.ExecContext(ctx,
+	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO retained_originals
 			(source_path, swapped_path, retained_path, source_bytes, swapped_fingerprint, retained_at, expires_at, restored_at,
 			 schema_version)
@@ -1303,10 +1305,19 @@ func (s *SQLite) Retain(ctx context.Context, r Retained) error {
 			retained_at = excluded.retained_at,
 			expires_at = excluded.expires_at,
 			restored_at = NULL,
-			schema_version = excluded.schema_version`,
+			schema_version = excluded.schema_version
+		 WHERE NOT (`+liveRetention+`) OR retained_path = excluded.retained_path`,
 		r.SourcePath, r.SwappedPath, r.RetainedPath, r.SourceBytes,
-		r.SwappedFingerprint, r.RetainedAt, r.ExpiresAt, currentStamp()); err != nil {
+		r.SwappedFingerprint, r.RetainedAt, r.ExpiresAt, currentStamp())
+	if err != nil {
 		return fmt.Errorf("store: retain: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: retain rows affected: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("store: retain %s: %w", r.SourcePath, ErrRetentionLive)
 	}
 	return nil
 }
@@ -1328,11 +1339,26 @@ func (s *SQLite) GetRetained(ctx context.Context, path string) (Retained, bool, 
 	return r, true, nil
 }
 
+// LiveRetentionsAt is documented on the Store interface. The unary plus keeps the live
+// test out of the index choice: each path is then a lookup on its own index, where the planner
+// would otherwise walk every live row, once per file per scan.
+func (s *SQLite) LiveRetentionsAt(ctx context.Context, path string) ([]Retained, error) {
+	return s.queryRetained(ctx,
+		`SELECT `+retainedColumns+` FROM retained_originals
+		 WHERE (source_path = ? OR swapped_path = ?) AND +`+liveRetention+`
+		 ORDER BY expires_at ASC, source_path ASC`, path, path)
+}
+
 // ListRetained is documented on the Store interface.
 func (s *SQLite) ListRetained(ctx context.Context) ([]Retained, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return s.queryRetained(ctx,
 		`SELECT `+retainedColumns+` FROM retained_originals
 		 WHERE `+liveRetention+` ORDER BY expires_at ASC, source_path ASC`)
+}
+
+// queryRetained runs one read of whole retentions.
+func (s *SQLite) queryRetained(ctx context.Context, query string, args ...any) ([]Retained, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list retained: %w", err)
 	}

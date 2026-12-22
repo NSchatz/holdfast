@@ -37,6 +37,10 @@ var mutableSkipGuards = map[string]bool{
 	// lever is the storage or its declaration, and the next pass re-checks it whatever a
 	// requeue does.
 	"SkipStorageNotAccepted": true,
+	// A condition of the ledger: a live undo record still names the file's path. The levers are
+	// restoring that original or letting its window close, and the next pass re-asks whatever a
+	// requeue does.
+	"SkipEarlierOriginalHeld": true,
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every
