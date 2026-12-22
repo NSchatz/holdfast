@@ -124,7 +124,8 @@ var errRetentionExists = errors.New("a different file already occupies the retai
 // its name and its expiry and is released on its own schedule; a second retention of the
 // same bytes taken beside it would outlive the record the swap then rewrites, holding the
 // space for good. So this one waits, as any retention that cannot be taken does, and the
-// file is taken on the first scan after that record's window has closed.
+// file is taken on the first scan after that record's window has closed. ProcessFile asks for
+// such a record before it encodes (undo_live.go), so this is the retention's own last line.
 var errEarlierRetentionRecorded = errors.New("a retention an earlier build recorded still holds this original under its earlier name")
 
 // UndoWindow is the retention/restore/release surface, over the same store the engine

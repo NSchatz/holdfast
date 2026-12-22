@@ -104,7 +104,7 @@ unleash:
 # engine, so a test named here is a test a pull request waits for.
 holdfast-slices:
   - package: internal/engine
-    files: [verify.go, swap.go, undo.go, storage.go, source_room.go]
+    files: [verify.go, swap.go, undo.go, undo_live.go, storage.go, source_room.go]
     tests:
       # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
       - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
@@ -176,6 +176,21 @@ holdfast-slices:
       - TestSwapUndo_AnIndeterminateOutcomeHOLDSTheRetainedOriginal
       - TestSwapUndo_AnUntouchedSourceReleasesTheRetentionItNoLongerNeeds
       - TestS0177AC11_AnUnrecordedLinkAtEitherRetainedNameIsNotReadAsForeign
+      # undo_live.go: a live record keeps every swap off the paths it names.
+      - TestUndoLive_AReplacedFileWaitsForTheEarlierOriginal
+      - TestUndoLive_ARestoredRecordHoldsNothingBack
+      - TestUndoLive_OtherStorageAtThePathKeepsTheRecord
+      - TestUndoLive_ACopyOfTheOriginalIsNotTheRetainedOriginal
+      - TestUndoLive_AChangedEncoderDoesNotStrandTheOriginal
+      - TestUndoLive_ASwapDoesNotPublishOverARecordsPath
+      - TestUndoLive_ARecordThatAppearsDuringTheEncodeStopsTheSwap
+      - TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord
+      - TestUndoLive_AnUnreadableLedgerSwapsNothing
+      - TestUndoLive_ARecordOfTheFileItselfIsNotInTheWay
+      - TestUndoLive_ARecordOfTheFileItselfWaitsWhereNoneWouldReplaceIt
+      - TestUndoLive_ASwapWhoseDoneRowWasLostSettlesByItself
+      - TestUndoLive_ASwapWhoseRecordWasLostBlocksNothing
+      - TestUndoLive_ARefusedRecordIsSaidEvenWhenTheJobWasCancelled
       # storage.go: what a missing file means while its storage is away.
       - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
       - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows

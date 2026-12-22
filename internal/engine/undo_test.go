@@ -585,6 +585,10 @@ func TestUndo_ARetainedOriginalIsNeverEnumerated(t *testing.T) {
 			src := filepath.Join(d, "movie.mkv")
 			mkH264(t, ffmpeg, src, "8M")
 
+			// An ordinary file for the scan to hand on: movie.mkv itself waits for the record
+			// of its earlier retention (undo_live.go).
+			mkH264(t, ffmpeg, filepath.Join(d, "other.mkv"), "8M")
+
 			// Everything the encoder is handed, so "never enumerated" is asserted
 			// against what actually reached the encode and not only against the ledger.
 			var handed []string

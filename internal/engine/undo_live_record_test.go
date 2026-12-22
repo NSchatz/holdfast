@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -406,9 +406,12 @@ func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
 	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
 	first := sha256f(t, src)
 	renamed, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var held atomic.Bool
 	r.eng.Store = &gatedStore{Store: r.ts, retain: func(store.Retained) error {
-		once.Do(func() { close(renamed); <-release })
+		if held.CompareAndSwap(false, true) {
+			close(renamed)
+			<-release
+		}
 		return nil
 	}}
 	waiting := make(chan struct{})
@@ -540,6 +543,7 @@ func TestUndoLive_ASwapWhoseDoneRowWasLostSettlesByItself(t *testing.T) {
 	r.process(t, src)
 	r.waits(t, src, sum, h)
 
+	r.restart(t, nil)
 	r.eng.undoNow = func() time.Time { return time.Unix(h.record.ExpiresAt, 0) }
 	if err := r.eng.RunOneshot(context.Background()); err != nil {
 		t.Fatal(err)
