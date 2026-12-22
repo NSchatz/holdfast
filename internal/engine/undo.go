@@ -124,7 +124,8 @@ var errRetentionExists = errors.New("a different file already occupies the retai
 // its name and its expiry and is released on its own schedule; a second retention of the
 // same bytes taken beside it would outlive the record the swap then rewrites, holding the
 // space for good. So this one waits, as any retention that cannot be taken does, and the
-// file is taken on the first scan after that record's window has closed.
+// file is taken on the first scan after that record's window has closed. ProcessFile asks for
+// such a record before it encodes (undo_live.go), so this is the retention's own last line.
 var errEarlierRetentionRecorded = errors.New("a retention an earlier build recorded still holds this original under its earlier name")
 
 // UndoWindow is the retention/restore/release surface, over the same store the engine
@@ -411,7 +412,7 @@ func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retain
 		// pass reports it.
 		_, _ = u.storage.check(filepath.Dir(sourcePath))
 	}
-	return u.Store.Retain(ctx, store.Retained{
+	r := store.Retained{
 		SourcePath:         sourcePath,
 		SwappedPath:        swappedPath,
 		RetainedPath:       retainedPath,
@@ -419,7 +420,10 @@ func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retain
 		SwappedFingerprint: probe.Fingerprint(swappedPath),
 		RetainedAt:         nowT.Unix(),
 		ExpiresAt:          nowT.Add(u.Cfg.UndoWindow()).Unix(),
-	})
+	}
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { err = u.Store.Retain(ctx, r) })
+	return err
 }
 
 // heldLinks counts how many of f's hard links are retained originals THIS TOOL holds:
@@ -769,7 +773,8 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	}
 	res.Record = r
 
-	if _, err := os.Stat(r.RetainedPath); err != nil {
+	kept, err := os.Stat(r.RetainedPath)
+	if err != nil {
 		// A stat that failed for any reason but the file not being there says nothing
 		// about the file, so the record is kept (see releaseOne).
 		if !notThere(err) {
@@ -825,6 +830,17 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		}
 	}
 
+	// THE JOB ROW FIRST. A scan takes the original for new work from the moment it is back at its
+	// path, and the gates that passed the encode the operator just rejected would pass it again.
+	// The daemon that scans is another process than the one a restore runs in, so no lock of this
+	// one can close that stretch; a row that is there before the file is does. Without that row
+	// the restore would not last, so where it cannot be written nothing is moved.
+	key := probe.AttributesOf(kept).String()
+	if err := u.Store.RecordRestored(ctx, r.SourcePath, key); err != nil {
+		return res, fmt.Errorf("the ledger could not record the restore, so the next scan would encode the original again - "+
+			"nothing was moved, restore it again once the ledger can be written: %w", err)
+	}
+
 	// The restore itself. os.Rename is atomic and same-filesystem (the retention area
 	// is a directory inside the original's own), so a reader sees either the encode or
 	// the original and never nothing. For an in-place swap this single call also
@@ -832,6 +848,14 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// the encode is removed after, so the failure mode is a duplicate and never a
 	// loss.
 	if err := os.Rename(r.RetainedPath, r.SourcePath); err != nil {
+		// The row is taken back, unless the original is there after all: a rename over a network
+		// can take effect and still report an error.
+		if probe.Fingerprint(r.SourcePath) != key {
+			if derr := u.Store.Delete(ctx, r.SourcePath, key); derr != nil {
+				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
+					"path", r.SourcePath, "fingerprint", key, "err", derr)
+			}
+		}
 		return res, fmt.Errorf("restore %s: %w", r.SourcePath, err)
 	}
 	dir := filepath.Dir(r.SourcePath)
@@ -861,39 +885,10 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		u.Log.Warn("restored the original but could not record the restore in the ledger",
 			"path", r.SourcePath, "err", err)
 	}
-	u.recordRestoreInJobs(ctx, r)
-	u.Log.Info("undo window: restored the original",
-		"path", r.SourcePath, "from", r.RetainedPath, "bytes", r.SourceBytes)
-	return res, nil
-}
-
-// recordRestoreInJobs reconciles the JOB ledger with what is now on disk: the swap's
-// done row describes a file that no longer exists, and the restored original would
-// otherwise be a fresh (path, fingerprint) the next scan would happily re-encode -
-// undoing the undo, with the same gates that passed the encode the operator just
-// rejected.
-//
-// So the done row goes and a skipped/`restored-original` row takes its place. That is
-// what makes the restore visible to a ledger read for that path, and it is what stops
-// the next pass from immediately swapping the file again. It parks that file until its
-// fingerprint changes, which is the intended reading of a deliberate operator restore.
-func (u *UndoWindow) recordRestoreInJobs(ctx context.Context, r store.Retained) {
 	if err := u.Store.Delete(ctx, r.SwappedPath, r.SwappedFingerprint); err != nil {
 		u.Log.Warn("could not prune the done row of the encode a restore removed", "path", r.SwappedPath, "err", err)
 	}
-	key := probe.Fingerprint(r.SourcePath)
-	// NEITHER profile is recorded, and that is the honest value rather than an omission.
-	// Every other terminal row names the library profile that JUDGED the file and the
-	// encode profile that SUPPLIED ITS SETTINGS; this one was judged by no profile and
-	// encoded under no settings - an operator put the original back, through a command no
-	// gate and no knob took part in. Naming the root the file happens to sit under, or the
-	// encode profile whose pattern happens to match its name, would attribute this row to
-	// a decision nothing made.
-	//
-	// The writer CAN carry both now (that is the fix the hardlink guard needed, where a
-	// profile really did decide the row and the event the guard emits says so). What each
-	// call site passes is what is true of its own row.
-	if _, err := u.Store.RecordSkip(ctx, r.SourcePath, key, SkipRestoredOriginal, store.Decision{}, "", store.SourceFacts{}); err != nil {
-		u.Log.Warn("could not record the restore in the job ledger", "path", r.SourcePath, "err", err)
-	}
+	u.Log.Info("undo window: restored the original",
+		"path", r.SourcePath, "from", r.RetainedPath, "bytes", r.SourceBytes)
+	return res, nil
 }

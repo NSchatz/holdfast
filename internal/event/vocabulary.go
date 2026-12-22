@@ -135,6 +135,16 @@ const (
 	// found there and the declaration that would allow it are in its log line.
 	SkipStorageNotAccepted = "storage-not-accepted"
 
+	// SkipEarlierOriginalHeld is the undo window's other guard: a live undo record still names
+	// this file's path, or the path its swap would publish to, so a swap there would leave the
+	// original that record holds with nothing able to restore it. Nothing is swapped and the
+	// record is untouched (docs/undo.md#an-earlier-original-is-still-held).
+	//
+	// It is a MUTABLE guard, like no-room: the record goes when its original is restored or
+	// released, and the next scan then takes the file. The record in the way, when its window
+	// closes and where its original is are in the log line.
+	SkipEarlierOriginalHeld = "earlier-original-held"
+
 	// SkipUndeterminedSourceHeight is the SOURCE-HEIGHT guard: this file's configuration
 	// cannot decide it without knowing how tall the source is, and the probe could not
 	// establish that. Two configurations need it - a root carrying at least one rule whose
@@ -250,7 +260,7 @@ const (
 //
 // It is NOT SkipGuards and the two must not be confused. SkipGuards is the smaller set
 // `requeue --guard` accepts, and it deliberately omits the MUTABLE guards (hardlinked,
-// undo-retention-failed, no-room, storage-not-accepted, operator-excluded) because a requeue has
+// undo-retention-failed, no-room, storage-not-accepted, earlier-original-held, operator-excluded) because a requeue has
 // nothing to re-open for a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
 // operation, so a consumer that has to account for every skip this engine can record -
 // the /metrics label set is the standing one - reads THIS list. One built on SkipGuards
@@ -278,6 +288,7 @@ var SkipVocabulary = []string{
 	SkipUndoRetentionFailed,
 	SkipNoRoom,
 	SkipStorageNotAccepted,
+	SkipEarlierOriginalHeld,
 	SkipUndeterminedSourceHeight,
 	SkipDownscaleUnacknowledged,
 	SkipUnknownFieldOrder,

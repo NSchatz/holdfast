@@ -82,9 +82,6 @@ var swapTargets = struct {
 // file sits at final to the end of the swap that puts one there, and returns the unlock. A
 // job that finds another job inside that stretch for the same target waits for it; its own
 // check then sees the other job's replacement and refuses to clobber it.
-//
-// It is taken only for a container-changing swap (final != source): an in-place swap's
-// target is its own source, which the claim already gives to one job at a time.
 func (e *Engine) lockSwapTarget(final string) (unlock func()) {
 	final = filepath.Clean(final)
 	swapTargets.mu.Lock()
@@ -115,6 +112,20 @@ func (e *Engine) lockSwapTarget(final string) (unlock func()) {
 			swapTargets.mu.Unlock()
 		})
 	}
+}
+
+// lockSwapPaths locks both paths a swap writes to, the source's own and its target, and returns
+// the unlock. The claim is not enough for the source: it is keyed by the file's fingerprint, so
+// the next file at that path is another claim. The order is by name, so two jobs that want the
+// same two paths cannot each hold one of them.
+func (e *Engine) lockSwapPaths(f, final string) (unlock func()) {
+	f, final = filepath.Clean(f), filepath.Clean(final)
+	first := e.lockSwapTarget(min(f, final))
+	if f == final {
+		return first
+	}
+	second := e.lockSwapTarget(max(f, final))
+	return func() { second(); first() }
 }
 
 // liveClaims counts, per store, the jobs of this process that are past a successful claim

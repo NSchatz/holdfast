@@ -377,6 +377,7 @@ func TestBoundedRun_LimitHoldsWithSeveralWorkers(t *testing.T) {
 var terminalRowWriters = map[string]bool{
 	"Finish":             true,
 	"RecordSkip":         true,
+	"RecordRestored":     true,
 	"RecordSwapIncident": true,
 }
 
@@ -389,23 +390,23 @@ var terminalRowWriters = map[string]bool{
 // so it offers, encodes, gates and swaps EVERY eligible file in the library.
 //
 // So the enumeration is read out of the source rather than remembered. Every function in
-// this package that calls one of the three store writes above is held here, with whether it
-// raises the count, and a fourth writer or a fifth call site fails this rather than shipping
+// this package that calls one of the store writes above is held here, with whether it
+// raises the count, and another writer or another call site fails this rather than shipping
 // as a bound nobody can see is broken.
 func TestBoundedRun_EveryWriterOfATerminalRowIsCounted(t *testing.T) {
 	// The enumeration. Each entry is a function that writes a terminal row, and whether it
 	// must raise the count.
 	//
-	// recordRestoreInJobs is the one that must not, and it is not an exception to the rule
+	// Restore is the one that must not, and it is not an exception to the rule
 	// so much as a case outside it: the undo window is reached by `holdfast restore`, an
 	// operator command that runs no pass, and it is deliberately separable from the engine
 	// (it has no counter to raise). A run pass that ever reaches it is the change that has
 	// to revisit this line.
 	want := map[string]bool{
-		"(*Engine).ProcessFile":             true,
-		"(*Engine).finishStore":             true,
-		"(*Engine).recordIncident":          true,
-		"(*UndoWindow).recordRestoreInJobs": false,
+		"(*Engine).ProcessFile":    true,
+		"(*Engine).finishStore":    true,
+		"(*Engine).recordIncident": true,
+		"(*UndoWindow).Restore":    false,
 	}
 
 	fset := token.NewFileSet()

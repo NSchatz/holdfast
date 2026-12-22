@@ -15,6 +15,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -801,6 +802,9 @@ type Retained struct {
 	Stamp SchemaStamp
 }
 
+// ErrRetentionLive is Retain refusing to replace a live record of another original.
+var ErrRetentionLive = errors.New("a live undo record already holds an earlier original of this path")
+
 // HeldPastWindow counts the live retentions among rows whose undo window closed at or before now,
 // and sums their bytes: what undo_retain_until_played is holding past the window
 // (docs/undo.md#retain-until-played). A retention is in it from the second the window's own
@@ -1107,6 +1111,16 @@ type Store interface {
 	// they belong to this attempt exactly as the reason does.
 	RecordSkip(ctx context.Context, path, fingerprint, reason string, by Decision, profile string, src SourceFacts) (changed bool, err error)
 
+	// RecordRestored records that an operator put the original at path back: a skipped row
+	// carrying GuardRestoredOriginal, which no claim and no requeue re-opens. Unlike RecordSkip it
+	// REPLACES whatever row stands at that key. Every other row there is a verdict on the same
+	// bytes that some later scan may take back - a mutable guard's, a failure with attempts left,
+	// a decision whose settings moved - and the operator's own act outranks all of them.
+	//
+	// No library profile, encode profile or source fact is recorded: no profile judged the file
+	// and nothing read it, and naming one would attribute the row to a decision nothing made.
+	RecordRestored(ctx context.Context, path, fingerprint string) error
+
 	// ClearSkip deletes the row ONLY when it is a Skipped row whose reason matches: one
 	// mutable guard's parked file, released. The reason+status match is what keeps it from
 	// ever touching a real outcome, and it is a no-op when no such row exists.
@@ -1175,9 +1189,11 @@ type Store interface {
 	// publishes it bounds how often it is asked. It is a read and writes no row.
 	RootTotals(ctx context.Context) ([]RootTotal, error)
 
-	// Retain records one retained original, replacing any earlier record for the same
-	// source path: an earlier one can only be a retention that was already restored, since
-	// a live one blocks the swap and a released one is deleted.
+	// Retain records one retained original, replacing a RESTORED record for the same source
+	// path. A LIVE one is never replaced: it is the only thing that can restore or release the
+	// original it names, so Retain changes nothing and returns ErrRetentionLive. The one live
+	// record it does bring up to date is one naming the same retained file, which an
+	// interrupted run leaves for the swap that finishes it.
 	Retain(ctx context.Context, r Retained) error
 
 	// GetRetained returns the retention record for path, which may be named EITHER by its
@@ -1187,6 +1203,12 @@ type Store interface {
 	// returned, so a caller can report the restore rather than an absence; a released
 	// retention is gone from the table entirely.
 	GetRetained(ctx context.Context, path string) (r Retained, exists bool, err error)
+
+	// LiveRetentionsAt returns every LIVE retention naming path, as the path its original was
+	// swapped out of or as the path the swap produced, oldest expiry first. It is what stands
+	// in front of a swap, asked once per file per scan, and unlike GetRetained it never answers
+	// with a restored row that hides a live one.
+	LiveRetentionsAt(ctx context.Context, path string) ([]Retained, error)
 
 	// ListRetained returns every LIVE retention, oldest expiry first. It is what the release
 	// sweep walks and what `holdfast restore` lists.
