@@ -119,7 +119,7 @@ func TestOutputListing_PlayabilityReadsItOnlyWhereAGateAsks(t *testing.T) {
 	}
 }
 
-// listedClip writes a clip of n frames at 10 fps to path.
+// listedClip writes a clip of the seconds given, at 10 fps, to path.
 func listedClip(t *testing.T, ffmpeg, path, seconds string) {
 	t.Helper()
 	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
@@ -244,7 +244,7 @@ func TestOutputListing_AFailedListingPassesNeitherGate(t *testing.T) {
 			unanswered + "exit status 1)", "playability: the packet listing could not be run: it exited with status 1 and printed no error"},
 		{"half of it, then killed", "'" + ffprobe + "' \"$@\" | head -n 5; kill -KILL $$", t10, t10,
 			unanswered + "signal: killed)", "playability: the packet listing could not be run: signal: killed"},
-		{"a packet short, exiting cleanly", "'" + ffprobe + "' \"$@\" | sed 1d", p10, t10,
+		{"a packet short, exiting cleanly", "'" + ffprobe + "' \"$@\" | sed 2d", p10, t10,
 			"timing parity failed: the output's video shows 9 frames and the source's 10",
 			"the remux carried 10 pictures and the stream lists 9 packets"},
 	} {

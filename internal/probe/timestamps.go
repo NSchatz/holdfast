@@ -94,15 +94,7 @@ func (p *Prober) listVideo(ctx context.Context, input string, listing, messages 
 	if err := cmd.Start(); err != nil {
 		return unanswered(err)
 	}
-	read := &readErrors{r: stdout}
-	var out io.Reader = read
-	if listing != nil {
-		out = io.TeeReader(read, listing)
-	}
-	ts, parseErr := parseTimestamps(out)
-	// The rest of the listing is drained before the wait, so a refusal part-way through
-	// never leaves ffprobe blocked on a full pipe, and a second reader is handed all of it.
-	_, _ = io.Copy(io.Discard, out)
+	ts, readErr, parseErr := readListing(stdout, listing)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil || waitErr != nil {
 		// The second reader's own classification asks ctx itself; waitErr alone is how ffprobe
@@ -112,6 +104,21 @@ func (p *Prober) listVideo(ctx context.Context, input string, listing, messages 
 		}
 		return Timestamps{}, ran, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, errors.Join(ctx.Err(), waitErr))
 	}
+	return ts, readErr, parseErr
+}
+
+// readListing reads the whole of r as VideoTimestamps' listing, handing all of it on to listing
+// where there is one. readErr is the first error reading r, nil where r was read to its end.
+func readListing(r io.Reader, listing io.Writer) (_ Timestamps, readErr, parseErr error) {
+	read := &readErrors{r: r}
+	var out io.Reader = read
+	if listing != nil {
+		out = io.TeeReader(read, listing)
+	}
+	ts, parseErr := parseTimestamps(out)
+	// Drained to its end, so a refusal part-way through never leaves ffprobe blocked on a full
+	// pipe, and a second reader is handed all of it.
+	_, _ = io.Copy(io.Discard, out)
 	return ts, read.first, parseErr
 }
 

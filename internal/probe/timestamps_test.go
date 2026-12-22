@@ -323,19 +323,17 @@ func (f *failingOnce) Read(p []byte) (int, error) {
 	return 0, io.EOF
 }
 
-// TestReadErrors_ALostReadIsKept: a listing whose middle could not be read is reported as such
-// however it ends afterwards, and one read to its end is not.
-func TestReadErrors_ALostReadIsKept(t *testing.T) {
-	r := &readErrors{r: &failingOnce{}}
-	for range 3 {
-		_, _ = r.Read(make([]byte, 64))
+// TestReadListing_ALostReadIsReported: a listing whose middle could not be read is reported to
+// both readers however it ends afterwards, and one read to its end is not.
+func TestReadListing_ALostReadIsReported(t *testing.T) {
+	var handed strings.Builder
+	ts, readErr, err := readListing(&failingOnce{}, &handed)
+	if !errors.Is(readErr, os.ErrDeadlineExceeded) || err == nil || len(ts.Packets) != 0 || handed.String() != "packet|pts=0" {
+		t.Errorf("a lost read: %+v, %v, %v, handed on %q", ts, readErr, err, handed.String())
 	}
-	if !errors.Is(r.first, os.ErrDeadlineExceeded) {
-		t.Errorf("first = %v, want the failed read", r.first)
-	}
-	whole := &readErrors{r: strings.NewReader("x")}
-	if _, err := io.Copy(io.Discard, whole); err != nil || whole.first != nil {
-		t.Errorf("a listing read to its end: %v, %v", err, whole.first)
+	ts, readErr, err = readListing(strings.NewReader("packet|pts=0|dts=0|flags=K__\nstream|time_base=1/1000\n"), nil)
+	if readErr != nil || err != nil || len(ts.Packets) != 1 {
+		t.Errorf("a listing read to its end: %+v, %v, %v", ts, readErr, err)
 	}
 }
 
