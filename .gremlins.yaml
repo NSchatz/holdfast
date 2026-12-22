@@ -204,6 +204,25 @@ holdfast-slices:
       - TestAfterSwap_ACancelledJobStillRecordsItsSwap
       - TestAfterSwap_ACancelledJobStillRecordsAFailedSwap
       - TestAfterSwap_EachWriteHasTheWholeBound
+      - TestUndoLeftover_IsRemovedBeforeASwapThatRecordsNothing
+      - TestUndoLeftover_NothingIsSwappedWhereItCannotBeRemoved
+      - TestUndoLeftover_ADryRunLeavesIt
+      - TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy
+      - TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink
+      - TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal
+      - TestUndoTwoNames_ALinkRecordedUnderTheOtherNameIsNoLeftover
+      - TestUndoTwoNames_ACopysRecordIsNotThisLinks
+      - TestUndoTwoNames_CaseAloneIsOneLinkOnlyForOneFile
+      - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
+      - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
+      - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
+      - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
+      - TestUndoLeftover_AJobSentBackSpendsTheBound
+      - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
+      - TestUndoLeftover_OneThatAppearsDuringTheEncodeStopsTheSwap
+      - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
+      - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
+      - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

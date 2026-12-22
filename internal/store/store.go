@@ -1220,11 +1220,14 @@ type Store interface {
 	// swap that has just been undone.
 	MarkRestored(ctx context.Context, sourcePath string, at int64) error
 
-	// DropRetained deletes a retention record outright: the release sweep once the retained
-	// name is gone, and a restore that finds the original no longer on disk. In both cases
-	// there is nothing left to restore, and a record that promised one would be a promise
-	// the tool cannot keep.
-	DropRetained(ctx context.Context, sourcePath string) error
+	// DropRetained deletes the LIVE record of the original of sourcePath held at retainedPath: the
+	// release sweep once the retained name is gone, and a restore that finds the original no
+	// longer on disk. In both cases there is nothing left to restore, and a record that
+	// promised one would be a promise the tool cannot keep. Both paths are matched, because a
+	// caller acts on a record it read earlier: by now another process may have released that
+	// original and swapped the next file there, and the record then at sourcePath is the only
+	// thing that can restore or release THAT one. A record that is not the one meant is left.
+	DropRetained(ctx context.Context, sourcePath, retainedPath string) error
 
 	// SearchPath returns the rows in statuses whose PATH contains term, newest transition
 	// first and capped at limit, together with how many matched over the WHOLE ledger.

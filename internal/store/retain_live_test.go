@@ -121,6 +121,36 @@ func TestRecordRestored_KeepsTheReclaimedTotal(t *testing.T) {
 	}
 }
 
+// The caller names the record it read. Whatever stands at that source path by now is another's.
+func TestDropRetained_DropsOnlyTheLiveRecordItNames(t *testing.T) {
+	const film = "/lib/film.mkv"
+	ctx := context.Background()
+	s := openTest(t)
+	r := liveRecord(film, film, "/lib/.holdfast-undo/second")
+	if err := s.Retain(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropRetained(ctx, film, "/lib/.holdfast-undo/first"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ListRetained(ctx); err != nil || len(rows) != 1 {
+		t.Fatalf("records = %+v, %v: a sweep dropped the record of another original", rows, err)
+	}
+	// A restore is kept as history, and is no sweep's to drop.
+	if err := errors.Join(s.MarkRestored(ctx, film, 150), s.DropRetained(ctx, film, r.RetainedPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetRetained(ctx, film); err != nil || !ok {
+		t.Errorf("the restored record is gone (%v)", err)
+	}
+	if err := errors.Join(s.Retain(ctx, r), s.DropRetained(ctx, film, r.RetainedPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetRetained(ctx, film); err != nil || ok {
+		t.Errorf("the record it names is still there (%v)", err)
+	}
+}
+
 // The job that swapped a file writes its rows by path and fingerprint, and a restore can have put
 // its own row there meanwhile. The statement itself leaves that one alone.
 func TestARestoresRowIsNoJobsToWrite(t *testing.T) {
