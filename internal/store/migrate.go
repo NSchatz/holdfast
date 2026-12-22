@@ -804,6 +804,21 @@ CREATE TABLE IF NOT EXISTS playback_sessions (
 CREATE INDEX IF NOT EXISTS idx_playback_sessions_file ON playback_sessions(path, fingerprint);
 `,
 	},
+	{
+		// v27 - the paged read's own index: one status's rows, already in the paged order
+		// (history_page.go). idx_jobs_status_updated cannot supply that order: it stops at the
+		// second, so a page of the newest rows meant reading and sorting every matching row.
+		// The direction is part of it, because one scan cannot walk updated_at down and path up.
+		//
+		// The older index STAYS. It is the narrower of the two and the counts by status and the
+		// retention walk may be served from it.
+		name: "paged ledger read index",
+		// One index. It is derived from the rows and moves none.
+		rows: noRowChange,
+		sql: `
+CREATE INDEX IF NOT EXISTS idx_jobs_page ON jobs(status, updated_at DESC, path, fingerprint);
+`,
+	},
 }
 
 // schemaVersion is the version this build expects a database to be at. It IS the
