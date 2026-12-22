@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/fsclass"
@@ -602,6 +603,11 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 
 	dec := decideFailedSwap(srcRec, replRec, observed, restatErr, cls)
 
+	// What is decided here is recorded even where the job was cancelled: a rename was attempted,
+	// and the next start has only the record to know it by.
+	ctx, done := afterSwap(ctx)
+	defer done()
+
 	// WHERE THE REPLACEMENT IS. The outcome above is decided at the SOURCE path, which
 	// is what AC13a names; where the replacement ended up is a separate question, and on
 	// the ext-changing shape (final != f) the answer is not always the temp path. Asked
@@ -715,6 +721,17 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			JobOutcome: out,
 		}, f, retained, srcRec, replRec)
 	}
+}
+
+// afterSwapBound is how long the ledger writes that follow a swap may take in all. Each is one
+// small write, so it is only reached by a ledger that has stopped answering, and it is what keeps
+// such a ledger from holding a shutdown open.
+const afterSwapBound = 10 * time.Second
+
+// afterSwap is the context for recording a rename that has been attempted: ctx's values without
+// its cancellation, under a bound of its own.
+func afterSwap(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), afterSwapBound)
 }
 
 // recordIncident persists one of the two outcomes this phase adds and emits it, or -
