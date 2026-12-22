@@ -251,9 +251,9 @@ The limits:
   which is resolved by hand.
 - A network filesystem may get a new device number when it is mounted again. holdfast then
   sees different storage, and leaves the files there alone until it restarts.
-- An automount can be refused until a restart. Looking at an automount point does not mount
-  it, so the start may record the empty trigger and later meet the real mount. One that
-  expires when idle may also come back under a new device number.
+- An automount is recorded and classified as what it mounts, because the start opens it. One
+  that expires when idle may come back under a new device number, and is then refused until a
+  restart.
 - Other storage that has the same device number, filesystem id and inode numbers as what it
   replaced is not seen as changed.
 - Two mounts made after the start that show the same new folder are not recognised as one.
@@ -397,10 +397,9 @@ What else to know:
 - **A restart accepts what is mounted now**, unless it is empty. Put another library at a path and
   restart, and files of the first that are missing from it count as deleted. The rows and undo
   records of the first library are safe only if it is mounted there again before holdfast next runs.
-- **An automount** that was idle when holdfast started may have been recorded by its trigger
-  rather than by what it mounts. It is then held until a restart that finds it mounted, so open
-  it before holdfast starts. One that goes idle later is mounted again by the look itself, and
-  is held only if it comes back under another device number or inode.
+- **An automount** is recorded by what it mounts, also where it was idle when holdfast started.
+  One that goes idle later is mounted again by the look itself, and is held only if it comes
+  back under another device number or inode.
 - **Some mounts come back as another device**, or with another inode at their root: network and
   FUSE mounts, and a disk that is given another device number. They stay held until a restart.
   That keeps rows and records for longer than needed and loses nothing. The same goes for a

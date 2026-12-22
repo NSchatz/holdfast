@@ -70,7 +70,8 @@ replaced is still held. A figure that could not be read is `null`, never `0`.
 **A source it cannot retain is skipped, not swapped.** The window's whole promise is
 that a swap can be undone. If the second link cannot be taken - the retention area
 cannot be created, the name is occupied, the filesystem refuses - the file is skipped
-with the reason `undo-retention-failed` and the source is left byte-for-byte intact. It
+with the reason `undo-retention-failed` and the source is left byte-for-byte intact. That is
+asked before the encode where it can be seen by then, and settled right before the swap. It
 is a **mutable** skip, exactly like the hardlink guard: fix the condition and the next
 scan reclaims the file.
 
@@ -149,7 +150,7 @@ written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
-(`applied-despite-error`) gets its record like any other. Three things still leave an original in
+(`applied-despite-error`) gets its record like any other. Four things still leave an original in
 `.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
@@ -157,7 +158,10 @@ that has happened, and a rename that reported an error but is seen to have taken
   original` names the file;
 - a swap nobody can vouch for (`indeterminate`). A record would release the original when its
   window closes, and it may be the last copy. The log names the link, and so does
-  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove.
+  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove;
+- another program that replaces or removes the file in the instant before its swap. holdfast then
+  swaps nothing, and keeps its link to the earlier file because it may be the last copy. The log
+  line `the link to that original is kept` names it.
 
 ## When the window closes
 
@@ -280,7 +284,12 @@ already left behind keeps its own promise:
 - **A link this tool holds is still discounted** by the hardlink guard, so a retention
   left behind by an interrupted run does not turn into a `hardlinked` skip the moment
   the key changes - which would park that file for good, since what would clear the skip
-  is the extra link going away and the extra link is this tool's own.
+  is the extra link going away and the extra link is this tool's own. Before such a file is
+  encoded, and again right before its swap, the leftover link is removed: with the window off the
+  swap records nothing, and the link would be left holding an original that nothing restores or
+  releases. If it cannot be removed the file is skipped, `undo-leftover-not-removed`, without an
+  encode, and the log names the link. Fix the permissions of its directory, or remove the link by
+  hand, and the next scan takes the file.
 - **A stale `undo-retention-failed` skip is cleared** on the next scan. With the window
   off no retention is attempted, so a retention failure is no longer a reason to skip
   anything.

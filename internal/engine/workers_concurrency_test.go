@@ -806,18 +806,19 @@ func TestS0163_AC12_EveryWayOutOfAJobReleasesItsReservation(t *testing.T) {
 	}
 	s := s0163Copies(t, ffmpeg, paths...)
 	encoded := s0163Encoded(t, ffmpeg, ffprobe, srcs["done"])
-	// The retention area of the skipped job's directory is a FILE, so its original cannot be
-	// retained and it is skipped undo-retention-failed after every gate passed.
-	if err := os.WriteFile(filepath.Join(root, "skipped", UndoDirName), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	encoderCalls := &inflight{}
 	var cancelRoute context.CancelFunc
 	enc := EncoderFunc(func(ctx context.Context, in, out string, props *probe.VideoProps) error {
 		encoderCalls.enter(in)
 		defer encoderCalls.leave()
 		switch filepath.Base(filepath.Dir(in)) {
-		case "done", "skipped", "store":
+		case "skipped":
+			// While it encodes, a FILE takes the place of the retention area, so its original cannot
+			// be retained and it is skipped undo-retention-failed after every gate passed. There
+			// before the encode it would be found before the encode.
+			return errors.Join(copyInto(encoded, out),
+				os.WriteFile(filepath.Join(filepath.Dir(in), UndoDirName), []byte("x"), 0o644))
+		case "done", "store":
 			return copyInto(encoded, out)
 		case "gate":
 			return os.WriteFile(out, []byte("not a video"), 0o644)
@@ -869,6 +870,10 @@ func TestS0163_AC12_EveryWayOutOfAJobReleasesItsReservation(t *testing.T) {
 		}
 	}
 
+	if got := skipReason(t, ts, "skipped.mkv"); got != SkipUndoRetentionFailed {
+		t.Errorf("the skipped route ended %q, want %q", got, SkipUndoRetentionFailed)
+	}
+
 	// A pass whose admitted jobs all fail at the encode, then one more job the size of the
 	// whole free space: admitted at once.
 	if err := os.RemoveAll(filepath.Join(root, "after")); err != nil {
@@ -907,6 +912,52 @@ func TestS0163_AC12_EveryWayOutOfAJobReleasesItsReservation(t *testing.T) {
 	if waited[srcs["after"]] || encoderCalls.callsFor(srcs["after"]) != 1 {
 		t.Errorf("a job the size of the whole free space waited %v and encoded %d time(s), want admitted at once",
 			waited[srcs["after"]], encoderCalls.callsFor(srcs["after"]))
+	}
+}
+
+// TestS0163_AC12_AJobSkippedBeforeItsEncodeReservesNothing: what the undo window needs is asked
+// before room is, so a job it stops there neither waits for room nor takes any. Another job holds
+// all the room there is, which is what one that asked would have to wait for.
+func TestS0163_AC12_AJobSkippedBeforeItsEncodeReservesNothing(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	root := t.TempDir()
+	src := filepath.Join(root, "film.mkv")
+	s := s0163Copies(t, ffmpeg, src)
+	if err := os.WriteFile(filepath.Join(root, UndoDirName), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	count := &inflight{}
+	enc := EncoderFunc(func(_ context.Context, in, _ string, _ *probe.VideoProps) error {
+		count.enter(in)
+		defer count.leave()
+		return errFake
+	})
+	eng, ts := roomEngine(t, ffmpeg, ffprobe, root, enc, uint64(s), func(string) string { return "fs:one" },
+		func(c *config.Config) { c.UndoWindowHours = 1 })
+	hold, err := eng.sourceRoomFor(context.Background(), root, filepath.Join(root, "other.mkv"), s)
+	if err != nil {
+		t.Fatalf("the sibling's reservation: %v", err)
+	}
+	defer hold()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waited := false
+	eng.hookRoomWait = func(string) { waited = true; cancel() }
+
+	if err := eng.ProcessFile(ctx, "w0", src); err != nil {
+		t.Errorf("ProcessFile = %v", err)
+	}
+	if waited || count.callsFor(src) != 0 {
+		t.Errorf("waited for room %v, encoded %d time(s); want a skip before either", waited, count.callsFor(src))
+	}
+	if got := holdsNow(eng)["fs:one"]; got != uint64(s) {
+		t.Errorf("%d byte(s) are reserved, want only the sibling's %d", got, s)
+	}
+	if got := skipReason(t, ts, "film.mkv"); got != SkipUndoRetentionFailed {
+		t.Errorf("the job ended %q, want %q", got, SkipUndoRetentionFailed)
+	}
+	if w := tempPath(root, "film", "mkv", 0); workingPathHeld(w) {
+		t.Errorf("its working path %s is still held", w)
 	}
 }
 
@@ -1008,7 +1059,7 @@ func TestS0163_AC13_ConcurrentSwapsInOneDirectoryKeepTheUndoAccountingWhole(t *t
 				t.Errorf("staging the sibling's retention: %v", err)
 				return
 			}
-			eng.undo().discard(sibling)
+			eng.undo().discard(context.Background(), sibling, sibling)
 			if _, err := os.Stat(area); !os.IsNotExist(err) {
 				t.Errorf("the sibling's discard did not prune the area (%v), so the case proves nothing", err)
 			}
