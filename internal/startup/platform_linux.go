@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,12 @@ func (s *system) Inspect(path string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	return s.identify(path, fi, func(st *syscall.Statfs_t) error { return syscall.Statfs(path, st) })
+}
+
+// identify turns one stat of a path, or of an open directory, into an Info. statfs asks about
+// that same path or directory.
+func (s *system) identify(path string, fi os.FileInfo, statfs func(*syscall.Statfs_t) error) (Info, error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return Info{}, fmt.Errorf("stat %s: the platform returned no storage identity", path)
@@ -52,7 +59,7 @@ func (s *system) Inspect(path string) (Info, error) {
 	return Info{
 		IsDir:  fi.IsDir(),
 		DevID:  "dev:" + strconv.FormatUint(uint64(st.Dev), 10),
-		Region: Region{FS: s.filesystemID(path, uint64(st.Dev)), Node: strconv.FormatUint(st.Ino, 10)},
+		Region: Region{FS: s.filesystemID(statfs, uint64(st.Dev)), Node: strconv.FormatUint(st.Ino, 10)},
 	}, nil
 }
 
@@ -81,7 +88,7 @@ func (s *system) Inspect(path string) (Info, error) {
 // one: two regions wrongly collapsed cost coverage and are REPORTED (the walk
 // says which path it did not descend and why), while two regions wrongly split
 // cost a second swap.
-func (s *system) filesystemID(path string, dev uint64) string {
+func (s *system) filesystemID(statfs func(*syscall.Statfs_t) error, dev uint64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fsIDs == nil {
@@ -92,7 +99,7 @@ func (s *system) filesystemID(path string, dev uint64) string {
 	}
 	var st syscall.Statfs_t
 	fsid0, fsid1, ok := int32(0), int32(0), false
-	if err := syscall.Statfs(path, &st); err == nil {
+	if err := statfs(&st); err == nil {
 		fsid0, fsid1, ok = st.Fsid.X__val[0], st.Fsid.X__val[1], true
 	}
 	id := regionFSKey(fsid0, fsid1, ok, dev)
@@ -110,11 +117,27 @@ func regionFSKey(fsid0, fsid1 int32, haveFsid bool, dev uint64) string {
 	return "dev:" + strconv.FormatUint(dev, 10)
 }
 
-func (s *system) ReadDir(path string) ([]Entry, error) {
-	// os.ReadDir returns the entries it read BEFORE a mid-listing failure
+func (s *system) ReadDir(path string) (Info, []Entry, error) {
+	// O_DIRECTORY, so that something else put at the path meanwhile fails here: opening a
+	// named pipe would wait for a writer.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return Info{}, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return Info{}, nil, err
+	}
+	info, err := s.identify(path, fi, func(st *syscall.Statfs_t) error { return syscall.Fstatfs(int(f.Fd()), st) })
+	if err != nil {
+		return Info{}, nil, err
+	}
+	// File.ReadDir returns the entries it read BEFORE a mid-listing failure
 	// together with the error, which is exactly the partial listing the walk has
 	// to be able to see and refuse to trust.
-	ents, err := os.ReadDir(path)
+	ents, err := f.ReadDir(-1)
+	slices.SortFunc(ents, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	out := make([]Entry, 0, len(ents))
 	for _, e := range ents {
 		out = append(out, Entry{
@@ -123,7 +146,7 @@ func (s *system) ReadDir(path string) ([]Entry, error) {
 			IsLink: e.Type()&os.ModeSymlink != 0,
 		})
 	}
-	return out, err
+	return info, out, err
 }
 
 func (s *system) Resolve(path string) (string, error) { return filepath.EvalSymlinks(path) }

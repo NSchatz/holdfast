@@ -102,15 +102,15 @@ type unlistedUntil struct {
 	mounted *atomic.Bool
 }
 
-func (p unlistedUntil) ReadDir(dir string) ([]startup.Entry, error) {
-	ents, err := p.Platform.ReadDir(dir)
+func (p unlistedUntil) ReadDir(dir string) (startup.Info, []startup.Entry, error) {
+	info, ents, err := p.Platform.ReadDir(dir)
 	var out []startup.Entry
 	for _, e := range ents {
 		if p.mounted.Load() || filepath.Join(dir, e.Name) != p.hidden {
 			out = append(out, e)
 		}
 	}
-	return out, err
+	return info, out, err
 }
 
 func (p unlistedUntil) Inspect(path string) (startup.Info, error) {

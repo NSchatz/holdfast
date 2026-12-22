@@ -62,8 +62,12 @@ func (e *Engine) heldArgs(f string, rec *store.Retained) []any {
 		next += "; undo_retain_until_played can hold it past its window, until " +
 			utc(rec.RetainedAt+int64(e.Cfg.UndoRetainCeiling().Seconds())) + " at the latest"
 	}
+	closes := utc(rec.ExpiresAt)
+	if rec.BeingReleased() {
+		closes = "being released"
+	}
 	return []any{"file", f, "record", rec.SourcePath, "swapped", rec.SwappedPath, "retained", rec.RetainedPath,
-		"window_closes", utc(rec.ExpiresAt), "next", next}
+		"window_closes", closes, "next", next}
 }
 
 func utc(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }
@@ -113,4 +117,21 @@ func (e *Engine) reportUnrecorded(ctx context.Context, f, retained string, err e
 		return
 	}
 	e.Log.Warn("swapped, but could not record the retained original (it will not be released automatically until the record exists)", args...)
+}
+
+// sayNotRetained says that f, at fingerprint key, is skipped because its original could not be
+// retained. It is a warning where a link that may be the last copy of an original is left behind.
+func (e *Engine) sayNotRetained(f, key, state string, err error) {
+	if errors.Is(err, errLinkUnproven) {
+		e.Log.Warn("skip (the original was linked, but the link or the source could not be read afterwards, so the link is kept - "+state+")",
+			"file", f, "retained", retainedPathFor(f, key), "err", err)
+		return
+	}
+	if path, ok := earlierOriginalAt(f, key); ok && errors.Is(err, errRetentionExists) {
+		e.Log.Warn("skip (an earlier original is held under the name this file's would get, and it may be the last copy - "+state+")",
+			"file", f, "retained", path, "err", err,
+			"next", "unless `holdfast restore` lists it, move it back or remove it by hand; the file is taken on the next scan after that")
+		return
+	}
+	e.Log.Info("skip (the original could not be retained, so the swap could not be undone - "+state+")", "file", f, "err", err)
 }

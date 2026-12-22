@@ -292,7 +292,7 @@ func TestRestoreRow_IsTakenBackWhereTheRestoreFails(t *testing.T) {
 	dir := t.TempDir()
 	ts := newTestStore(t, t.TempDir())
 	r, _ := handRecord(t, ts, dir)
-	if err := ts.DropRetained(context.Background(), r.SourcePath); err != nil {
+	if err := ts.DropRetained(context.Background(), r.SourcePath, r.RetainedPath); err != nil {
 		t.Fatal(err)
 	}
 	r.SourcePath = filepath.Join(dir, "gone", "film.mp4") // no such folder, so the rename fails
