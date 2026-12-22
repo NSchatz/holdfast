@@ -61,6 +61,12 @@ func newStorageFixture(t *testing.T, n int) *storageFixture {
 	f.eng.storage.identify = f.identify
 	f.ts = f.eng.Store.(*testStore)
 	for _, d := range []string{f.root, f.nas, f.dir} {
+		if n == 0 { // the root alone, and nothing in it
+			d = f.root
+		}
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		for i := range n {
 			p := fileIn(d, i)
 			mustWrite(t, p)
@@ -436,7 +442,7 @@ func TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway(t *testing.T) {
 	r := f.retain(t, f.nas, "film.dat")
 	f.unmount(t, f.nas)
 	u := f.eng.undo()
-	u.Cfg.UndoRetainMinFreeGB = 1
+	u.Cfg.UndoRetainUntilPlayed, u.Cfg.UndoRetainMinFreeGB = 0.9, 1
 	u.freeBytes = func(string) (uint64, error) { return 0, nil }
 	u.fsID = func(string) (string, error) { return "one", nil }
 	var rep ReleaseReport
