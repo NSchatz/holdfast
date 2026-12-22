@@ -143,13 +143,12 @@ func TestResolution_AMigrationThatCannotCompleteRefusesToOpenAndMovesNothing(t *
 
 	// Break the step in the only way that is faithful to a half-applied one: the shape it
 	// means to add is already partly there, while the stamp still says it never ran.
-	// It names a table the NEWEST step creates, for the reason every wind-back fixture in
+	// It takes the name of the index the NEWEST step creates, for the reason every wind-back fixture in
 	// this package tracks the end of the migrations slice: a step appended after this line
 	// moves it, and pre-creating a shape an EARLIER step already created would break the
-	// fixture rather than the migration under test. The step's third table is already there
-	// WITHOUT the column its index needs, so the step's first two tables are created, its
-	// create of the third is a no-op and its index cannot be built.
-	execRaw(t, dbPath, `CREATE TABLE playback_sessions (source TEXT NOT NULL, path TEXT NOT NULL)`)
+	// fixture rather than the migration under test. A TABLE holds the name, because IF NOT
+	// EXISTS would step over an index and never over that.
+	execRaw(t, dbPath, `CREATE TABLE `+newestStepIndex+` (path TEXT NOT NULL)`)
 
 	st, err := Open(dbPath)
 	if err == nil {
@@ -169,26 +168,19 @@ func TestResolution_AMigrationThatCannotCompleteRefusesToOpenAndMovesNothing(t *
 	// The other half of "rather than run against a half-migrated database": the columns the
 	// step would have added are not there, so nothing wrote into a shape that half exists.
 	// Every column the newest step adds, read off the step's own SQL so the check follows
-	// the end of the migrations slice. A step that creates tables (v26, playback evidence)
-	// adds none, and the table checks below are then the proof.
+	// the end of the migrations slice. A step that only builds an index (v27) adds
+	// none, and the index check below is then the proof.
 	added := regexp.MustCompile(`ADD COLUMN (\w+)`).FindAllStringSubmatch(migrations[len(migrations)-1].sql, -1)
 	for i, m := range added {
 		if i > 0 && columnExists(t, dbPath, m[1]) {
 			t.Errorf("the failed step left %s behind: the transaction did not roll back", m[1])
 		}
 	}
-	// The step's first two tables were created before its index failed, so their absence now is the
-	// proof the step's transaction rolled back. What was already there is still there: the
-	// failed step moved nothing.
-	for _, table := range []string{"playback_polls", "playback_swaps"} {
-		if rawTableExists(t, dbPath, table) {
-			t.Errorf("the failed step left %s behind: the transaction did not roll back", table)
-		}
+	// What was already there is still there: the failed step moved nothing.
+	if rawIndexExists(t, dbPath, newestStepIndex) {
+		t.Errorf("the failed step left the %s index behind: the transaction did not roll back", newestStepIndex)
 	}
-	if rawIndexExists(t, dbPath, "idx_playback_sessions_file") {
-		t.Error("the failed step left idx_playback_sessions_file behind: the transaction did not roll back")
-	}
-	if !rawTableExists(t, dbPath, "playback_sessions") {
+	if !rawTableExists(t, dbPath, newestStepIndex) {
 		t.Error("the failed step removed a table it did not create")
 	}
 }
@@ -281,6 +273,12 @@ func rawIndexExists(t *testing.T, path, name string) bool {
 		t.Fatalf("raw open %s: %v", path, err)
 	}
 	defer func() { _ = db.Close() }()
+	return hasIndex(t, db, name)
+}
+
+// hasIndex reports whether an index of that name exists.
+func hasIndex(t *testing.T, db *sql.DB, name string) bool {
+	t.Helper()
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&n); err != nil {
 		t.Fatalf("read sqlite_master: %v", err)

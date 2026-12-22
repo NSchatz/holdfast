@@ -25,10 +25,19 @@ want "a package that imports it is tested"       "$out" "^pkgs=.*$m/internal/ser
 deny "an unrelated package is not tested"        "$out" "^pkgs=.*$m/internal/vmaf( |$)"
 deny "internal/engine's encodes never run on a PR" "$out" "^pkgs=.*$m/internal/engine( |$)"
 want "internal/engine is still vetted"           "$out" "^vet=.*$m/internal/engine( |$)"
+want "a dependency of internal/engine runs its fast tests" "$out" "^engine_fast=true$"
 
 out="$(plan internal/engine/engine.go)"
 deny "a change to internal/engine runs no encodes" "$out" "^pkgs=.*$m/internal/engine( |$)"
 want "its dependents are tested"                 "$out" "^pkgs=.*$m/cmd/holdfast( |$)"
+want "a change to internal/engine runs its fast tests" "$out" "^engine_fast=true$"
+
+out="$(plan .gremlins.yaml)"
+want "a change to the fast tests' list runs them" "$out" "^engine_fast=true$"
+
+out="$(plan internal/ui/ui.go)"
+deny "a package internal/engine does not import leaves it unvetted" "$out" "^vet=.*$m/internal/engine( |$)"
+want "and does not run its fast tests"           "$out" "^engine_fast=false$"
 
 out="$(plan docs/design/swap.md)"
 want "a Markdown change runs the document checks" "$out" "^pkgs=.*$m/internal/docscheck( |$)"
@@ -49,10 +58,12 @@ for f in Makefile .github/workflows/ci.yml go.mod scripts/pr-scope.sh; do
   out="$(plan "$f")"
   want "$f runs every package"                   "$out" "^pkgs=.*$m/internal/vmaf( |$)"
   want "$f runs every check"                     "$out" "^check_pins_selftest=true$"
+  want "$f runs the engine's fast tests"         "$out" "^engine_fast=true$"
 done
 
 out="$("$here/scripts/pr-scope.sh" refs/does/not/exist 2>/dev/null)"
 want "a base it cannot resolve runs everything"  "$out" "^mutation_selftest=true$"
+want "a base it cannot resolve runs the engine's fast tests" "$out" "^engine_fast=true$"
 
 # scripts/pr-shard.sh: the shards together run every top-level test exactly once.
 q="$m/internal/queuekey"
