@@ -68,13 +68,20 @@ func checkLength(t *testing.T, what string, resp *http.Response, body []byte) {
 	}
 }
 
-// seedDone adds n finished rows, so the reads carry a body worth compressing.
+// seedDone adds n finished rows with recorded outcomes, so the reads carry a body worth compressing.
 func seedDone(t *testing.T, st *store.SQLite, n int) {
 	t.Helper()
 	for i := range n {
 		p, fp := fmt.Sprintf("/lib/show/episode-%03d.mkv", i), fmt.Sprintf("%d:%d", 100+i, i)
 		mustClaim(t, st, p, fp)
-		if err := st.Finish(context.Background(), p, fp, store.Done, nil, 3); err != nil {
+		// Figures that differ from row to row, as a real ledger's do.
+		src, dst := int64(4_000_000_000+i*37_123_457), int64(1_300_000_000+i*11_234_567)
+		mean, low, chroma := 94+float64(i*7919%500)/97, 81+float64(i*104729%900)/89, 38+float64(i*1299709%700)/83
+		if err := st.Finish(context.Background(), p, fp, store.Done, &store.Outcome{
+			Encoder: "cpu", SourceBytes: &src, OutputBytes: &dst, VmafMean: &mean, VmafMin: &low,
+			VmafModel: "vmaf_v0.6.1", VmafPixFmt: "yuv420p10le", VmafChroma: &chroma,
+			VmafChromaMetric: "psnr_cb/psnr_cr min (dB)", VmafStream: "v:0",
+		}, 3); err != nil {
 			t.Fatal(err)
 		}
 	}
