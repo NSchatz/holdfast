@@ -6,11 +6,12 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/encoder"
+	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/hdr"
 )
 
 // Hardware is what this run's start-time probes established about each hardware encoder the
-// configuration can reach, keyed by registry key (encoder.Available, through the job's own
+// configuration can reach, keyed by registry key (hwprobe.Available, through the job's own
 // command line). The engine reads it to resolve `encoder: auto` and to decide, per job,
 // whether a hardware encoder may run the job's plan or hw_fallback decides instead.
 //
@@ -18,7 +19,7 @@ import (
 // did before detection existed (the start-time check has already refused one that does not
 // work), and `auto` finds no hardware. An encoder absent from a non-nil Hardware was not
 // probed and is likewise run as named.
-type Hardware map[string]encoder.Capability
+type Hardware map[string]hwprobe.Capability
 
 // resolveEncoder is the encoder that runs a job whose settings are ts and whose plan's pixel
 // format is planFmt, or the hardware-unavailable skip where hw_fallback says skip and no

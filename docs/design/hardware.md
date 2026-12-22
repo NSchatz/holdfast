@@ -21,7 +21,7 @@ from the configuration with the encoder and pixel format set - so the probe's co
 carries the device options, the upload or the explicit pixel format, the Main 10 profile and
 the quality option a job's carries, and nothing a job's does not. Each output must exist, be
 non-empty, be of the encoder's target codec and be of the depth it was asked for
-(`encoder.Available`). An encoder that passes neither probe refuses the start, naming why.
+(`hwprobe.Available`). An encoder that passes neither probe refuses the start, naming why.
 
 ## Why the probe runs the job's command line
 

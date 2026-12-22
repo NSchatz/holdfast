@@ -33,6 +33,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/dynhdr"
 	"github.com/NSchatz/holdfast/internal/encoder"
+	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/engine"
 	"github.com/NSchatz/holdfast/internal/health"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
@@ -883,9 +884,9 @@ func orNone(node, why string) string {
 // node this host assigned. An encoder that needs a node and got none says why beside the
 // probe's own reason, because "Device creation failed" does not tell an operator that the
 // container was never given /dev/dri, or was given it without the group that may open it.
-func probeEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment) (encoder.Capability, error) {
+func probeEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment) (hwprobe.Capability, error) {
 	probeWith := engine.ProbeEncode(*cfg, ffmpeg, probe.New(ffmpeg, ffprobe), devices)
-	_, c, err := encoder.RequireAvailable(ctx, ffmpeg, ffprobe, key, probeWith)
+	_, c, err := hwprobe.RequireAvailable(ctx, ffmpeg, ffprobe, key, probeWith)
 	if err == nil {
 		return c, nil
 	}
@@ -914,7 +915,7 @@ type encoderChecks struct {
 }
 
 // probe runs key's startup probe once and remembers what it found.
-func (c *encoderChecks) probe(ctx context.Context, key string) (encoder.Capability, error) {
+func (c *encoderChecks) probe(ctx context.Context, key string) (hwprobe.Capability, error) {
 	if c.errs == nil {
 		c.errs = map[string]error{}
 		c.hardware = engine.Hardware{}

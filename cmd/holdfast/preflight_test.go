@@ -36,7 +36,7 @@ func TestPreflight_EveryEncoderTheConfigurationCanReachIsCheckedBeforeAnyWork(t 
 	}
 
 	// An ffmpeg in which libsvtav1 does not work: it exits non-zero without writing an
-	// output, which is exactly what encoder.Available reads as unavailable (it never
+	// output, which is exactly what hwprobe.Available reads as unavailable (it never
 	// trusts the exit code alone - it stats the output and ffprobes its codec).
 	stub := filepath.Join(t.TempDir(), "ffmpeg-without-av1")
 	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = libsvtav1 ]; then exit 1; fi\ndone\nexec " +

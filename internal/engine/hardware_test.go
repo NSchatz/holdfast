@@ -10,6 +10,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/encoder"
+	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -18,8 +19,8 @@ import (
 // an encode runs through a "hardware" encoder, its ffmpeg is a stand-in (hardwareStub) that
 // either refuses it or runs it as libx265. No device is ever opened.
 
-func usable(eight, ten bool) encoder.Capability {
-	c := encoder.Capability{EightBit: eight, TenBit: ten}
+func usable(eight, ten bool) hwprobe.Capability {
+	c := hwprobe.Capability{EightBit: eight, TenBit: ten}
 	if !eight || !ten {
 		c.Reason = "stand-in: not at every depth"
 	}

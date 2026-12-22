@@ -3,15 +3,13 @@ package config
 import (
 	"strings"
 	"testing"
-
-	"github.com/NSchatz/holdfast/internal/crop"
 )
 
 // crop accepts its two values, and an empty one as the default, and refuses anything else
 // naming the key, the value and both accepted values, at the top level and on a root; a root
 // may override the top level.
 func TestCrop_KeyIsValidatedAtEveryLayer(t *testing.T) {
-	for _, v := range []string{"", crop.Off, crop.Auto} {
+	for _, v := range []string{"", CropOff, CropAuto} {
 		if err := validateCrop(v); err != nil {
 			t.Errorf("crop %q refused: %v", v, err)
 		}
@@ -62,7 +60,7 @@ func TestCrop_KeyIsValidatedAtEveryLayer(t *testing.T) {
 func TestCrop_MovesTheDigestOnlyAwayFromOff(t *testing.T) {
 	base := Profile{Encoder: "cpu", CRF: 22, Preset: "slow", PixelFormat: "auto", ContainerExt: "mkv"}
 	off, auto := base, base
-	off.Crop, auto.Crop = crop.Off, crop.Auto
+	off.Crop, auto.Crop = CropOff, CropAuto
 	if base.Digest() != off.Digest() {
 		t.Error("an explicit off digests apart from the default")
 	}
@@ -72,17 +70,17 @@ func TestCrop_MovesTheDigestOnlyAwayFromOff(t *testing.T) {
 	if got := base.Digest(); got != digestBeforeHWFallback {
 		t.Errorf("the default's digest = %s, want %s (the pre-key digest)", got, digestBeforeHWFallback)
 	}
-	if base.CropMode() != crop.Off || base.CropEnabled() || !auto.CropEnabled() || off.CropEnabled() {
+	if base.CropMode() != CropOff || base.CropEnabled() || !auto.CropEnabled() || off.CropEnabled() {
 		t.Error("crop resolves wrongly: unset and off are off, auto is on")
 	}
-	if !digestSilent(cropKey, crop.Off) || digestSilent(cropKey, crop.Auto) {
+	if !digestSilent(cropKey, CropOff) || digestSilent(cropKey, CropAuto) {
 		t.Error("crop is digest-silent at the wrong value")
 	}
-	if !knownKeys[cropKey] || defaultLayer()[cropKey] != crop.Off {
+	if !knownKeys[cropKey] || defaultLayer()[cropKey] != CropOff {
 		t.Error("crop is not a known key defaulting to off")
 	}
 	var top Config
-	top.Crop = crop.Auto
+	top.Crop = CropAuto
 	if !top.TopLevelProfile().CropEnabled() {
 		t.Error("the top-level value does not reach the top-level profile")
 	}
@@ -107,11 +105,11 @@ func TestCrop_NoticeNamesTheRootThatCrops(t *testing.T) {
 			t.Errorf("a configuration that does not crop earned %q", n)
 		}
 	}
-	if n := cropNotice(Profile{Crop: crop.Auto}, ""); len(n) != 1 || strings.HasPrefix(n[0], "library root") {
+	if n := cropNotice(Profile{Crop: CropAuto}, ""); len(n) != 1 || strings.HasPrefix(n[0], "library root") {
 		t.Errorf("a rootless notice is %q", n)
 	}
 	var top Config
-	top.Crop = crop.Auto
+	top.Crop = CropAuto
 	if n := top.cropNotices(); len(n) != 1 {
 		t.Errorf("a configuration with no roots and a top-level crop earned %d notices", len(n))
 	}

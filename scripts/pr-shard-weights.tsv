@@ -259,6 +259,7 @@ github.com/NSchatz/holdfast/cmd/holdfast	TestServe_ServesTheOfferAndTheVersionSu
 github.com/NSchatz/holdfast/cmd/holdfast	TestServe_StatesTheResolvedQueueOrderAtStartup	0.72
 github.com/NSchatz/holdfast/cmd/holdfast	TestServe_TakesTheDecisionBeforeItOpensTheStoreOrServes	0.01
 github.com/NSchatz/holdfast/cmd/holdfast	TestServe_WebhookIntakeIsWiredToItsOwnCredential	6.44
+github.com/NSchatz/holdfast/cmd/holdfast	TestShippedCode_SpellsEveryVideoStreamLabelThroughScoredStream	0.72
 github.com/NSchatz/holdfast/cmd/holdfast	TestStartupCheck_AFilterDoesNotWidenTheLocalityRefusal	0.00
 github.com/NSchatz/holdfast/cmd/holdfast	TestStartupCheck_AFreshInstallStarts	0.00
 github.com/NSchatz/holdfast/cmd/holdfast	TestStartupCheck_TheRelativeDefaultStateDirectoryIsPrintedAbsolute	0.00
@@ -292,6 +293,7 @@ github.com/NSchatz/holdfast/cmd/holdfast	TestValidate_TakesNoDecisionAndPaysNoWa
 github.com/NSchatz/holdfast/cmd/holdfast	TestValidate_TheShippedExampleDeclaresTheQueueOrderAndPasses	0.04
 github.com/NSchatz/holdfast/cmd/holdfast	TestValidate_WithNoLedgerStillPasses	0.00
 github.com/NSchatz/holdfast/cmd/holdfast	TestVersionSubcommandAndTheServedPageNameTheSameBuild	0.00
+github.com/NSchatz/holdfast/cmd/holdfast	TestVideoStreamLabelScan_BitesAndKnowsWhatToIgnore	0.00
 github.com/NSchatz/holdfast/cmd/holdfast	TestWireUI_ARefusedSourceOfferWiresNothing	0.00
 github.com/NSchatz/holdfast/cmd/holdfast	TestWireUI_ServesAWholeBuildAndNoPartOfABrokenOne	0.01
 github.com/NSchatz/holdfast/cmd/holdfast	TestWireUI_TheEmbeddedTreeEndsInARootThatCarriesTheOffer	0.11
@@ -693,6 +695,20 @@ github.com/NSchatz/holdfast/internal/encoder	TestSoftwareFallback_IsTheSoftwareE
 github.com/NSchatz/holdfast/internal/encoder	TestTargetCodecs_IsEveryEncodersOutputNotTheConfiguredOne	0.00
 github.com/NSchatz/holdfast/internal/encoder	TestUploads_OnlyVAAPI	0.00
 github.com/NSchatz/holdfast/internal/encoder	TestValidateQualityKey_RedsAtEachScalesEdges	0.00
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_AMFInTheImageIsRefusedWithTheReasonAndNeverProbed	0.05
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_AProbeClipThatCannotBeMadeIsUnavailable	0.00
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_AnEncodeThatCutsTenBitsToEightFailsTheTenBitProbe	0.16
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_AnEncodeThatFailsIsUnavailableEvenWithAGoodOutput	0.15
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_AnOutputOfAnotherCodecIsNotTheEncoder	0.27
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_BogusCodecIsFalse	0.05
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_CPURealEncoderIsTrue	0.14
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_NoOutputIsUnavailableWhateverTheExitCode	0.08
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_ProbesAt8And10BitsFromALosslessClipOfThatFormat	0.16
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestAvailable_SVTAV1RealEncoderIsTrue	0.21
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestCapability_Carries	0.00
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestRequireAvailable_AnUnusableEncoderNamesTheReason	0.04
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestRequireAvailable_CPUSucceeds	0.24
+github.com/NSchatz/holdfast/internal/encoder/hwprobe	TestRequireAvailable_UnknownKeyErrors	0.00
 github.com/NSchatz/holdfast/internal/engine	FuzzReserveRoom	0.01
 github.com/NSchatz/holdfast/internal/engine	TestAScanFileWaitingForASlotDoesNotStartOnceStopped	2.62
 github.com/NSchatz/holdfast/internal/engine	TestApplied_ALaterRunOffersTheSourcePathAndTheORDINARYRuleSkipsIt	0.53
