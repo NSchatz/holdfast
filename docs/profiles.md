@@ -1172,3 +1172,4 @@ plain HTTP.
 produces. A library_roots entry may name its own, which replaces the top-level one for that
 root; like `priority` it is in no profile digest and editing it re-opens no row. See
 [docs/scratch.md](scratch.md#per-root).
+<!-- ci: throwaway -->
