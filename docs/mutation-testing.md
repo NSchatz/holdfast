@@ -135,7 +135,7 @@ covered by the fixture suite, not by this score.
 
 Measured on a hosted runner (run
 [50862488965](https://github.com/NSchatz/holdfast/actions/runs/50862488965), the whole
-domain): the `internal/engine` slice's named tests (71 then, before `storage.go` joined) take 17.9 seconds; its 372 mutants
+domain): the `internal/engine` slice's 71 tests named then took 17.9 seconds; its 372 mutants
 came out 277 KILLED, 0 LIVED, 95 NOT COVERED, 0 TIMED OUT (100%), and the slice took 14.5
 of the run's 43 minutes. A pull request pays for it only when it changes a slice file, and
 then only for the mutants on its changed lines.

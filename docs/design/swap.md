@@ -145,7 +145,8 @@ there the slots must be the same.
 The cost is one ffprobe packet listing of each file: every packet of that video stream with
 its timestamps, and the stream's time base, read by demuxing and never by decoding. It reads each
 file once more end to end, which is why it runs after the gates that cost a header read and before
-the full decode. Only where the counts differ, or a packet carries no timestamp, does it pay one
+the full decode. The output's is the one the playability gate reads too
+([one listing](#one-listing)). Only where the counts differ, or a packet carries no timestamp, does it pay one
 ffprobe more, which decodes the source's first packets and nothing past them (below).
 
 Which frames a decoder shows. A packet the demuxer flags to discard is decoded and never shown -
@@ -230,12 +231,28 @@ source, whose hidden frames shift the output's slots by two; and a Matroska sour
 leading pictures (an IDR's RADL pictures) were stored before zero, which ffmpeg, given no time for
 them, places on the instants of the frames after them. That is the fail-safe direction.
 
-The output's listing is read twice over: here, and by the playability gate, which lists the same
-stream's presentation timestamps and keyframe flags. One listing could serve both and save one demux
-of the output. That is left as a follow-up: the playability gate's reader carries no decode
-timestamps and no discard flags, reads its listing whole rather than as it streams, and classifies
-an unreadable listing in its own vocabulary, so sharing it means changing that reader and the point
-it first runs at.
+### One listing of the output
+
+<a id="one-listing"></a>
+
+The timing check, the closed-GOP check and the playability gate's cold starts all read the output's
+packets, and one ffprobe run answers all three (`outputListing`, `internal/engine/verify.go`): one
+read of the whole output, not one each. What is shared is the run and never a verdict:
+
+- each side reads ffprobe's lines itself, as they stream, with the reader it had when the run was
+  its own (`probe.Prober.VideoTimestampsShared`, `playability.Listing`). A line one of them refuses
+  does not end the other's reading. The packets are kept, the text never is;
+- each side classifies a listing that failed in its own terms. ffprobe exiting non-zero is
+  transient to the timing check; to playability it is deterministic where ffprobe printed an error
+  and transient where it printed none. A listing whose run did not end at its own exit 0, or that
+  could not be read to its end, is an error to both, however complete what it listed looks;
+- it answers for one file, in one run of the gates. Nothing in holdfast writes the output once the
+  first gate has run, and the listing does not take that on trust: it is handed back only while the
+  file's inode, size and modification time are those it had when the listing began, and only while
+  the run is not cancelled. Anything else lists the file again;
+- it is taken when the first gate asks, and read for playability only on a plan whose gates ask:
+  a remux, or a root with `playability_cold_starts: 0` and no closed GOPs declared, pays for the
+  timing check's reading alone.
 
 ## Playability
 
@@ -347,7 +364,8 @@ AV1, a variable frame rate, HDR10, Dolby Vision profile 8.1, in Matroska, MP4, M
 
 ### What it costs
 
-Per encode: one packet listing and one remux, each a read of the whole output; one more decode of
+Per encode: one remux, a read of the whole output (the packet listing is the timing check's,
+[read once for both](#one-listing)); one more decode of
 the whole video (the segments), in processes of a few seconds each; and up to 16 + 64 short
 decodes, each three seconds of video or the one group of pictures it starts, where that is longer.
 The remux runs once for both checks. The perceptual gate's two full decodes and the encode itself
