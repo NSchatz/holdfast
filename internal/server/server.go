@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -79,6 +79,12 @@ type Server struct {
 	// test that wired none: the root path then answers every request with the plain-text
 	// page and the asset route answers 404.
 	ui *ui.Site
+	// uiAssets is every asset of ui by name, each compressed once.
+	uiAssets map[string]staticBody
+
+	// surface is the surface document as it is served, generated and compressed on the
+	// first request and kept: the router and the build do not change while it runs.
+	surface func() (staticBody, error)
 
 	// free is the bounded free-space read behind the summary's per-root free_bytes
 	// (summary_roots.go). The zero value reads internal/diskfree.
@@ -95,7 +101,14 @@ func (s *Server) SetHealth(h HealthSource) { s.health = h }
 
 // SetUI wires the embedded web UI (internal/ui). Set it once, before serving. The routes
 // exist either way, for the reason SetSubmissions gives.
-func (s *Server) SetUI(site *ui.Site) { s.ui = site }
+func (s *Server) SetUI(site *ui.Site) {
+	s.ui = site
+	s.uiAssets = map[string]staticBody{}
+	for _, name := range site.AssetNames() {
+		asset, _ := site.Asset(name)
+		s.uiAssets[name] = newStaticBody(asset.ContentType, asset.Body)
+	}
+}
 
 // SetSubmissions wires the targeted-scan queue. Set it once, before serving. The route
 // exists either way - a surface that appeared and disappeared with a wiring detail would
@@ -137,6 +150,13 @@ func New(baseCtx context.Context, cfg config.Config, token, readToken secret.Val
 	}
 	s := &Server{baseCtx: baseCtx, cfg: cfg, token: token, readToken: readToken, store: st, ctrl: ctrl, hub: hub, metrics: metrics, log: log}
 	s.mux = s.routes()
+	s.surface = sync.OnceValues(func() (staticBody, error) {
+		b, err := s.SurfaceJSON()
+		if err != nil {
+			return staticBody{}, err
+		}
+		return newStaticBody(mediaJSON, b), nil
+	})
 	return s
 }
 
@@ -320,21 +340,16 @@ func (s *Server) handleRoot(plain http.HandlerFunc) http.HandlerFunc {
 // anything at request time - and 404 for every other path, including every path when no
 // UI is wired.
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
-	if s.ui == nil {
-		http.NotFound(w, r)
-		return
-	}
-	asset, ok := s.ui.Asset(strings.TrimPrefix(r.URL.Path, UIAssetsPrefix))
+	asset, ok := s.uiAssets[strings.TrimPrefix(r.URL.Path, UIAssetsPrefix)]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", asset.ContentType)
 	h.Set("X-Content-Type-Options", "nosniff")
 	// A name carries the hash of its content, so the bytes behind a name never change.
 	h.Set("Cache-Control", "public, max-age=31536000, immutable")
-	_, _ = w.Write(asset.Body)
+	asset.serve(w, r, false)
 }
 
 // acceptsHTML reports whether an Accept header asks for HTML by name: a media range of
@@ -351,19 +366,7 @@ func acceptsHTML(accept []string) bool {
 			default:
 				continue
 			}
-			q := 1.0
-			for _, param := range fields[1:] {
-				name, value, ok := strings.Cut(strings.TrimSpace(param), "=")
-				if !ok || !strings.EqualFold(strings.TrimSpace(name), "q") {
-					continue
-				}
-				parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-				if err != nil || parsed < 0 || parsed > 1 {
-					parsed = 0
-				}
-				q = parsed
-			}
-			if q > 0 {
+			if quality(fields[1:]) > 0 {
 				return true
 			}
 		}
@@ -445,7 +448,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	// under the same refresh interval: a client that polls sees what a client that
 	// subscribes sees, and polling this endpoint cannot make the figures cost more than
 	// one refresh per interval however often it is called.
-	writeJSON(w, http.StatusOK, controlState{
+	s.writeRead(w, r, "summary", controlState{
 		Summary:                s.hub.reportedCounts(sum),
 		BytesReclaimedSession:  s.hub.BytesReclaimed(),
 		BytesReclaimedLifetime: s.hub.ReclaimedLifetime(),
@@ -516,7 +519,7 @@ func (s *Server) handleQueue(w http.ResponseWriter, r *http.Request) {
 	// SSE snapshot carries: the count of matching rows in the ledger, so a response that
 	// shipped at most queueLimit of them says what it capped against instead of leaving a
 	// client to derive it.
-	writeJSON(w, http.StatusOK, queueResponse{
+	s.writeRead(w, r, "queue", queueResponse{
 		Now:        time.Now().Unix(),
 		Queue:      s.hub.queueDTOs(jobs),
 		QueueTotal: rowTotalOf(s.hub.ledgerFigures(r.Context(), true).QueueTotal, queueLimit),
@@ -569,7 +572,7 @@ func (s *Server) handleRescan(w http.ResponseWriter, _ *http.Request) {
 	started, reason := s.ctrl.Rescan()
 	code := http.StatusAccepted
 	if !started {
-		code = http.StatusConflict // paused / already scanning
+		code = http.StatusConflict // paused / already scanning / gated / shutting down
 	}
 	writeJSON(w, code, rescanResponse{
 		Paused:   s.ctrl.Paused(),
@@ -736,7 +739,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "health", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, rep)
+	s.writeRead(w, r, "health", rep)
 }
 
 // PlaybackPath is the playback evidence report.
@@ -751,7 +754,7 @@ func (s *Server) handlePlayback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "playback", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, rep)
+	s.writeRead(w, r, "playback", rep)
 }
 
 func (s *Server) fail(w http.ResponseWriter, what string, err error) {

@@ -1,6 +1,14 @@
 <script lang="ts">
   import type { Fetch } from "../lib/api";
-  import { loadSummary, SUMMARY_PATH, type Breakdown, type RootFigures, type Spread } from "../lib/endpoints";
+  import type { EarlyRead } from "../lib/early";
+  import {
+    loadSummary,
+    SUMMARY_PATH,
+    type Breakdown,
+    type RootFigures,
+    type Spread,
+    type Summary,
+  } from "../lib/endpoints";
   import { ageNote, formatCount, formatMillis, formatNumber, UNAVAILABLE } from "../lib/format";
   import { createResource } from "../lib/resource.svelte";
   import Bytes from "./Bytes.svelte";
@@ -8,10 +16,17 @@
 
   // Summary and savings: GET /api/summary and nothing else. Every figure is the server's;
   // this view adds none of its own and sums nothing.
-  let { token = "", fetch, intervalMs }: { token?: string; fetch?: Fetch; intervalMs?: number } = $props();
+  // `early` is the page's own first read of it, started before this view was shown.
+  let {
+    token = "",
+    fetch,
+    intervalMs,
+    early,
+  }: { token?: string; fetch?: Fetch; intervalMs?: number; early?: EarlyRead<Summary> } = $props();
 
   const summary = createResource((signal) => loadSummary({ token, fetch, signal }), {
     intervalMs: () => intervalMs,
+    early: (signal) => early?.take(token, signal),
   });
 
   $effect(() => {

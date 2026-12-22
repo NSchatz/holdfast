@@ -83,18 +83,30 @@ func TestS0161_AC11_ParallelismDoesNotMoveTheGatesVerdict(t *testing.T) {
 		{"derived quota figure", derived.Params()},
 		{"libx265 host default", ""},
 	}
-	var bodies [][]byte
+	// The candidates are encoded and scored side by side: the thread counts are in each argv
+	// and nothing here is timed, so what else the host runs moves neither bytes nor scores.
+	bodies := make([][]byte, len(settings))
+	results := make([]Result, len(settings))
+	if !t.Run("candidates", func(t *testing.T) {
+		for i, s := range settings {
+			t.Run(s.name, func(t *testing.T) {
+				t.Parallel()
+				out := filepath.Join(dir, "candidate-"+string(rune('a'+i))+".mkv")
+				s0161Encode(t, bin, ref, out, "", s0161CRF, s0161Preset, s.params)
+				b, err := os.ReadFile(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bodies[i], results[i] = b, s0161Score(t, bin, out, ref)
+			})
+		}
+	}) {
+		t.Fatal("a candidate was not encoded and scored, so there are no verdicts to compare")
+	}
 	var mean, pool, chroma []float64
 	var verdicts []bool
 	for i, s := range settings {
-		out := filepath.Join(dir, "candidate-"+string(rune('a'+i))+".mkv")
-		s0161Encode(t, bin, ref, out, "", s0161CRF, s0161Preset, s.params)
-		b, err := os.ReadFile(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bodies = append(bodies, b)
-		r := s0161Score(t, bin, out, ref)
+		r := results[i]
 		pass := passesFloors(r, shippedMinVmaf, shippedMinPool, shippedMinChroma)
 		mean, pool, chroma = append(mean, r.HarmonicMean), append(pool, r.Min), append(chroma, r.ChromaMin)
 		verdicts = append(verdicts, pass)

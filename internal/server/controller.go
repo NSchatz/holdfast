@@ -39,9 +39,12 @@ type Controller struct {
 	mu       sync.Mutex
 	paused   bool
 	scanning bool
+	// closed is set by Wait and never cleared: no scan is admitted after it.
+	closed bool
 
 	// wg tracks the in-flight scan goroutine so a shutdown can join it before the
-	// caller closes resources the scan uses (the store). See Wait.
+	// caller closes resources the scan uses (the store). Add is called only under mu with
+	// closed unset, and Wait sets closed under mu first, so no Add can race wg.Wait.
 	wg sync.WaitGroup
 
 	// onChange is notified (best-effort, outside the lock) whenever paused/scanning
@@ -147,7 +150,8 @@ func (c *Controller) Resume() {
 
 // Rescan starts a library scan if one is not already running and we are not paused.
 // It returns (started, reason): started=false with a human reason when refused
-// ("paused" or "already scanning"). The scan runs on its own goroutine bound to
+// ("paused", "already scanning", or "shutting down" once baseCtx is cancelled or Wait has
+// been called, whichever caller asked). The scan runs on its own goroutine bound to
 // baseCtx; scanning flips false when it returns. Refusing to overlap scans is what
 // keeps two scans from double-claiming - though the store's Claim is the actual
 // mutual-exclusion guard, so an overlap would be safe regardless.
@@ -164,8 +168,13 @@ func (c *Controller) Rescan() (started bool, reason string) {
 		}
 	}
 
+	// Shutdown is judged in the same critical section that admits the scan, so one that
+	// began while the gate was being asked still refuses.
 	c.mu.Lock()
 	switch {
+	case c.closed || c.baseCtx.Err() != nil:
+		c.mu.Unlock()
+		return false, "shutting down"
 	case c.paused:
 		c.mu.Unlock()
 		return false, "paused"
@@ -201,7 +210,13 @@ func (c *Controller) Rescan() (started bool, reason string) {
 	return true, ""
 }
 
-// Wait blocks until any in-flight scan goroutine has returned. Call it during
+// Wait closes the controller to new scans, for good, then blocks until any in-flight
+// scan goroutine has returned: once it returns, no scan runs or ever will. Call it during
 // shutdown - after baseCtx is cancelled (which stops the scan) and before closing
 // the store - so a worker can't issue a store call after the handle is closed.
-func (c *Controller) Wait() { c.wg.Wait() }
+func (c *Controller) Wait() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.wg.Wait()
+}

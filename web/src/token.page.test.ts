@@ -255,7 +255,10 @@ describe("shell", () => {
     render(App, { load: () => Promise.resolve({ kind: "unreachable", message: "network down" }), fetch: s.fetch });
     await screen.findByRole("alert");
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(s.calls).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Summary and savings" })).toBeNull();
+    // The first view's read went out alongside the surface's; it was abandoned, and no
+    // other was made.
+    expect(s.calls.map((c) => [c.method, c.path, c.signal?.aborted])).toEqual([["GET", "/api/summary", true]]);
   });
 
   it("offers the five views and the controls, and shows one at a time", async () => {
