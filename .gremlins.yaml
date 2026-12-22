@@ -240,3 +240,4 @@ holdfast-slices:
       - TestSourceRoom_TheHostsFiguresAreARefusal
       - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
 # ci timing: a comment, nothing else. round 1
+# ci timing: a comment, nothing else. round 2
