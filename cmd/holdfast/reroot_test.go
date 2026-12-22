@@ -649,7 +649,8 @@ func TestReroot_FilesReplacedSinceTheMoveAreCarriedAsRecorded(t *testing.T) {
 		if _, _, ok, err := st.Get(ctx, ep, now); err != nil || ok {
 			t.Fatalf("a row already holds the replaced file's own key: %v %v", ok, err)
 		}
-		if held, err := st.TerminalHolds(ctx, ep, store.DecisionInputs{}); err != nil || anyEquals(held, now) {
+		anyInputs := func(string, *int) (store.DecisionInputs, bool, bool) { return store.DecisionInputs{}, true, true }
+		if held, err := st.TerminalHolds(ctx, ep, anyInputs); err != nil || anyEquals(held, now) {
 			t.Errorf("the carried row holds the replaced file out of the pipeline: %v %v", held, err)
 		}
 		if ok, err := st.Claim(ctx, ep, now, "w0", 3, store.DecisionInputs{}); err != nil || !ok {

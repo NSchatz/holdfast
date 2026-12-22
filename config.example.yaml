@@ -129,8 +129,8 @@ library_roots:
   # rule's, else its matching encode profile's, else its root's, else 0 - first match wins
   # for it as for every knob, and a rule may name ONLY a priority. A `priority` at the top
   # level (or HOLDFAST_PRIORITY) refuses to start and says where it goes. A rule's priority
-  # under a `when` band needs the source height, so each such file is probed once per scan
-  # before the first is offered. See docs/design/queue-order.md#priority.
+  # under a `when` band needs the source height, so each such file not already decided is
+  # probed once per scan before the first is offered. See docs/design/queue-order.md#priority.
   #
   # - path: /mnt/films
   #   priority: 10             # this library before the others
@@ -997,10 +997,11 @@ dry_run: false
 #                            #               to reclaim the most bytes per hour of encode
 #                            #               plus verify work first: excess bitrate for its
 #                            #               picture, over work proportional to pixels x
-#                            #               frames. It PROBES every candidate once before
-#                            #               the first is offered (minutes on a large
-#                            #               library, with progress logged). The estimate
-#                            #               only orders; it is never published.
+#                            #               frames. It PROBES every candidate not already
+#                            #               decided once before the first is offered
+#                            #               (minutes on a large library, with progress
+#                            #               logged). The estimate only orders; it is
+#                            #               never published.
 #                            #               docs/design/queue-order.md#savings-per-hour
 #                            #   The four attribute orders read each candidate's size or
 #                            #   modification time ONCE and hold that key and the path
