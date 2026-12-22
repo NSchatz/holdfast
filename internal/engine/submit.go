@@ -93,6 +93,8 @@ type Submissions struct {
 
 	// wg tracks the drain goroutines, so Wait joins any file being processed RIGHT NOW
 	// before a caller closes the store those goroutines are writing to.
+	// Run adds to it only under mu with closed unset, and Wait sets closed under mu first, so
+	// no Add can race wg.Wait.
 	wg sync.WaitGroup
 
 	// once guards Run: a second Run over the same channel would double the pool without
@@ -100,6 +102,7 @@ type Submissions struct {
 	once sync.Once
 
 	mu      sync.Mutex
+	closed  bool // set by Wait: a pool that has not started by then never does
 	claims  map[claimKey]bool
 	results []SubmissionResult
 }
@@ -176,6 +179,15 @@ func (s *Submissions) Pending() int { return len(s.ch) }
 // would be a record of a decision nobody took.
 func (s *Submissions) Run(ctx context.Context) {
 	s.once.Do(func() {
+		// Registered before the first store call below, so a Wait that lands while the pool
+		// is coming up joins that call too.
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		s.wg.Add(s.workers)
+		s.mu.Unlock()
 		// Report what is already parked, once, as the pool comes up. This is NOT the gate
 		// the submissions are judged by: ProcessFile asks holdBacksInForce per file, so a
 		// hold-back recorded at any point after this line still holds. It is here because
@@ -183,7 +195,6 @@ func (s *Submissions) Run(ctx context.Context) {
 		// otherwise the only thing that tells an operator what is waiting on them.
 		s.eng.EnsureHoldBacks(ctx)
 		for i := 0; i < s.workers; i++ {
-			s.wg.Add(1)
 			go s.drain(ctx, "submit-w"+strconv.Itoa(i))
 		}
 	})
@@ -215,8 +226,14 @@ func (s *Submissions) drain(ctx context.Context, worker string) {
 // Wait blocks until the pool has stopped and any file being processed has finished. Call
 // it during shutdown - after the base ctx is cancelled and BEFORE the store handle is
 // closed - so a worker can never issue a store call against a closed handle. It is the
-// same contract Controller.Wait carries for the scan.
-func (s *Submissions) Wait() { s.wg.Wait() }
+// same contract Controller.Wait carries for the scan: a pool Run has not started by the
+// time Wait is called never starts.
+func (s *Submissions) Wait() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.wg.Wait()
+}
 
 // Results is the most recent MaxSubmissionResults processed submissions, oldest first. It
 // is the submission's own report of what it reached, which is the only place that fact is
