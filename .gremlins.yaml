@@ -210,6 +210,11 @@ holdfast-slices:
       - TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
+      - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
+      - TestUndoLeftover_OneThatAppearsDuringTheEncodeStopsTheSwap
+      - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
+      - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
+      - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

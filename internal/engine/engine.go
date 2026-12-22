@@ -74,7 +74,8 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld}
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld,
+	SkipUndoLeftoverNotRemoved}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -1922,6 +1923,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// A LEFTOVER UNDO LINK that still cannot be removed, for a file that already has its skip: the
+	// row stands and is not claimed again, so a bounded run gets past the file instead of spending
+	// its count on it every time. Only looked at, never removed, ahead of the claim: another
+	// process's job may have taken that link and not recorded it yet. The link count comes first
+	// because it costs nothing, and a leftover always raises it.
+	if !e.Cfg.UndoEnabled() && probe.NLinkOf(fi) > 1 && e.undo().leftoverStuck(f, key) {
+		if st, _, exists, err := e.Store.Get(ctx, f, key); err == nil && exists && st == store.Skipped {
+			e.Log.Info("skip (already skipped, and a leftover undo link of this file still cannot be removed)", "file", f)
+			return nil
+		}
+	}
+
 	// Hardlink guard. A file with >1 hard link is almost always an *arr import that is also
 	// an active seed, and replacing it via rename breaks the link, reclaiming no space and
 	// silently breaking the seed. The skip is RECORDED as "hardlinked" so an operator sees
@@ -2256,6 +2269,52 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			"file", f, "why", SelectionNotAppliedNoAudio,
 			"audio_languages", strings.Join(prof.AudioLanguageCodes(), ","),
 			"keep_commentary", prof.CommentaryKept())
+	}
+
+	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode. Both are settled again right before the swap,
+	// which is where they count; found out only there, a directory nobody can write to costs a full
+	// encode on every pass.
+	//
+	// leftoverStays stops a job whose original has a leftover link that is still there, with the
+	// window off, and removes working, this job's own file, first.
+	leftoverStays := func(why error, working string) error {
+		if working != "" {
+			_ = os.Remove(working)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(why, errNoLedgerAnswer) {
+			// No verdict on the file, so none is recorded: the job goes back to the queue.
+			e.Log.Warn("the undo window is off, and the ledger could not say whether a link an earlier run took of this "+
+				"original may be removed, so nothing is swapped (offered again on the next scan)", "file", f, "err", why)
+			e.backToQueue(ctx, f, key)
+			return nil
+		}
+		guard, next := SkipUndoLeftoverNotRemoved, "make that directory writable for holdfast, or remove the link by hand; the next scan asks again"
+		if errors.Is(why, errEarlierRetentionRecorded) {
+			guard, next = SkipEarlierOriginalHeld, "nothing to do: the file is taken once that record's original is released or restored"
+		}
+		e.Log.Warn("skip (the undo window is off, and a link an earlier run took of this original is still there: a swap would "+
+			"leave the original in it with nothing to restore or release it - source untouched)", "file", f, "err", why, "next", next)
+		record(store.Skipped, "", e.because(guard, by, prof, ts, props))
+		return nil
+	}
+	if e.Cfg.UndoEnabled() {
+		if err := e.undo().cannotRetain(f, key); err != nil {
+			if storageMoved("read this file", "") {
+				return nil
+			}
+			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - nothing was encoded)",
+				"file", f, "err", err)
+			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+			return nil
+		}
+	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
+		if storageMoved("read this file", "") {
+			return nil
+		}
+		return leftoverStays(err, "")
 	}
 
 	// WHERE THE ENCODER WRITES. With no scratch_dir configured this is a temp beside the
@@ -2949,16 +3008,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if storageMoved(swapping, tmp) {
 			return nil
 		}
-		// No verdict on the file, so none is recorded: the job goes back to the queue.
-		e.Log.Warn("the undo window is off, and a link an earlier run took of this original could not be removed: swapping now "+
-			"would leave the original there with nothing to restore or release it, so nothing is swapped (offered again on "+
-			"the next scan)", "file", f, "err", err)
-		_ = os.Remove(tmp)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		e.backToQueue(ctx, f, key)
-		return nil
+		return leftoverStays(err, tmp)
 	}
 	// abandon undoes the retention on every path below that decides NOT to swap. Such a link
 	// is not a loss - it names bytes the source still has - but it would raise the source's

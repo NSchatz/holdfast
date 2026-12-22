@@ -3710,6 +3710,7 @@ func TestMutableGuard_StillClearsWhenTheConditionResolves(t *testing.T) {
 		{"no_room", SkipNoRoom},
 		{"storage_not_accepted", SkipStorageNotAccepted},
 		{"earlier_original_held", SkipEarlierOriginalHeld},
+		{"undo_leftover", SkipUndoLeftoverNotRemoved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

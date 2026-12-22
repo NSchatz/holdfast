@@ -270,6 +270,50 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	return "", errRetentionExists
 }
 
+// errNoLedgerAnswer is a leftover link the ledger could not speak for: no verdict on the file.
+var errNoLedgerAnswer = errors.New("the ledger could not say whether an undo record names the link")
+
+// cannotRetain is why retain will fail for src, where that can be seen before an encode is spent on
+// it, or nil. It changes nothing, and it is not the answer: retain is, right before the swap.
+func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
+	dst := retainedPathFor(src, fingerprint)
+	area := filepath.Dir(dst)
+	fi, err := os.Stat(area)
+	switch {
+	case err != nil:
+		return nil // there is none yet, or nobody can say
+	case !fi.IsDir():
+		return fmt.Errorf("%s is not a directory", area)
+	}
+	if err := writableDir(area); err != nil && !sameFile(src, dst) {
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
+		return errRetentionExists
+	}
+	return nil
+}
+
+// leftoverStuck reports whether an interrupted run's link of src lies in a directory this process
+// may not write to, so removeLeftover is known to fail.
+func (u *UndoWindow) leftoverStuck(src, fingerprint string) bool {
+	for _, p := range retainedNames(src, fingerprint) {
+		if sameRegularFile(src, p) && writableDir(filepath.Dir(p)) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// writableDir asks the system whether this process may add and remove names in dir.
+func writableDir(dir string) error {
+	const writeAndSearch = 0x2 | 0x1 // W_OK | X_OK
+	if err := syscall.Access(dir, writeAndSearch); err != nil {
+		return &os.PathError{Op: "write to", Path: dir, Err: err}
+	}
+	return nil
+}
+
 // removeLeftover removes the link an interrupted run left of src, for a swap with the window OFF.
 // That swap retains nothing and records nothing, so after it the leftover would be the original's
 // only name, and no record would ever lead there: space nothing gives back, for an original nobody
@@ -282,7 +326,7 @@ func (u *UndoWindow) removeLeftover(ctx context.Context, src, fingerprint string
 		}
 		recorded, err := u.recordNames(ctx, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w (%s): %w", errNoLedgerAnswer, p, err)
 		}
 		if recorded {
 			return fmt.Errorf("%w (%s)", errEarlierRetentionRecorded, p)
