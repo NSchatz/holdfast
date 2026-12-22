@@ -74,7 +74,7 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted}
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -1887,6 +1887,38 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// THE EARLIER ORIGINAL (undo_live.go), ahead of every guard that can claim this row: a live
+	// undo record naming this path keeps the file out of the pipeline, and keeps the done row of
+	// the swap that wrote it. A ledger that cannot say leaves the file for the next scan, exactly
+	// as the withholding above does.
+	rec, err := e.recordInTheWay(ctx, f, key, f)
+	if err != nil {
+		e.Log.Warn("cannot read the live undo records (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	}
+	if rec != nil {
+		// A row that already answers for this file stays, and is not written at on every pass.
+		var changed bool
+		st, _, exists, err := e.Store.Get(ctx, f, key)
+		if err == nil && (!exists || st == store.Pending) {
+			changed, err = e.Store.RecordSkip(ctx, f, key, SkipEarlierOriginalHeld, by, ts.Profile, sourceFactsOf(pre))
+		}
+		say := e.Log.Info
+		if !changed && swapLeft(rec, f, key) {
+			say = e.Log.Debug
+		}
+		say("skip (the undo window still holds an earlier original at this path)", e.heldArgs(f, rec)...)
+		if err != nil {
+			// Fail safe: recording the skip is a report, never the decision.
+			e.Log.Warn("record earlier-original-held skip failed (still skipping the file)", "file", f, "err", err)
+		}
+		if changed {
+			e.countTerminalRow(store.Skipped)
+			e.emit(Event{Path: f, Status: store.Skipped, Outcome: e.because(SkipEarlierOriginalHeld, by, prof, ts, pre)})
+		}
+		return nil
+	}
+
 	// THE BAND GUARD, and it stands in front of every guard that reads a knob a rule may
 	// supply. This root selects on the source height and the probe could not establish one,
 	// so there is no answer to which rule applies - and the fail-safe rule says a file this
@@ -2110,6 +2142,36 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// final is where the swap publishes, chosen by the same guard chain that just refused
 	// to clobber anything already there.
 	final := v.target
+
+	// The earlier-original check again, now that the paths the swap would write to are known.
+	// held stops the job where a live undo record is in the way or the ledger cannot say, and
+	// removes working, this job's own file, first. A cancelled job is an interrupt, not an answer.
+	held := func(working string) (stop bool, err error) {
+		rec, err := e.recordInTheWay(ctx, f, key, f, final)
+		if err == nil && rec == nil {
+			return false, nil
+		}
+		if working != "" {
+			_ = os.Remove(working)
+		}
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
+		if err != nil {
+			// No verdict on the file, so none is recorded: the job goes back to the queue.
+			e.Log.Warn("the ledger could not say whether a live undo record is in the way of this swap, so nothing is "+
+				"swapped (source untouched, offered again on the next scan)", "file", f, "target", final, "err", err)
+			e.advance(ctx, f, key, store.Pending)
+			return true, nil
+		}
+		e.Log.Info("skip (the undo window still holds an earlier original this swap would strand - source untouched)",
+			append(e.heldArgs(f, rec), "target", final)...)
+		record(store.Skipped, "", e.because(SkipEarlierOriginalHeld, by, prof, ts, props))
+		return true, nil
+	}
+	if stop, err := held(""); stop {
+		return err
+	}
 
 	dir := filepath.Dir(f)
 	base := filepath.Base(f)
@@ -2686,10 +2748,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// The check and the swap are one step for every job in this process with the same
 	// target (lockSwapTarget): two sources that share a stem encode to one target, and two
 	// jobs that both passed this check would both rename onto it, the second replacing the
-	// first's replacement after the first had removed its source.
+	// first's replacement after the first had removed its source. The source's own path is
+	// locked with it, until this job returns: its undo record is written after its rename, and
+	// no other job may look for that record in between (undo_live.go).
+	defer e.lockSwapPaths(f, final)()
 	if final != f {
-		unlockTarget := e.lockSwapTarget(final)
-		defer unlockTarget()
 		if _, err := os.Lstat(final); err == nil {
 			if storageMoved(swapping, tmp) {
 				return nil
@@ -2852,6 +2915,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// it is a condition of the host, and a failure would count toward max_failures.
 	if storageMoved(swapping, tmp) {
 		return nil
+	}
+
+	// The earlier-original check a last time, for a record that appeared while this file encoded.
+	// With the paths locked above it holds until this job's own record is written.
+	if stop, err := held(tmp); stop {
+		return err
 	}
 
 	// Retain the original BEFORE the rename (UNDO-6). The rename is the only irreversible
@@ -3048,10 +3117,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// behind. The window that opens here is covered without a record: the retained
 	// original carries this tool's own marker and the source's own fingerprint in its
 	// NAME, which is how the hardlink guard recognises it even if this write is lost.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
 	if retained != "" {
 		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
-			e.Log.Warn("swapped, but could not record the retained original (it will not be released automatically until the record exists)",
-				"file", f, "retained", retained, "err", err)
+			e.reportUnrecorded(ctx, f, retained, err)
 		}
 	}
 
@@ -3098,9 +3170,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// can re-derive - re-opened on every scan for ever, which on a library is a re-encode of
 	// everything, each accepted encode deleting its source.
 	tsFinal := e.Cfg.TranscodeIn(prof, final)
-	if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
-		e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
-	}
+	afterSwap(ctx, func(ctx context.Context) {
+		if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
+			e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
+		}
+	})
 	// What this encode was taken under: the codec it targeted and the three settings
 	// that decided what came out. It is recorded HERE, on the done row, because that row
 	// is the permanent answer about the replacement - and the moment any of the four
@@ -3111,7 +3185,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// emit ONE rich Done event carrying the same proof. Emitting exactly once here
 	// (rather than a generic finish emit plus a separate rich one) keeps a metrics
 	// consumer's per-outcome counters from double-counting done.
-	e.finishStore(ctx, final, finalKey, store.Done, out)
+	afterSwap(ctx, func(ctx context.Context) { e.finishStore(ctx, final, finalKey, store.Done, out) })
 	e.emit(Event{Path: final, Status: store.Done, Worker: worker, Outcome: out})
 	// Prune the superseded pre-swap row (the source's old identity), so the table
 	// doesn't accumulate one dangling row per transcoded file. The swap always changes the
@@ -3119,9 +3193,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the source's and the size is the whole of the difference), so (f,key) is never the
 	// same row as the fresh (final,finalKey) done row just written - but guard it anyway.
 	if f != final || key != finalKey {
-		if err := e.Store.Delete(ctx, f, key); err != nil {
-			e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
-		}
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
 	}
 	return nil
 }

@@ -481,19 +481,16 @@ func TestProfiles_AHardlinkSkipRecordsTheProfileOnBothArms(t *testing.T) {
 //
 // `holdfast restore` puts the original's bytes back and reconciles the ledger by
 // replacing the swap's done row with a skipped/restored-original one. That row is
-// terminal, and it is written through the same writer the hardlink guard uses - the
-// writer that could not carry a profile at all, which is what F7 fixed. What each call
-// site then PASSES is what is true of its own row, and no profile supplied the settings
-// of a restore: an operator put the file back through a command no gate and no knob took
-// part in. The same reasoning the library profile already ships with here (see
-// recordRestoreInJobs, and store.Decision{} beside this).
+// terminal, and no profile supplied the settings of a restore: an operator put the file back
+// through a command no gate and no knob took part in. So its writer, store.RecordRestored,
+// takes no profile at all.
 //
 // The matching profile is configured deliberately, because that is the arm that can go
 // wrong: a writer that reached for "whatever matches this path now" would attribute this
 // row to a decision nothing made.
 //
-// MUTATION: pass u.Cfg.TranscodeIn(...).Profile at recordRestoreInJobs' RecordSkip call
-// and this reds with "bulk".
+// MUTATION: write u.Cfg.TranscodeIn(...).Profile on the row a restore records and this reds
+// with "bulk".
 func TestProfiles_ARestoredOriginalsParkRowRecordsNoProfile(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	root := t.TempDir()
