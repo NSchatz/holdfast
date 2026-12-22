@@ -83,7 +83,7 @@ type storageGuard struct {
 	points map[string]storagePoint // by cleaned path
 	away   map[string]string       // what has been reported, and why
 	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
-	empty  map[string]bool         // folders reported as no evidence by emptyAbove
+	empty  map[string]string       // folders reported as no evidence by emptyAbove, and why
 
 	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
 	// test cannot mount, so it substitutes one.
@@ -361,7 +361,7 @@ func (g *storageGuard) holdsSomething(dir string) (bool, error) {
 	defer func() { _ = f.Close() }()
 	for {
 		names, err := f.Readdirnames(64)
-		if slices.ContainsFunc(names, g.countsAsContent) {
+		if slices.ContainsFunc(names, func(name string) bool { return g.countsAsContent(dir, name) }) {
 			return true, nil
 		}
 		if err == io.EOF {
@@ -377,36 +377,66 @@ func (g *storageGuard) holdsSomething(dir string) (bool, error) {
 // case. Names that begin with a dot are litter without being listed.
 var litter = map[string]bool{
 	"lost+found": true, "thumbs.db": true, "desktop.ini": true, "$recycle.bin": true,
-	"system volume information": true, "@eadir": true, "#recycle": true,
+	"system volume information": true, "@eadir": true, "#recycle": true, "@recycle": true, "#snapshot": true,
+	"aquota.user": true, "aquota.group": true,
 }
 
 // countsAsContent reports whether an entry shows that somebody's files are in its folder. What
 // holdfast, an operating system or a file manager leaves by itself does not: any of it can be in
 // a bare mountpoint, and on a drive that was just formatted. Leaving out too much keeps a record
-// too long, leaving out too little loses one. A film always counts, a dot in front of its name or
-// not: a record can make the file at its path wait, and that file has to be able to end it. The
-// "._" files a Mac writes carry a film's extension and are none.
-func (g *storageGuard) countsAsContent(name string) bool {
+// too long, leaving out too little loses one.
+//
+// A film always counts, whatever its name begins with: a record can make the file at its path
+// wait, and that file has to be able to end it. A scan takes "._film.mkv" for a film by its name,
+// and so may a record; but that is also what a Mac calls the file it keeps beside film.mkv, and
+// leaves behind. Only what is in it tells those two apart.
+func (g *storageGuard) countsAsContent(dir, name string) bool {
 	switch {
-	case strings.HasPrefix(name, "._"), isTempName(name), IsRetainedReplacementName(name), litter[strings.ToLower(name)]:
+	case isTempName(name), IsRetainedReplacementName(name), litter[strings.ToLower(name)]:
 		return false
+	case strings.HasPrefix(name, "._"):
+		return IsSourceName(name, g.exts) && !maybeAppleDouble(filepath.Join(dir, name))
 	case strings.HasPrefix(name, "."):
 		return IsSourceName(name, g.exts)
 	}
 	return true
 }
 
-// reportEmpty says once per folder that nothing is concluded from it. It cannot tell a deletion
-// from a drive that is away, so it claims neither, and asks for nothing where it was a deletion.
+// maybeAppleDouble reports whether path is a Mac's companion file, by the number one begins with,
+// or could not be told from one. Only a regular file is opened: a pipe would hold the pass up.
+func maybeAppleDouble(path string) bool {
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = f.Close() }()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err != nil || magic == [4]byte{0x00, 0x05, 0x16, 0x07}
+}
+
+// reportEmpty says that nothing is concluded from a folder, once until it holds something, and
+// again where the reason changes. Of an empty folder it cannot tell a deletion from a drive that
+// is away, so it claims neither, and asks for nothing where it was a deletion. A folder that
+// cannot be read needs somebody to act, so that is a warning.
 func (g *storageGuard) reportEmpty(log *slog.Logger, at, why string) {
 	g.mu.Lock()
-	known := g.empty[at]
+	known := g.empty[at] == why
 	if g.empty == nil {
-		g.empty = map[string]bool{}
+		g.empty = map[string]string{}
 	}
-	g.empty[at] = true
+	g.empty[at] = why
 	g.mu.Unlock()
 	if known {
+		return
+	}
+	if why != folderEmpty {
+		log.Warn("a folder could not be read, so the ledger rows and undo records of files missing from it are kept",
+			"folder", at, "why", why,
+			"next", "let holdfast list the folder, and mount the drive if one belongs there: this ends on the first pass that can read it")
 		return
 	}
 	log.Info("the ledger rows and undo records of files missing from a folder are kept, because nothing there shows whether they were deleted",

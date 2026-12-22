@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -174,7 +176,8 @@ func TestStorage_WhatCountsAsAFileInAFolder(t *testing.T) {
 		UndoDirName: false, "film.__transcoding__.mkv.holdfast-part": false, "film.__holdfast-replacement__.mkv": false,
 		".DS_Store": false, "._film.mkv": false, ".keep": false, ".Trash-1000": false, "lost+found": false,
 		"Thumbs.db": false, "desktop.ini": false, "$RECYCLE.BIN": false, "System Volume Information": false,
-		"@eaDir": false, "#recycle": false,
+		"@eaDir": false, "#recycle": false, "@Recycle": false, "#snapshot": false,
+		"aquota.user": false, "aquota.group": false,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.VideoExts = []string{"mkv"} })
@@ -265,5 +268,115 @@ func TestStorage_AFolderThatCannotBeListedProvesNothing(t *testing.T) {
 	}
 	if at, why := f.eng.storageGuard().emptyAbove(f.dir); at != f.dir || !strings.HasPrefix(why, storageUnlisted) {
 		t.Errorf("emptyAbove = %q, %q; want the folder, not listed", at, why)
+	}
+}
+
+// "._film.mkv" is a film to a scan, by its name, and what a Mac leaves beside film.mkv. A film of
+// that name has to end the wait its own record causes; the leftover shows nothing.
+func TestStorage_AFilmNamedLikeAMacsLeftoverEndsItsOwnWait(t *testing.T) {
+	for _, c := range []struct {
+		name, holds string
+		film        bool
+	}{
+		{"a film", "\x1a\x45\xdf\xa3 and the rest", true},
+		{"a leftover", "\x00\x05\x16\x07 and the rest", false},
+		{"too short to tell", "\x1a", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.VideoExts = []string{"mkv"} })
+			r := f.retain(t, f.dir, "._film.mkv")
+			moveOut(t, f.dir)
+			if err := os.WriteFile(r.SourcePath, []byte(c.holds), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.eng.ReleaseExpired(context.Background())
+			held, err := f.eng.recordInTheWay(context.Background(), r.SourcePath, "1:1", r.SourcePath)
+			if err != nil || (held == nil) != c.film {
+				t.Errorf("the record still makes the file wait: %v (%v), want %v", held != nil, err, !c.film)
+			}
+		})
+	}
+}
+
+// A pipe under such a name is not opened: that would wait for a writer, and the pass with it.
+func TestStorage_APipeNamedLikeALeftoverHoldsNothingUp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "._film.mkv")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan bool, 1)
+	go func() { told <- maybeAppleDouble(path) }()
+	select {
+	case leftover := <-told:
+		if !leftover {
+			t.Error("a pipe was taken for a film")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a pipe was opened, and nothing will ever write to it")
+	}
+}
+
+// An engine that was given no startup walk knows a film by its name as well.
+func TestStorage_AFilmWithADotCountsWithoutAStartupWalk(t *testing.T) {
+	f := prepareStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.VideoExts = []string{"mkv"} })
+	moveOut(t, f.dir)
+	mustWrite(t, filepath.Join(f.dir, ".film.mkv"))
+	if at, why := f.eng.storageGuard().emptyAbove(f.dir); why != "" {
+		t.Errorf("emptyAbove = %q, %q; want the film to count", at, why)
+	}
+}
+
+// A folder that cannot be read is a warning with advice of its own, once, and what is said
+// follows the reason when that changes.
+func TestStorage_AFolderThatCannotBeReadIsReportedAsThat(t *testing.T) {
+	const unreadText = "a folder could not be read"
+	f := newStorageFixture(t, 1)
+	g := f.eng.storageGuard()
+	said := func(warn, info int) {
+		t.Helper()
+		if w, i := f.logged("WARN", unreadText), f.logged("INFO", keptText); w != warn || i != info {
+			t.Errorf("%d warnings and %d info lines, want %d and %d:\n%s", w, i, warn, info, f.logs)
+		}
+	}
+	for range 3 {
+		g.reportEmpty(f.eng.Log, f.dir, storageUnlisted+"permission denied")
+	}
+	said(1, 0)
+	if strings.Contains(f.logs.String(), "holds a file again") {
+		t.Errorf("the advice for an empty folder was given for one that cannot be read:\n%s", f.logs)
+	}
+	for range 3 {
+		g.reportEmpty(f.eng.Log, f.dir, folderEmpty)
+	}
+	said(1, 1)
+	g.reportEmpty(f.eng.Log, f.dir, storageUnlisted+"input/output error")
+	said(2, 1)
+}
+
+// The free-space floor says that it released an original only where it did.
+func TestStorage_TheFreeSpaceFloorReportsOnlyWhatItReleased(t *testing.T) {
+	const releasedText = "was released before a playback"
+	f := newStorageFixture(t, 1)
+	r := f.retain(t, f.dir, "film.dat")
+	u := f.eng.undo()
+	u.Cfg.UndoRetainUntilPlayed, u.Cfg.UndoRetainMinFreeGB = 0.9, 1
+	u.freeBytes = func(string) (uint64, error) { return 0, nil }
+	u.fsID = func(string) (string, error) { return "one", nil }
+	floor := func() (kept int) {
+		var rep ReleaseReport
+		return len(u.enforceFloor(context.Background(), []store.Retained{r}, &rep))
+	}
+	back := moveOut(t, f.dir)
+	for range 3 {
+		if floor() != 1 {
+			t.Error("a record in an empty folder was dropped by the floor")
+		}
+	}
+	if got := f.logged("WARN", releasedText); got != 0 {
+		t.Errorf("%d warnings that an original was released, and none was:\n%s", got, f.logs)
+	}
+	back()
+	if floor() != 0 || f.logged("WARN", releasedText) != 1 {
+		t.Errorf("an original the floor released was not reported once:\n%s", f.logs)
 	}
 }
