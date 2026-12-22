@@ -174,6 +174,26 @@ if PR_SHARD_WEIGHTS="$tmp/untouched" "$refresh" --from-dir "$tmp/empty" 2>/dev/n
 elif cmp -s "$tmp/weights" "$tmp/untouched"; then ok "refresh of no timings fails and leaves the file alone"
 else bad "refresh of no timings changed the file"; fi
 
+# 6. The JSON run's log: a test that hung has no result event, and Go's -timeout dump, its output,
+#    must be in the log; a passing test's output must not. `go` is a fake that replays the stream.
+mkdir -p "$tmp/bin"
+cat > "$tmp/stream" <<'EOF'
+{"Action":"run","Package":"m/p","Test":"TestQuiet"}
+{"Action":"output","Package":"m/p","Test":"TestQuiet","Output":"quiet detail\n"}
+{"Action":"pass","Package":"m/p","Test":"TestQuiet","Elapsed":1}
+{"Action":"run","Package":"m/p","Test":"TestHung"}
+{"Action":"output","Package":"m/p","Test":"TestHung","Output":"panic: test timed out after 6m0s\n"}
+{"Action":"output","Package":"m/p","Test":"TestHung","Output":"goroutine 7 [chan receive]:\n"}
+{"Action":"output","Package":"m/p","Output":"FAIL\tm/p\t360.0s\n"}
+{"Action":"fail","Package":"m/p","Elapsed":360}
+EOF
+printf '#!/bin/sh\nif [ "$1" = list ]; then echo m; exit 0; fi\ncat "%s"\nexit 1\n' "$tmp/stream" > "$tmp/bin/go"
+chmod +x "$tmp/bin/go"
+if out="$(PATH="$tmp/bin:$PATH" PR_SHARD_JSON="$tmp/hung.json" "$script" 0 1 m/p 2>/dev/null)"; then bad "a timed-out go test passed the shard"
+elif grep -qx 'goroutine 7 \[chan receive\]:' <<<"$out" && ! grep -q 'quiet detail' <<<"$out"; then
+  ok "a hung test's goroutines are in the log, a passing test's output is not"
+else bad "the log of a hung test lacks its goroutines or has a passing test's output: $out"; fi
+
 if [ -s "$tmp/crashes" ]; then while read -r line; do bad "$line"; done < "$tmp/crashes"
 else ok "--plan never failed"; fi
 
