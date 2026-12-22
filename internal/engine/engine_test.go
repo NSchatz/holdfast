@@ -37,6 +37,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/corpus"
+	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -270,6 +271,10 @@ func baseCfg(root string) config.Config {
 	}
 }
 
+// oneFrameThread is the parallelism under which libx265 encodes one frame at a time. With more it now
+// and then never finishes an encode (docs/encode-stall.md).
+var oneFrameThread = encoder.X265ParallelismFor(3)
+
 func boolPtr(b bool) *bool { return &b }
 
 // newTestStore opens a fresh SQLite-backed store under root (a temp DB file, not
@@ -296,7 +301,7 @@ func run(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate func(*c
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	eng := New(cfg, prober, enc, ts, discardLogger())
 	if err := eng.RunOneshot(context.Background()); err != nil {
@@ -324,7 +329,7 @@ func buildEngine(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	return New(cfg, prober, enc, ts, discardLogger())
 }
