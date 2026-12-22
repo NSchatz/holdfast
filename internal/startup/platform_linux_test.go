@@ -255,3 +255,37 @@ func TestSystemFSType_ReportsMountInfoUnavailableRatherThanGuessing(t *testing.T
 		t.Fatal("FSType answered with no type and no error")
 	}
 }
+
+// The kernel writes a space, tab, newline and backslash in a name as octal, and every other
+// byte as it is. So the only thing between two fields is an ASCII space: a name holding
+// another kind of space is one field, whether it is the mount point or the directory of the
+// source that a bind mount shows.
+func TestMountInfo_ANameHoldingAnotherKindOfSpaceIsOneField(t *testing.T) {
+	for name, space := range map[string]string{
+		"no-break space": "\u00a0", "ideographic space": "\u3000", "next line": "\u0085",
+		"vertical tab": "\v", "form feed": "\f", "carriage return": "\r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mountinfo")
+			lines := "29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n" +
+				"31 29 0:25 /ex" + space + "port /srv/my" + space + "media rw,relatime - nfs4 nas:/ex" + space + "port rw\n"
+			if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tbl, err := readMountInfo(path)
+			if err != nil {
+				t.Fatalf("readMountInfo: %v", err)
+			}
+			mount := "/srv/my" + space + "media"
+			if !tbl.isMountPoint(mount) {
+				t.Errorf("%q is not a mount point; the table holds %+v", mount, tbl.points)
+			}
+			if got := tbl.typeFor(mount + "/films"); got != "nfs4" {
+				t.Errorf("a folder on the network mount %q is on %q, want nfs4: it would need no opt-in", mount, got)
+			}
+			if tbl.isMountPoint("/srv/my") {
+				t.Error("the start of the name was taken as a mount point")
+			}
+		})
+	}
+}

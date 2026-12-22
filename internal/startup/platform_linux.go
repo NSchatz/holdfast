@@ -259,7 +259,10 @@ type mountEntry struct {
 
 // readMountInfo parses /proc/self/mountinfo. Its fields are, in order: mount id,
 // parent id, major:minor, root, MOUNT POINT, mount options, zero or more
-// optional fields, a "-" separator, FILESYSTEM TYPE, source, super options. An
+// optional fields, a "-" separator, FILESYSTEM TYPE, source, super options. One
+// ASCII space stands between two of them, and the kernel escapes no other kind of
+// space than that one, a tab and a newline: any other, a no-break space say, is
+// part of a name, which strings.Fields would split. An
 // unparseable file is an error rather than a short list, because a half-read
 // mount table would silently answer "not a mount point" for everything after the
 // damage.
@@ -278,7 +281,7 @@ func readMountInfo(path string) (*mountTable, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.Fields(line)
+		fields := strings.Split(line, " ")
 		sep := -1
 		for i, f := range fields {
 			if f == "-" {
