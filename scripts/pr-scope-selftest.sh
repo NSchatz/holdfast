@@ -21,7 +21,7 @@ deny() {
 
 out="$(plan internal/queuekey/key.go)"
 want "a changed package is tested"               "$out" "^pkgs=.*$m/internal/queuekey( |$)"
-want "a package that imports it is tested"       "$out" "^pkgs=.*$m/internal/server( |$)"
+want "a package that imports it through another is tested" "$out" "^pkgs=.*$m/cmd/holdfast( |$)"
 deny "an unrelated package is not tested"        "$out" "^pkgs=.*$m/internal/vmaf( |$)"
 deny "internal/engine's encodes never run on a PR" "$out" "^pkgs=.*$m/internal/engine( |$)"
 want "internal/engine is still vetted"           "$out" "^vet=.*$m/internal/engine( |$)"
@@ -30,7 +30,15 @@ want "a dependency of internal/engine runs its fast tests" "$out" "^engine_fast=
 out="$(plan internal/engine/engine.go)"
 deny "a change to internal/engine runs no encodes" "$out" "^pkgs=.*$m/internal/engine( |$)"
 want "its dependents are tested"                 "$out" "^pkgs=.*$m/cmd/holdfast( |$)"
+want "a package whose tests alone import it is tested" "$out" "^pkgs=.*$m/internal/server/enginetest( |$)"
+# They read internal/event, so an engine change has nothing of theirs to break. A test in one
+# of them that imports the engine brings its whole suite back: it belongs in enginetest.
+deny "internal/server is not tested"             "$out" "^pkgs=.*$m/internal/server( |$)"
+deny "internal/metrics is not tested"            "$out" "^pkgs=.*$m/internal/metrics( |$)"
 want "a change to internal/engine runs its fast tests" "$out" "^engine_fast=true$"
+
+out="$(plan internal/event/event.go)"
+want "a package that imports it is tested"       "$out" "^pkgs=.*$m/internal/server( |$)"
 
 out="$(plan .gremlins.yaml)"
 want "a change to the fast tests' list runs them" "$out" "^engine_fast=true$"

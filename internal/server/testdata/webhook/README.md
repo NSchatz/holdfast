@@ -1,6 +1,6 @@
 # Webhook intake fixtures
 
-Synthetic payloads for `internal/server/webhook_test.go`. Every title, path, identifier and
+Synthetic payloads for `internal/server/enginetest/webhook_test.go`. Every title, path, identifier and
 release name here is made up; none comes from a real library or a real service.
 
 Each file is written from the payload class the arr builds for that event, with the property

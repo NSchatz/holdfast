@@ -48,6 +48,8 @@ Where each part of the repository lives and what it owns.
 - `internal/server` - the HTTP surface, with the webhook intake and the node lease routes. It serves the web UI
   at `/` to a request for HTML; the UI shows and drives only what the JSON API offers, which remains the full
   interface, and every other request to `/` gets the plain-text page carrying the source offer.
+- `internal/server/enginetest`, `internal/metrics/enginetest` - tests only: the ones of those two packages that need the
+  real engine. A test that imports `internal/engine` goes here, so an engine change does not run the rest of their suites.
 - `internal/ui` + `web/` - the embedded web UI and its Svelte source; `scripts/ui.sh` runs its gate steps on the pinned Node and pnpm.
 - `internal/sourceoffer` - the AGPL section 13 Corresponding Source offer the root path carries.
 - `internal/node` - the worker-node lease protocol's server side: the lease state machine, the caps, the hashed source stream and the digest-checked upload.
