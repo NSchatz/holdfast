@@ -1408,9 +1408,10 @@ func (s *SQLite) MarkRestored(ctx context.Context, sourcePath string, at int64) 
 }
 
 // DropRetained is documented on the Store interface.
-func (s *SQLite) DropRetained(ctx context.Context, sourcePath string) error {
+func (s *SQLite) DropRetained(ctx context.Context, sourcePath, retainedPath string) error {
 	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM retained_originals WHERE source_path = ?`, sourcePath); err != nil {
+		`DELETE FROM retained_originals WHERE source_path = ? AND retained_path = ? AND `+liveRetention,
+		sourcePath, retainedPath); err != nil {
 		return fmt.Errorf("store: drop retained: %w", err)
 	}
 	return nil

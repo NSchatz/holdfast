@@ -168,10 +168,14 @@ status=("${PIPESTATUS[@]}")
 set -e
 rc="${status[0]}"
 
-# Every failed test's (and subtest's) own output, in order, then this shard's slowest tests.
+# Every failed or unfinished test's (and subtest's) own output, in order, then this shard's slowest tests.
 jq -Rrsj '
   [split("\n")[] | (try fromjson catch null) | objects] as $ev
-  | ($ev | map(select(.Action == "fail" and .Test) | "\(.Package) \(.Test)") | unique) as $failed
+  | ($ev | map(select(.Action == "fail" and .Test) | "\(.Package) \(.Test)")) as $reds
+  # A test that hung has no result of its own, and the goroutines -timeout prints are its output.
+  | (($ev | map(select(.Action == "run") | "\(.Package) \(.Test)"))
+     - ($ev | map(select(.Action | IN("pass", "fail", "skip")) | "\(.Package) \(.Test)"))) as $unfinished
+  | ($reds + $unfinished | unique) as $failed
   | if ($failed | length) > 0 then
       "\n--- the failed tests output ---\n",
       ($ev[] | select(.Action == "output" and .Test and ("\(.Package) \(.Test)" | IN($failed[]))) | .Output)
