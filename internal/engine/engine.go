@@ -3101,6 +3101,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// behind. The window that opens here is covered without a record: the retained
 	// original carries this tool's own marker and the source's own fingerprint in its
 	// NAME, which is how the hardlink guard recognises it even if this write is lost.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
 	if retained != "" {
 		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
 			e.reportUnrecorded(ctx, f, retained, err)
@@ -3150,9 +3154,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// can re-derive - re-opened on every scan for ever, which on a library is a re-encode of
 	// everything, each accepted encode deleting its source.
 	tsFinal := e.Cfg.TranscodeIn(prof, final)
-	if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
-		e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
-	}
+	afterSwap(ctx, func(ctx context.Context) {
+		if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
+			e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
+		}
+	})
 	// What this encode was taken under: the codec it targeted and the three settings
 	// that decided what came out. It is recorded HERE, on the done row, because that row
 	// is the permanent answer about the replacement - and the moment any of the four
@@ -3163,7 +3169,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// emit ONE rich Done event carrying the same proof. Emitting exactly once here
 	// (rather than a generic finish emit plus a separate rich one) keeps a metrics
 	// consumer's per-outcome counters from double-counting done.
-	e.finishStore(ctx, final, finalKey, store.Done, out)
+	afterSwap(ctx, func(ctx context.Context) { e.finishStore(ctx, final, finalKey, store.Done, out) })
 	e.emit(Event{Path: final, Status: store.Done, Worker: worker, Outcome: out})
 	// Prune the superseded pre-swap row (the source's old identity), so the table
 	// doesn't accumulate one dangling row per transcoded file. The swap always changes the
@@ -3171,9 +3177,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the source's and the size is the whole of the difference), so (f,key) is never the
 	// same row as the fresh (final,finalKey) done row just written - but guard it anyway.
 	if f != final || key != finalKey {
-		if err := e.Store.Delete(ctx, f, key); err != nil {
-			e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
-		}
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
 	}
 	return nil
 }
