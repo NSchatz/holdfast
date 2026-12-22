@@ -160,6 +160,9 @@ type UndoWindow struct {
 	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
 	// place and looking for the retained original again. Production leaves it nil.
 	beforeLastLook func()
+
+	// renameFn, when non-nil, replaces the move a Restore makes. Production leaves it nil.
+	renameFn func(oldpath, newpath string) error
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -859,11 +862,18 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// unlinks the encode; for a container-changing one the original lands first and
 	// the encode is removed after, so the failure mode is a duplicate and never a
 	// loss.
-	if err := os.Rename(r.RetainedPath, r.SourcePath); err != nil {
-		// The row is taken back, unless the original is there after all: a rename over a network
-		// can take effect and still report an error.
-		if probe.Fingerprint(r.SourcePath) != key {
-			if derr := u.Store.Delete(ctx, r.SourcePath, key); derr != nil {
+	move := os.Rename
+	if u.renameFn != nil {
+		move = u.renameFn
+	}
+	if err := move(r.RetainedPath, r.SourcePath); err != nil {
+		// The row is taken back only where the original is seen to be where it was. A rename over
+		// a network can take effect and still report an error, and a path that cannot be read
+		// says nothing: the row then stays, since without it a restored file is encoded again.
+		// What the row replaced is not put back. It spoke of a file that is not at that path, so
+		// no scan would have met it, and a copy put there later is judged like any new file.
+		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key {
+			if derr := u.Store.ClearSkip(ctx, r.SourcePath, key, SkipRestoredOriginal); derr != nil {
 				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
 					"path", r.SourcePath, "fingerprint", key, "err", derr)
 			}
