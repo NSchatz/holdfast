@@ -338,7 +338,7 @@ func TestColdStart_RASLPicturesRelabelledRADLFail(t *testing.T) {
 			if !linearDecodeOK(t, c.FFmpeg, file) {
 				t.Fatal("fixture drifted: the linear decode fails, so this proves nothing a linear decode does not")
 			}
-			err := c.Check(context.Background(), file, nil, Options{ColdStarts: DefaultColdStarts})
+			err := c.Check(context.Background(), file, nil, Options{ColdStarts: 1000})
 			var f *Failure
 			if !errors.As(err, &f) || f.Check != "cold start" || !strings.HasPrefix(f.At, "the keyframe at ") ||
 				!strings.Contains(f.Reason, "Could not find ref with POC") {

@@ -242,7 +242,7 @@ func TestDynamicHDR_ACarriedProfile81UnderCropAutoIsEncodedUncroppedWithTheRefus
 	root := t.TempDir()
 	src := filepath.Join(root, "movie.mkv")
 	mkDynamicSource(t, src, true, false)
-	st, calls := dynamicRun(t, root, func(c *config.Config) { c.Crop = crop.Auto }, "", nil)
+	st, calls := dynamicRun(t, root, func(c *config.Config) { c.Crop = config.CropAuto }, "", nil)
 	row := rowForFile(t, st, "movie.mkv")
 	if row.Status != store.Done {
 		t.Fatalf("row %s %q, want done", row.Status, row.Outcome.Reason)

@@ -66,7 +66,8 @@ start, saying where the key belongs. A value outside the range, a fraction, a wo
 value is refused naming the key and where it was written.
 
 A rule's priority under a banded `when` needs the source height to know which rule decides a file.
-That height is read once per candidate per pass, through the ordering's one probe: under
+That height is read once per candidate per pass, through the ordering's one probe, and never for a
+file the scan has [already decided](#decided-files): under
 `savings_per_hour` it is the same probe the key is read from, and under any other order it is a
 probe of that root's candidates alone, taken before the first is offered. A root whose rules name no
 priority reads no height for this, whatever its bands. A candidate whose height cannot be read is
@@ -103,8 +104,8 @@ how many keys it read and how many it could not, never a figure.
 
 ### The inputs
 
-Read once per candidate per pass, from the snapshot probe every job already takes
-(`probe.VideoProps`): the source's video bitrate (the stream's, else the container's), its coded
+Read once per candidate per pass - except for one the scan has [already decided](#decided-files) -
+from the snapshot probe every job already takes (`probe.VideoProps`): the source's video bitrate (the stream's, else the container's), its coded
 width and height, and its container duration. Any of them missing, zero or not finite - or the probe
 finding no video stream, failing, or the file having vanished - is an unreadable key.
 
@@ -184,11 +185,29 @@ sizes.
 
 ### What it costs
 
-Every candidate is probed once, before the first is offered: `savings_per_hour` does NOT reach its
-first worker before the library has been listed and every key read, and `path` remains the only
-order that streams. On a large library that is minutes, so the pass logs a progress record at least
+Every candidate the scan may still offer is probed once, before the first is offered:
+`savings_per_hour` does NOT reach its first worker before the library has been listed and every key
+read, and `path` remains the only order that streams. On a large library that is minutes, so the pass logs a progress record at least
 once per 1,000 candidates and, before the first candidate is offered, one record of how many keys
 were read and how many could not be. A pause or a cancellation while keys are being read stops the
 reading - no probe starts after the stop is observed - and offers nothing in that pass; the next
 pass reads every key again. The read-only `plan` pass counts the ordering's probes into the
-snapshots it reports. Nothing here is cached between passes.
+snapshots it reports. No key is cached between passes: a file still waiting is probed again by the
+next pass.
+
+The probes run one at a time, on the goroutine that lists the library. Taking several at once is a
+possible follow-up, not something this order does.
+
+<a id="decided-files"></a>
+
+**A file the scan has already decided is not probed for its place in the queue.** The feed declines
+to spend a worker on a file whose ledger row a claim would refuse
+([`docs/scan-cost.md`](../scan-cost.md)); where a key or a priority would cost a probe, the scan asks
+that question before the probe rather than only when the file's turn comes. A decided file costs one
+ledger read and one attribute read, and no probe; a file still to be decided costs its one probe, as
+before, and one further ledger read, because the question is asked again when its turn comes - a
+queue is worked through for hours, and rows move meanwhile. It changes nothing about what is
+offered or in what order: the hold-out would have declined the same file later, and whatever it
+cannot prove is probed, queued and offered. The keys-read and keys-unread figures the pass logs
+therefore count the files it probed, and a decided file earns no unreadable-key warning. The `plan`
+pass has no hold-out: it reports on every file, so it reads every key.
