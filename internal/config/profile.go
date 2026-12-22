@@ -11,7 +11,6 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/knadh/koanf/v2"
 
-	"github.com/NSchatz/holdfast/internal/crop"
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/encoder"
 )
@@ -242,7 +241,7 @@ type Profile struct {
 	SubtitleSidecars string `yaml:"subtitle_sidecars"`
 
 	// Crop is whether a job under this root detects its source's black bars and cuts them
-	// away: crop.Off or crop.Auto. "" is the default, off. See Config.Crop.
+	// away: CropOff or CropAuto. "" is the default, off. See Config.Crop.
 	Crop string `yaml:"crop"`
 	// DolbyVisionP7 is what a job under this root does to a Dolby Vision profile 7 source:
 	// DolbyVisionP7Skip or DolbyVisionP7Convert. "" is the default, skip. See
@@ -250,7 +249,7 @@ type Profile struct {
 	DolbyVisionP7 string `yaml:"dolby_vision_p7"`
 
 	// PlayabilityColdStarts and PlayabilitySegments are the playability gate's two keys under
-	// this root. nil is each one's default (playability.DefaultColdStarts, and true), which is
+	// this root. nil is each one's default (DefaultPlayabilityColdStarts, and true), which is
 	// what a Profile assembled in Go carries: the gate runs. See Config.PlayabilityColdStarts
 	// and playability.go.
 	PlayabilityColdStarts *int  `yaml:"playability_cold_starts"`
@@ -473,7 +472,7 @@ func digestSilent(knob, value string) bool {
 	case subtitleSidecarsKey:
 		return value == SubtitleSidecarsOff
 	case cropKey:
-		return value == crop.Off
+		return value == CropOff
 	case dolbyVisionP7Key:
 		return value == DolbyVisionP7Skip
 	case x265OpenGOPKey:
