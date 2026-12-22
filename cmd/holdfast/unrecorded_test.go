@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -614,8 +615,93 @@ func damages(cmd string, every int) (out []string) {
 	return out
 }
 
-// A command that lost any run of its lines, or the end of one, on its way to a prompt does nothing at all, also
-// with the rest of the report pasted after it. An interactive shell goes on after a syntax error.
+// everyGap is which of all the gaps are tried: 1 tries every one, and takes minutes.
+const everyGap = 29
+
+// A run of bytes can be lost inside a line and leave a command that runs. Whatever it then does, it
+// overwrites nothing, and says that something was put back, or was not, only where that is so.
+func TestRestoreUnrecordedSteps_AGapInALineOverwritesNothingAndClaimsNothingFalse(t *testing.T) {
+	message := regexp.MustCompile(`(?m)^(put back: |NOTHING WAS PUT BACK|NOT EVERYTHING WAS PUT BACK)`)
+	for shape, tc := range stepShapes {
+		workers := runtime.GOMAXPROCS(0)
+		for worker := range workers {
+			t.Run(shape+"/"+strconv.Itoa(worker), func(t *testing.T) {
+				t.Parallel()
+				f := newStepsFixtureIn(t, "it's; a film", tc.at, tc.container)
+				mine := strings.Split(f.cmds[0], "\n")
+				root, now := filepath.Dir(filepath.Dir(f.u.From)), occupant(f.u)
+				cwd := filepath.Join(root, "cwd")
+				restore := func() {
+					for _, dir := range []string{cwd, filepath.Dir(f.u.From)} {
+						if err := os.RemoveAll(dir); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for _, dir := range []string{cwd, filepath.Dir(f.u.Path)} {
+						if err := os.MkdirAll(dir, 0o700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					f.write(f.u.Path, "original")
+					if now != "" {
+						f.write(now, "encode")
+					}
+				}
+				restore()
+				holds := func(p, body string) bool {
+					b, err := os.ReadFile(p)
+					return err == nil && string(b) == body
+				}
+				n := 0
+				for i, line := range mine {
+					for from := len(indent); from < len(line); from++ {
+						for to := from + 1; to <= len(line); to++ {
+							if from%workers != worker {
+								continue
+							}
+							if n++; n%everyGap != 0 {
+								continue
+							}
+							damaged := line[:from] + line[to:]
+							cmd := exec.Command("sh", "-c", strings.Join(slices.Concat(mine[:i], []string{damaged}, mine[i+1:]), "\n"))
+							cmd.Dir = cwd
+							out, _ := cmd.CombinedOutput()
+							untouched := holds(f.u.Path, "original") && (now == "" || holds(now, "encode"))
+							if untouched && !message.Match(out) {
+								continue
+							}
+							found := map[string]int{}
+							_ = filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error {
+								b, _ := os.ReadFile(p)
+								found[string(b)]++
+								return nil
+							})
+							ok := found["original"] == 1 && (now == "" || found["encode"] == 1)
+							for _, m := range message.FindAllString(string(out), -1) {
+								switch m {
+								case "put back: ":
+									ok = ok && holds(f.u.From, "original") && (now == "" || !holds(now, "encode"))
+								case "NOTHING WAS PUT BACK":
+									ok = ok && untouched
+								default:
+									ok = ok && holds(f.u.Path, "original") && !holds(now, "encode")
+								}
+							}
+							if !ok {
+								t.Errorf("line %d as\n%s\nleft %v, and it said:\n%s", i, damaged, found, out)
+								return
+							}
+							restore()
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// A command that lost any run of its lines, or the end of one, on its way to a prompt does nothing at
+// all, also with the rest of the report pasted after it. An interactive shell goes on after a syntax error.
 func TestRestoreUnrecordedSteps_DoNothingWhenAPartIsMissing(t *testing.T) {
 	for _, name := range []string{"bash", "sh"} {
 		bin, err := exec.LookPath(name)

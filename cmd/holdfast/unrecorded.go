@@ -243,8 +243,9 @@ func freeName(want string) string {
 // 1,023 bytes of a line, so each path has a line of its own and a longer one is refused. And each
 // command is one ( ... ) in which every line opens one { that only the last line closes: without
 // any of its lines, or without the end of any, the braces do not match, so the shell has a syntax
-// error or waits for more, and runs nothing. What a loss INSIDE a line does is not covered by that:
-// the command then checks, and names, the path it was given. No line but a path's has a single
+// error or waits for more, and runs nothing. A loss inside a line can leave its brace. So a path
+// that names a file to move or to write is given twice and compared, each mv has a line of its own,
+// and what is said of them is looked up on another. No line but a path's has a single
 // quote in it, so that a quote lost with a path stays open.
 
 // typedLine is the longest line of a command, in bytes, with its indentation.
@@ -276,15 +277,21 @@ func writeCommand(w io.Writer, cmd []string) {
 // pathVar is a shell variable of a command that holds a path.
 type pathVar struct{ name, path string }
 
-// command is the whole of one: the paths, then the cases in order, each a line that ends in an
-// else, and what the last else does.
-func command(paths []pathVar, cases []string, last string) []string {
+// command is the whole of one: the paths, then the steps in order, each a line that opens a brace,
+// and the last thing it does.
+func command(paths []pathVar, steps []string, last string) []string {
 	cmd := []string{"("}
 	for _, p := range paths {
 		cmd = append(cmd, p.name+"="+shellWord(p.path)+"; {")
 	}
-	cmd = append(cmd, cases...)
-	return append(cmd, last+strings.Repeat("; }; fi", len(cases))+strings.Repeat("; }", len(paths))+"; )")
+	cmd = append(cmd, steps...)
+	for _, line := range slices.Backward(cmd[1:]) {
+		last += "; }"
+		if strings.HasSuffix(line, "else {") {
+			last += "; fi"
+		}
+	}
+	return append(cmd, last+"; )")
 }
 
 // inCase is one case of a command.
@@ -315,10 +322,16 @@ func occupant(u engine.UnrecordedOriginal) string {
 
 // asReported gives the paths a put-back works on, the name of the variable that holds what is
 // moved aside ("" for nothing), and a test that holds unless the original is there, what it is
-// about to replace is too, and nothing is at a path a put-back writes to.
+// about to replace is too, nothing is at a path a put-back writes to, and no path was damaged.
 func asReported(u engine.UnrecordedOriginal, aside string) (paths []pathVar, now, changed string) {
-	paths = []pathVar{{"original", u.Path}, {"from", u.From}}
-	tests := []string{notPlain("original")}
+	var tests []string
+	twice := func(name, path string) {
+		paths = append(paths, pathVar{name, path}, pathVar{name + "_again", path})
+		tests = append(tests, `[ "$`+name+`" != "$`+name+`_again" ]`)
+	}
+	twice("original", u.Path)
+	twice("from", u.From)
+	tests = append(tests, notPlain("original"))
 	switch occupant(u) {
 	case "":
 		return paths, "", strings.Join(append(tests, present("from")), " || ")
@@ -326,48 +339,56 @@ func asReported(u engine.UnrecordedOriginal, aside string) (paths []pathVar, now
 		now = "from"
 	default:
 		now = "now"
-		paths = append(paths, pathVar{"now", u.Output})
+		twice("now", u.Output)
 		tests = append(tests, present("from"))
 	}
 	paths = append(paths, pathVar{"aside", aside})
 	return paths, now, strings.Join(append(tests, notPlain(now), present("aside")), " || ")
 }
 
-// putBack is the one command that moves what is there aside and the original back. The moves and
-// the check of each are one line, so that none can go missing alone. What it says after a failure
-// is what it finds then: an mv can report an error although it moved the file (a rename over NFS),
-// and one between two filesystems copies, and can leave what it had copied.
+// putBack is the one command that moves what is there aside and the original back. Each move is a
+// line, and the claim that it worked is another that looks for itself. What it says after a
+// failure is what it finds then: an mv can report an error although it moved the file (a rename
+// over NFS), and one between two filesystems copies, and can leave what it had copied.
 func putBack(u engine.UnrecordedOriginal, aside string) []string {
-	const again = " Keep the original, and run the report again."
+	const (
+		again = " Keep the original, and run the report again."
+		after = "mv reported an error, or a part of this command was lost, but "
+	)
 	paths, now, changed := asReported(u, aside)
-	move := func(from, to string) string {
-		return `mv -n -- "$` + from + `" "$` + to + `" && ! { ` + present(from) + `; } && [ -f "$` + to + `" ]`
-	}
-	moves, left := "step=2; ", "NOTHING WAS PUT BACK: the original is still at $original."
-	done, look := "put back: $from", "The original may be at $from or at $original."
-	var cases []string
-	if now != "" {
-		moves = "step=1; " + move(now, "aside") + " && step=2 && "
-		left = "NOT EVERYTHING WAS PUT BACK: what was there is now at $aside, and the original is still at $original."
-		done += " (what was there is now at $aside)"
-		look += " What was at $" + now + " may be at $aside."
-		cases = []string{
+	gone := func(v string) string { return "! { " + present(v) + "; }" }
+	steps := []string{inCase(changed, refuse("NOTHING WAS PUT BACK: what is on disk is not what was reported, "+
+		"or a part of a path was lost."+again))}
+
+	if now == "" {
+		steps = append(steps,
+			`step=2; mv -n -- "$original" "$from" && step=3; {`,
+			inCase(`[ "$step" = 3 ] && `+gone("original")+` && [ -f "$from" ]`, say("put back: $from")),
+			inCase(present("original"), refuse("NOTHING WAS PUT BACK: the original is still at $original. "+
+				"If a file is at $from now, it may be an incomplete copy."+again)))
+	} else {
+		steps = append(steps,
+			`step=1; mv -n -- "$`+now+`" "$aside" && `+gone(now)+` && [ -f "$aside" ] && step=2; {`,
+			`[ "$step" = 2 ] && mv -n -- "$original" "$from" && step=3; {`,
+			inCase(`[ "$step" = 3 ] && `+gone("original")+` && [ -f "$from" ] && [ -f "$aside" ]`,
+				say("put back: $from (what was there is now at $aside)")),
 			inCase(`[ "$step" = 1 ] && { `+present(now)+`; }`, refuse("NOTHING WAS PUT BACK: $"+now+
 				" could not be moved aside. If a file is at $aside now, it may be an incomplete copy."+again)),
-			inCase(`[ "$step" = 1 ] && [ -f "$aside" ]`, refuse("NOT EVERYTHING WAS PUT BACK: mv reported an error, but what was at $"+now+
+			inCase(`[ "$step" = 1 ] && [ -f "$aside" ]`, refuse("NOT EVERYTHING WAS PUT BACK: "+after+"what was at $"+now+
 				" is at $aside now. Do not delete it. The original is still at $original."+again)),
-		}
+			inCase(`[ -f "$aside" ] && { `+present("original")+`; }`, refuse("NOT EVERYTHING WAS PUT BACK: what was there is now at $aside, "+
+				"and the original is still at $original. If a file is at $from now, it may be an incomplete copy."+again)))
 	}
-	cases = append(cases,
-		inCase(`[ "$step" = 2 ] && { `+present("original")+`; }`,
-			refuse(left+" If a file is at $from now, it may be an incomplete copy."+again)),
-		inCase(`[ "$step" = 2 ] && [ -f "$from" ]`, refuse("NOT CONFIRMED: mv reported an error, but the original is no longer at $original, "+
-			"and a file is at $from now. Do not delete that file: it may be the only copy of the original. Check that it plays.")))
-	cases = append([]string{
-		inCase(changed, refuse("NOTHING WAS PUT BACK: what is on disk is not what was reported."+again)),
-		inCase(moves+move("original", "from"), say(done)),
-	}, cases...)
-	return command(paths, cases, refuse("NOT CONFIRMED that it was put back. "+look+" Look there, and delete nothing."))
+	steps = append(steps, inCase(gone("original")+` && [ -f "$from" ]`, refuse("NOT CONFIRMED: "+after+
+		"the original is no longer at $original, and a file is at $from now. "+
+		"Do not delete that file: it may be the only copy of the original. Check that it plays.")))
+
+	look := " The original may be at $from or at $original."
+	if now != "" {
+		look += " What was at $" + now + " may be there still or at $aside."
+	}
+	return command(paths, steps, refuse("NOT CONFIRMED that it was put back."+look+
+		" Look there, and for new files in the folder you are in, and delete nothing."))
 }
 
 // removeOriginal removes an original whose output is in place. It refuses once anything is not as
@@ -379,7 +400,7 @@ func removeOriginal(u engine.UnrecordedOriginal, aside string) []string {
 	// Not `wc -c`: some read the whole file for it.
 	changed += fmt.Sprintf(` || [ -z "$(find "$%s" -size %dc)" ]`, now, u.OutputBytes)
 	return command(paths, nil, "if "+changed+"; then "+
-		refuse("NOT REMOVED: what is on disk is not what was reported, or its size could not be checked. Run the report again.")+
+		refuse("NOT REMOVED: what is on disk is not what was reported, or its size could not be checked, or a part of a path was lost. Run the report again.")+
 		`; else rm -i -- "$original"; fi`)
 }
 

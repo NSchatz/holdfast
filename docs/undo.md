@@ -342,7 +342,8 @@ space of its own.
 **Steps** are printed only for a file it is certain about. Stop holdfast before you use them, run
 the report again, and act on what it still lists. Each step is one command of several lines for `sh`
 or `bash`: copy it whole, from its `(` to its `)`. If whole lines or the ends of lines are lost on the
-way, the shell reports a syntax error or waits for more, and does nothing (Ctrl-C ends the wait). The
+way, the shell reports a syntax error or waits for more, and does nothing (Ctrl-C ends the wait). With
+a part lost inside a line it can run, but overwrites nothing and claims nothing it has not seen. The
 command looks again before it acts and never overwrites a file. It says `put back` only once it has
 seen the files where they belong. Otherwise it says that nothing, or not everything, was put back, or
 that the put-back is not confirmed, and where each file is or may be. Delete nothing then.
