@@ -1243,7 +1243,9 @@ An empty ledger is an empty export and **exit 0** - distinguishable from every o
 **Known limitations.** The store must be at this build's schema version: export from an older ledger by
 starting holdfast once (which migrates it) and exporting after, or by using the holdfast that wrote it.
 SQLite needs to create its WAL index beside the database to read it, so the *directory* has to be
-writable - exporting straight from a read-only copy of `state_dir` will not work. And it is the **job**
+writable - exporting straight from a read-only copy of `state_dir` will not work. Run it as the account
+holdfast runs as, because a new store is readable by that account only
+([docker.md](docker.md#ledger-permissions)). And it is the **job**
 ledger only: what the undo window is currently holding is separate state with a lifetime of hours, not a
 record of what holdfast did, and `holdfast restore` with no argument is what prints it.
 

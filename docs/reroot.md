@@ -69,7 +69,8 @@ A dry run changes nothing, the schema version included, so over a ledger an earl
 refuses rather than upgrade it: upgrading stamps a version that build's daemon then refuses to open.
 To see what the reroot would do anyway, run it with `--apply` against a **copy** of the ledger. With
 holdfast stopped, copy `jobs.db` (and a `jobs.db-wal` beside it, if there is one) into a scratch
-directory and point the reroot at that directory:
+directory and point the reroot at that directory, as the account holdfast runs as (a new ledger is
+[readable by that account only](docker.md#ledger-permissions)):
 
 ```bash
 mkdir /tmp/reroot-preview

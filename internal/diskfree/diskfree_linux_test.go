@@ -4,6 +4,7 @@ package diskfree
 
 import (
 	"errors"
+	"math"
 	"syscall"
 	"testing"
 )
@@ -51,5 +52,45 @@ func TestFromStatfs_RefusesAFilesystemWithNoUsableBlockSize(t *testing.T) {
 		if got != 0 {
 			t.Errorf("f_bsize=%d: fromStatfs returned %d alongside its refusal", bsize, got)
 		}
+	}
+}
+
+// The unit f_bavail is counted in is f_frsize, and f_bsize only where that is 0. A test
+// machine's filesystems answer with the two equal, so only a constructed answer can tell
+// the readings apart. "Smaller" is the dangerous direction: f_bsize there reports 32 times
+// the room there is, and a job is admitted that does not fit.
+func TestFromStatfs_CountsBlocksInFragmentSizeUnits(t *testing.T) {
+	for _, c := range []struct {
+		name                  string
+		frsize, bsize, bavail uint64
+		want                  uint64
+	}{
+		{"f_frsize smaller than f_bsize", 4096, 131072, 1000, 4096 * 1000},
+		{"f_frsize equal to f_bsize", 4096, 4096, 1000, 4096 * 1000},
+		{"f_frsize larger than f_bsize", 65536, 4096, 1000, 65536 * 1000},
+		{"no f_frsize", 0, 4096, 1000, 4096 * 1000},
+		{"no f_bsize", 4096, 0, 1000, 4096 * 1000},
+		{"a full filesystem", 4096, 131072, 0, 0},
+		{"the largest product that fits", 4096, 4096, 1<<52 - 1, math.MaxUint64 - 4095},
+		{"one block past it", 4096, 4096, 1 << 52, math.MaxUint64},
+		{"every block count there is", 4096, 4096, math.MaxUint64, math.MaxUint64},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := syscall.Statfs_t{Bavail: c.bavail}
+			st.Frsize, st.Bsize = int64(c.frsize), int64(c.bsize)
+			got, err := fromStatfs(st)
+			if err != nil || got != c.want {
+				t.Errorf("fromStatfs = (%d, %v), want (%d, nil)", got, err, c.want)
+			}
+		})
+	}
+}
+
+// A negative f_frsize is not "not set": it is an answer with no meaning, and guessing at
+// f_bsize instead would be a figure nobody reported.
+func TestFromStatfs_RefusesANegativeFragmentSize(t *testing.T) {
+	st := syscall.Statfs_t{Bsize: 4096, Frsize: -1, Bavail: 1000}
+	if got, err := fromStatfs(st); !errors.Is(err, errNoBlockSize) || got != 0 {
+		t.Errorf("fromStatfs = (%d, %v), want the no-block-size refusal", got, err)
 	}
 }
