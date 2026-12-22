@@ -273,6 +273,7 @@ func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 		// and a mount that cannot be read, both still carry their own record.
 		rec := r.newRecord(KindMount, child)
 		r.addRecord(rec)
+		r.res.Mounts = append(r.res.Mounts, child)
 		if rec.Denied {
 			// A mount the walk FOUND is a checked path in its own right, so a
 			// checked path that exists and cannot be INSPECTED refuses the run

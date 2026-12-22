@@ -22,6 +22,7 @@ package engine
 // a root and a mount carry the emptiness rule.
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -40,7 +41,7 @@ const (
 	storageEmptied      = "it is empty and was not before"
 	storageUnidentified = "its storage could not be identified: "
 	storageUnlisted     = "it could not be listed: "
-	storageUncovered    = "holdfast does not read it: it is excluded, or the startup walk declined it"
+	storageUncovered    = "holdfast does not read it: it is excluded, or the startup walk could not read it or declined it"
 )
 
 // storagePoint is a library root, a mount beneath one, or where a mount appeared later.
@@ -61,11 +62,12 @@ type storageGuard struct {
 	// Set once, before the first question.
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
-	declined map[string]bool // the mounts and roots the walk met and did not cover
+	declined map[string]bool // what the walk met and did not cover
 
 	mu     sync.Mutex
 	points map[string]storagePoint // by cleaned path
 	away   map[string]string       // what has been reported, and why
+	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
 
 	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
 	// test cannot mount, so it substitutes one.
@@ -84,13 +86,10 @@ func (e *Engine) recordStorage(res startup.Result) {
 		g := &e.storage
 		g.walk, g.excluded = res.Storage, e.Cfg.DirectoryExcluded()
 		g.declined, g.points = map[string]bool{}, map[string]storagePoint{}
-		dirs := slices.Clone(e.Cfg.LibraryRoots)
-		for _, rec := range res.Records {
-			if rec.Kind == startup.KindMount {
-				dirs = append(dirs, rec.Path)
-			}
+		for _, dir := range res.Uncovered {
+			g.declined[dir] = true
 		}
-		for _, dir := range dirs {
+		for _, dir := range slices.Concat(e.Cfg.LibraryRoots, res.Mounts) {
 			dir = filepath.Clean(dir)
 			if was, covered := res.Storage.Directory(dir); covered {
 				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
@@ -108,9 +107,8 @@ func (e *Engine) storageGuard() *storageGuard {
 		g := &e.storage
 		g.excluded, g.points = e.Cfg.DirectoryExcluded(), map[string]storagePoint{}
 		for _, root := range e.Cfg.LibraryRoots {
-			was, _ := g.platform().Inspect(root)
-			empty, err := isEmptyDir(root)
-			g.points[filepath.Clean(root)] = storagePoint{was: was, hadEntries: err == nil && !empty}
+			was, empty, why := lookIn(g.platform(), root)
+			g.points[filepath.Clean(root)] = storagePoint{was: was, hadEntries: why == "" && !empty}
 		}
 	})
 	return &e.storage
@@ -139,9 +137,10 @@ func (g *storageGuard) update(dir string, change func(*storagePoint)) {
 	g.points[dir] = p
 }
 
-// sighted looks at the storage under a directory a pass has just listed, or a swap has just
-// written in, so that a mount which appeared there is known before it goes away again. It is
-// one stat for a directory whose storage has not changed.
+// sighted looks at the storage under a directory a pass has just listed, so that a mount which
+// appeared there is known before it goes away again. The pass lists every directory above it
+// too, so only dir itself is asked about: a stat and a statfs, and the mount table once more
+// when its inode is not one already known (isOther).
 func (g *storageGuard) sighted(log *slog.Logger, dir string) {
 	dir = filepath.Clean(dir)
 	host := g.platform()
@@ -151,8 +150,10 @@ func (g *storageGuard) sighted(log *slog.Logger, dir string) {
 	}
 	for d := dir; ; d = filepath.Dir(d) {
 		if p, ok := g.point(d); ok {
-			if d != dir && !g.isOther(host, dir, live, p.was) {
-				return
+			if d != dir {
+				if other, err := g.isOther(host, dir, live, p.was); err == nil && !other {
+					return
+				}
 			}
 			break
 		}
@@ -193,19 +194,25 @@ func (g *storageGuard) check(dir string) (at, why string) {
 	}
 	// Between the nearest point and dir, a directory on other storage is a mount that appeared.
 	// The topmost is the mount itself, so one mount is one point and one report.
+	// One that could not be told is no evidence now, and nothing to remember.
 	nearest, _ := g.point(chain[0])
+	unknownAt, unknown := "", ""
 	for d := dir; d != chain[0]; d = filepath.Dir(d) {
+		other := false
 		live, err := host.Inspect(d)
+		if err == nil {
+			other, err = g.isOther(host, d, live, nearest.was)
+		}
 		switch {
 		case notThere(err):
 		case err != nil:
-			return d, storageUnidentified + err.Error()
-		case g.isOther(host, d, live, nearest.was):
+			unknownAt, unknown = d, storageUnidentified+err.Error()
+		case other:
 			at = d
 		}
 	}
 	if at == "" {
-		return "", ""
+		return unknownAt, unknown
 	}
 	g.update(at, func(p *storagePoint) { p.changed = true })
 	return at, storageOther
@@ -213,45 +220,55 @@ func (g *storageGuard) check(dir string) (at, why string) {
 
 // isOther reports whether dir, beneath a point that was above, is on a mount of its own. A
 // mount of the SAME filesystem shows only as another inode, and so does a folder deleted and
-// made again; the mount table tells those two apart, and where it cannot be read the answer is
-// the one that keeps things.
-func (g *storageGuard) isOther(host startup.Platform, dir string, live, above startup.Info) bool {
+// made again; the mount table tells those two apart, and is asked once for each such folder.
+// Where it cannot be read there is no answer, which is an error.
+func (g *storageGuard) isOther(host startup.Platform, dir string, live, above startup.Info) (bool, error) {
 	if live.DevID != above.DevID || live.Region.FS != above.Region.FS {
-		return true
+		return true, nil
 	}
 	if g.walk == nil {
-		return false
+		return false, nil
 	}
 	if was, covered := g.walk.Directory(dir); covered && was == live {
-		return false
+		return false, nil
+	}
+	g.mu.Lock()
+	known := g.plain[dir] == live
+	g.mu.Unlock()
+	if known {
+		return false, nil
 	}
 	mounted, err := host.MountPoint(dir)
-	return mounted || err != nil
+	if err != nil || mounted {
+		return mounted, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.plain == nil {
+		g.plain = map[string]startup.Info{}
+	}
+	g.plain[dir] = live
+	return false, nil
 }
 
 // checkPoint is check for one point.
 func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 	p, _ := g.point(dir)
-	live, err := host.Inspect(dir)
+	live, empty, why := lookIn(host, dir)
 	switch {
-	case notThere(err):
-		return storageMissing
-	case err != nil:
-		return storageUnidentified + err.Error()
-	}
-	empty, err := isEmptyDir(dir)
-	switch {
+	case live == (startup.Info{}):
+		return why
 	case live != p.was:
 		// A start that held nothing was a bare mountpoint, and this is what it was waiting for.
 		// Other storage that lists something is another library.
-		if !p.hadEntries || (err == nil && !empty) {
+		if !p.hadEntries || (why == "" && !empty) {
 			g.update(dir, func(p *storagePoint) { p.changed = true })
 		}
 		return storageOther
 	case p.changed:
 		return storageChanged
-	case err != nil:
-		return storageUnlisted + err.Error()
+	case why != "":
+		return why
 	case !empty:
 		g.update(dir, func(p *storagePoint) { p.hadEntries = true })
 	case p.hadEntries:
@@ -260,11 +277,11 @@ func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 	return ""
 }
 
-// confirmGone reports whether a file under dir is gone from storage that is present. The caller has already
-// looked and not found it; gone looks again, between two checks of the storage. So a mount that
-// was away for the caller's look and is back by the first check is caught, and so is one that
-// goes away after that check and is still away at the second. One that goes away AND comes back
-// between the two checks is not: nothing here can see that.
+// confirmGone reports whether a file under dir is gone from storage that is present. The caller
+// has already looked and not found it; gone looks again, between two checks of the storage. So
+// a mount that was away for the caller's look and is back by the first check is caught, and so
+// is one that goes away after that check and is still away at the second. One that goes away
+// AND comes back between the two checks is not: nothing here can see that.
 func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() bool) bool {
 	present := func() bool {
 		at, why := g.check(dir)
@@ -335,17 +352,27 @@ func (g *storageGuard) beginPass(log *slog.Logger) {
 	}
 }
 
-// isEmptyDir reports whether dir lists nothing, reading one entry at most.
-func isEmptyDir(dir string) (bool, error) {
+// lookIn reports what dir is and whether it lists nothing, both of the one directory it opens:
+// by path, storage that comes back between the two questions would answer one each. Opening
+// comes first because it is what mounts an automount; a stat of an idle one describes only its
+// trigger. why is "" when both questions were answered. live is the zero value when dir could
+// not be identified; a directory that cannot be opened is still identified by its path.
+func lookIn(host startup.Platform, dir string) (live startup.Info, empty bool, why string) {
 	f, err := os.Open(dir)
-	if err != nil {
-		return false, err
+	switch {
+	case notThere(err):
+		return live, false, storageMissing
+	case err != nil:
+		live, _ = host.Inspect(dir)
+		return live, false, storageUnlisted + err.Error()
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.Readdirnames(1); err == io.EOF {
-		return true, nil
-	} else if err != nil {
-		return false, err
+	// The descriptor's own name in /proc leads to the open directory, whatever dir names by now.
+	if live, err = host.Inspect(fmt.Sprintf("/proc/self/fd/%d", f.Fd())); err != nil {
+		return startup.Info{}, false, storageUnidentified + err.Error()
 	}
-	return false, nil
+	if _, err = f.Readdirnames(1); err != nil && err != io.EOF {
+		return live, false, storageUnlisted + err.Error()
+	}
+	return live, err == io.EOF, ""
 }

@@ -407,7 +407,9 @@ func sameFile(a, b string) bool {
 func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retainedPath string, sourceBytes int64) error {
 	nowT := u.clock()
 	if u.storage != nil {
-		u.storage.sighted(u.Log, filepath.Dir(sourcePath))
+		// Remembers a mount that appeared here or above, which no pass may have listed; the next
+		// pass reports it.
+		_, _ = u.storage.check(filepath.Dir(sourcePath))
 	}
 	return u.Store.Retain(ctx, store.Retained{
 		SourcePath:         sourcePath,

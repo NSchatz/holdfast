@@ -184,10 +184,16 @@ holdfast-slices:
       - TestStorage_StorageThatComesBackIsEvidenceAgain
       - TestStorage_AnOrdinaryDeletionIsStillADeletion
       - TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty
+      - TestStorage_ARootFilledSinceTheStartAndEmptiedIsNewlyEmpty
+      - TestStorage_AnIdleAutomountIsTheStorageItMounts
+      - TestStorage_StorageThatReturnsDuringTheLookIsStillItself
+      - TestStorage_StorageThatCannotBeOpenedOverABareStartIsRemembered
+      - TestStorage_AMountWithoutARecordOfItsOwnIsNoOrdinaryFolder
       - TestStorage_APathWhereStorageChangedProvesNothingAgain
       - TestStorage_AMountOnlyASwapHasSeenIsRemembered
       - TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway
       - TestStorage_AnExcludedMountIsLeftAlone
+      - TestStorage_ARunNarrowedToOneRootLeavesTheOthersAlone
       - TestStorage_AMountTheWalkDeclinedIsLeftAlone
       - TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord
       - TestStorage_AFolderMadeAgainIsAnOrdinaryFolder

@@ -228,6 +228,14 @@ type Result struct {
 	// is what the walk SAW, never a licence to conclude anything about a
 	// directory nobody listed.
 	Entries map[string][]Entry
+	// Mounts is every mount the walk met beneath a root, by the path it met it at. Records has
+	// one line per resolved path, so a mount reached twice, or one that is also a root or the
+	// state directory, has no record under its later paths.
+	Mounts []string
+	// Uncovered is every directory the walk met and did not cover, whatever the reason: it could
+	// not be inspected, resolved or listed, or it was excluded or declined. Nothing is known of
+	// what is there, so nothing may be concluded from it later.
+	Uncovered []string
 	// Storage is what this check established about the storage it covered, for whoever has
 	// to ask later whether a path is still on it. nil from RunScratchOnly, which walks
 	// nothing.
@@ -419,6 +427,12 @@ func (r *checkRun) run() {
 			continue // missing, or not inspectable: already a cause, and nothing to walk
 		}
 		r.walkRoot(root, *rootInfo[i])
+	}
+	// The walk gives a notice for every directory it leaves out, and so far only it has given any.
+	for _, n := range r.res.Notices {
+		if _, covered := r.covered[n.Path]; !covered {
+			r.res.Uncovered = append(r.res.Uncovered, n.Path)
+		}
 	}
 
 	// (4) Present-and-empty is a property of the walk, and needs no read of any

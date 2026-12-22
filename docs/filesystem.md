@@ -258,7 +258,7 @@ device, the filesystem and the directory's inode. It takes a missing file as del
 the same directory is still there, and draws no conclusion beneath a root or a mount that
 
 - is not there, or cannot be listed or identified;
-- is another directory than the walk saw; or
+- has another device, filesystem id or inode than the walk saw; or
 - is empty and was not before.
 
 Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
@@ -276,7 +276,8 @@ That is the case for
 
 - a root or mount that was **empty when holdfast started**, once other storage has been there;
 - a mount that **appeared over a folder** after the start;
-- **another library** in place of the first, or a mountpoint with a stray file of its own in it.
+- **another library** in place of the first, or a mountpoint with a stray file of its own in it,
+  where any of those three numbers differs.
 
 What else to know:
 
@@ -287,11 +288,25 @@ What else to know:
 - **A restart while the storage is away** makes the bare mountpoint the start, so files missing
   from it are taken as deleted. Mount the library before holdfast starts. A root that is missing
   refuses the start; an empty one is reported and does not.
-- **Excluded folders** are not looked at. The undo record of a missing original in one is kept,
-  and one `info` line says so.
+- **Folders holdfast does not read** are not looked at: excluded ones, and any the startup walk
+  met and could not inspect, could not list or declined. That holds for a mount that was broken
+  at the start, even once it is repaired, until a restart. The undo record of a missing original
+  in one is kept, and one `info` line says so.
+- **The three numbers can repeat.** FUSE and network filesystems choose their own, and a disk
+  attached under a device number that was in use before can answer with all three the same (XFS
+  does). Another library put in place of the first is then not noticed, and files missing from it
+  are taken as deleted. Restart holdfast when you change what is mounted at a path.
+- **An automount** that was idle when holdfast started may have been recorded by its trigger
+  rather than by what it mounts. It is then held until a restart that finds it mounted, so open
+  it before holdfast starts. One that goes idle later is not affected.
 - **Some mounts come back as another device**, or with another inode at their root: network and
   FUSE mounts, and a disk that is given another device number. They stay held until a restart.
-  That keeps rows and records for longer than needed and loses nothing.
+  That keeps rows and records for longer than needed and loses nothing. The same goes for a
+  filesystem whose inode numbers change while it stays mounted.
+- **Every root and mount is looked at first**, at the start of each pass, so one that has stopped
+  answering holds up the pass. `holdfast run --file` looks only at the root its file is under and
+  the mounts beneath that root.
+- **A mount that comes and goes between two passes**, with no swap on it, is never seen.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.
 - **A file that is a symbolic link** is judged by the folder the link is in. If the link leads to

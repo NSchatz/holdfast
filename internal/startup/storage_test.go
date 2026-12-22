@@ -3,6 +3,7 @@ package startup
 import (
 	"io/fs"
 	"reflect"
+	"syscall"
 	"testing"
 )
 
@@ -48,6 +49,30 @@ func TestStorage_RecordsEveryCoveredDirectoryAndWhatWasAccepted(t *testing.T) {
 	res.Storage.Accepted()[0].Path = "/changed"
 	if got := res.Storage.Accepted()[0].Path; got != "/srv/media" {
 		t.Errorf("a caller changed the snapshot: %s", got)
+	}
+}
+
+// Every mount and every directory left out is reported under the path it was met at, whether or
+// not it has a record: a later question about one must not take it for an ordinary folder.
+func TestStorage_ReportsEveryMountAndEveryDirectoryItDidNotCover(t *testing.T) {
+	f := newFS()
+	f.mkfile("/srv/media/tv/a.mkv")
+	f.mount("/srv/media/nas", "nfs4")
+	f.symlink("/srv/media/a-link", "/srv/media/nas") // met first, so nas itself has no record
+	f.mkdir("/srv/media/broken").failStat("/srv/media/broken", syscall.ENOTCONN)
+	f.mkdir("/srv/media/closed").failRead("/srv/media/closed", fs.ErrPermission)
+	f.mkdir("/elsewhere").symlink("/srv/media/out", "/elsewhere")
+	f.mkdir("/srv/media/skip")
+	c := storageCheck(f)
+	c.Excluded = func(dir string) bool { return dir == "/srv/media/skip" }
+	res := Run(c)
+
+	if want := []string{"/srv/media/a-link", "/srv/media/nas"}; !reflect.DeepEqual(res.Mounts, want) {
+		t.Errorf("mounts = %v, want %v", res.Mounts, want)
+	}
+	want := []string{"/srv/media/broken", "/srv/media/closed", "/srv/media/nas", "/srv/media/out", "/srv/media/skip"}
+	if !reflect.DeepEqual(res.Uncovered, want) {
+		t.Errorf("uncovered = %v, want %v", res.Uncovered, want)
 	}
 }
 

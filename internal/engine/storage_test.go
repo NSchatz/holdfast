@@ -44,12 +44,16 @@ type storageFixture struct {
 	now  time.Time
 	walk startup.Result
 
-	disks   map[string]string // the storage by path; the longest one holding a path answers
+	disks   map[string]string // the storage by path, "device|filesystem" where those differ; the longest one holding a path answers
+	idle    map[string]string // what a stat of an automount that is not mounted answers with; opening it mounts it
 	inodes  map[string]string // a directory's inode, where it is not the one it started with
 	sameAs  map[string]string // the directory a bind mount shows again
 	mounted map[string]bool   // what the mount table lists
 	inspect func(path string) error
-	table   error // why the mount table cannot be read
+	after   func(path string) // called when a path has been inspected, before the answer is used
+	table   error             // why the mount table cannot be read
+	asked   int               // how often the mount table was
+	only    []string          // the roots a run for one file narrows the check to
 }
 
 // newStorageFixture builds a library with n files directly under each of the root, the nested
@@ -91,11 +95,12 @@ func prepareStorageFixture(t *testing.T, n int, configure ...func(*storageFixtur
 		f.fill(t, d, n)
 	}
 	f.walk = startup.Run(startup.Check{
-		Roots:       []string{f.root},
-		StateDir:    t.TempDir(),
-		IsMediaFile: func(string) bool { return false },
-		Excluded:    f.eng.Cfg.DirectoryExcluded(),
-		Platform:    f,
+		Roots:        f.eng.Cfg.LibraryRoots,
+		ClassifyOnly: f.only,
+		StateDir:     t.TempDir(),
+		IsMediaFile:  func(string) bool { return false },
+		Excluded:     f.eng.Cfg.DirectoryExcluded(),
+		Platform:     f,
 	})
 	if !f.walk.Start {
 		t.Fatalf("the startup check refused the fixture: %+v", f.walk.Causes)
@@ -121,13 +126,18 @@ func (f *storageFixture) fill(t *testing.T, d string, n int) {
 }
 
 func (f *storageFixture) Inspect(path string) (startup.Info, error) {
+	opened := strings.HasPrefix(path, "/proc/self/fd/")
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return startup.Info{}, err
+	}
 	if f.inspect != nil {
 		if err := f.inspect(path); err != nil {
 			return startup.Info{}, err
 		}
 	}
-	if _, err := os.Stat(path); err != nil {
-		return startup.Info{}, err
+	if f.after != nil {
+		defer f.after(path)
 	}
 	if shown, ok := f.sameAs[path]; ok {
 		path = shown
@@ -139,10 +149,24 @@ func (f *storageFixture) Inspect(path string) (startup.Info, error) {
 			break
 		}
 	}
-	return startup.Info{IsDir: true, DevID: "dev-" + disk, Region: startup.Region{FS: disk, Node: path + f.inodes[path]}}, nil
+	if trigger, ok := f.idle[path]; ok && !opened {
+		disk = trigger
+	}
+	dev, fsys, two := strings.Cut(disk, "|")
+	if !two {
+		fsys = dev
+	}
+	return startup.Info{IsDir: true, DevID: dev, Region: startup.Region{FS: fsys, Node: path + f.inodes[path]}}, nil
 }
 
-func (f *storageFixture) MountPoint(path string) (bool, error) { return f.mounted[path], f.table }
+func (f *storageFixture) MountPoint(path string) (bool, error) {
+	f.asked++
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, err
+	}
+	return f.mounted[path], f.table
+}
 
 func fileIn(dir string, i int) string { return filepath.Join(dir, "f"+strconv.Itoa(i)+".dat") }
 
@@ -471,6 +495,144 @@ func TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty(t *testing.T) {
 	}
 }
 
+// A root that was empty at the start and has held files since has become empty.
+func TestStorage_ARootFilledSinceTheStartAndEmptiedIsNewlyEmpty(t *testing.T) {
+	f := newStorageFixture(t, 0)
+	f.fill(t, f.root, 3)
+	f.pass(t)
+	moveOut(t, f.root)
+	f.pass(t)
+	if got := f.rows(t, f.root); got != 3 {
+		t.Errorf("%d of 3 rows left after a root that had been filled listed nothing:\n%s", got, f.logs)
+	}
+}
+
+// An automount that is not mounted answers a stat with its trigger. That is not other storage:
+// looking inside mounts it, and what is deleted from it is deleted.
+func TestStorage_AnIdleAutomountIsTheStorageItMounts(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	f.idle = map[string]string{f.nas: "autofs-trigger"}
+	f.pass(t)
+	r := f.retain(t, f.nas, "film.dat")
+	mustRemove(t, fileIn(f.nas, 0))
+	mustRemove(t, r.RetainedPath)
+	f.pass(t)
+	if got := f.rows(t, f.nas); got != 2 || f.hasRecord(t, r) {
+		t.Errorf("%d rows left, undo record kept %v; want the 2 whose files are there and no record", got, f.hasRecord(t, r))
+	}
+	if strings.Contains(f.logs.String(), awayText) {
+		t.Errorf("an idle automount was reported as storage that went away:\n%s", f.logs)
+	}
+}
+
+// Storage that returns while it is being looked at is not taken for another library: its
+// identity and its listing are of one directory.
+func TestStorage_StorageThatReturnsDuringTheLookIsStillItself(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	real := filepath.Join(t.TempDir(), "nas")
+	if err := os.Rename(f.nas, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.nas, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.disks[f.nas] = diskBare
+	f.pass(t)
+	f.after = func(path string) {
+		if path != f.nas {
+			return
+		}
+		f.after = nil
+		mustRemove(t, f.nas)
+		if err := os.Rename(real, f.nas); err != nil {
+			t.Fatal(err)
+		}
+		f.disks[f.nas] = diskNAS
+	}
+	f.pass(t)
+	mustRemove(t, fileIn(f.nas, 0))
+	f.pass(t)
+	if got := f.rows(t, f.nas); got != 2 {
+		t.Errorf("%d rows on the returned mount, want the 2 whose files are there:\n%s", got, f.logs)
+	}
+}
+
+// Storage that cannot even be opened, over a mountpoint that was bare at the start, has been
+// seen all the same.
+func TestStorage_StorageThatCannotBeOpenedOverABareStartIsRemembered(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: a mode-000 directory still opens")
+	}
+	f := newStorageFixture(t, 0)
+	f.disks[f.root] = diskNAS
+	if err := os.Chmod(f.root, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.eng.storageGuard().beginPass(f.eng.Log)
+	if err := os.Chmod(f.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.disks[f.root] = diskRoot
+	if _, why := f.eng.storage.check(f.root); why != storageChanged {
+		t.Errorf("the bare mountpoint is judged %q once other storage has been there, want %q", why, storageChanged)
+	}
+}
+
+// A mount the startup walk met is no ordinary folder when it goes away, though the check has no
+// record under its path.
+func TestStorage_AMountWithoutARecordOfItsOwnIsNoOrdinaryFolder(t *testing.T) {
+	beside := func(t *testing.T, f *storageFixture, name string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(f.root), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(filepath.Dir(f.root), name)
+	}
+	link := func(t *testing.T, target, at string) {
+		t.Helper()
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f *storageFixture, c *config.Config)
+	}{
+		{"broken at the start", func(_ *testing.T, f *storageFixture, _ *config.Config) { f.inspect = staleAt(f.nas) }},
+		{"reached first through a link in another root", func(t *testing.T, f *storageFixture, c *config.Config) {
+			first := beside(t, f, "first")
+			if err := os.Mkdir(first, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link(t, f.nas, filepath.Join(first, "link"))
+			c.LibraryRoots = []string{first, f.root}
+		}},
+		{"recorded as a library root", func(t *testing.T, f *storageFixture, c *config.Config) {
+			alias := beside(t, f, "alias")
+			link(t, f.nas, alias)
+			c.LibraryRoots = []string{f.root, alias}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newStorageFixture(t, 3, func(f *storageFixture, cfg *config.Config) { c.setup(t, f, cfg) })
+			for _, rec := range f.walk.Records {
+				if rec.Kind == startup.KindMount && rec.Path == f.nas {
+					t.Fatal("the fixture's mount has a record of its own")
+				}
+			}
+			r := f.retain(t, f.nas, "film.dat")
+			f.inspect = nil
+			f.unmount(t, f.nas)
+			f.disks[f.nas], f.mounted[f.nas] = diskRoot, false
+			f.pass(t)
+			if got := f.rows(t, f.nas); got != 3 || !f.hasRecord(t, r) {
+				t.Errorf("%d of 3 rows left, undo record kept %v; want all of them and the record:\n%s", got, f.hasRecord(t, r), f.logs)
+			}
+		})
+	}
+}
+
 // Two storages at one path in one process: which of them a missing file was on is unknown, so
 // nothing is concluded there again, whatever is there now.
 func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
@@ -521,7 +683,13 @@ func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
 	late := []struct {
 		name string
 		disk string // of the mount that appears over the ordinary folder
-	}{{"a mount over a folder", "disk-late"}, {"a mount of the same filesystem over a folder", diskRoot}}
+		seen bool   // whether the mount table lists it
+	}{
+		{"a mount over a folder", "disk-late", true},
+		{"a mount of the same filesystem over a folder", diskRoot, true},
+		{"only the device is another", "disk-late|" + diskRoot, false},
+		{"only the filesystem is another", diskRoot + "|disk-late", false},
+	}
 	for _, c := range late {
 		t.Run(c.name, func(t *testing.T) {
 			f := newStorageFixture(t, 0)
@@ -530,7 +698,7 @@ func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.rewalk(t)
-			f.disks[f.dir], f.inodes[f.dir], f.mounted[f.dir] = c.disk, "-mounted", true
+			f.disks[f.dir], f.inodes[f.dir], f.mounted[f.dir] = c.disk, "-mounted", c.seen
 			f.fill(t, f.dir, 3)
 			// The record was there from the start, so no swap says anything about the mount:
 			// only the pass that lists it does.
@@ -556,21 +724,25 @@ func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
 // A mount that appears where the walk never listed is seen by the swap that retains an original
 // there, and is one point however deep the swap was.
 func TestStorage_AMountOnlyASwapHasSeenIsRemembered(t *testing.T) {
-	f := newStorageFixture(t, 3)
-	made := filepath.Join(f.dir, "made-since")
-	r := f.retain(t, filepath.Join(made, "2020", "x"), "film.dat")
-	f.disks[made] = "disk-late"
-	f.open(t, r)
-	f.now = f.now.Add(2 * time.Hour)
-	f.unmount(t, made)
-	f.disks[made] = diskRoot
-	f.pass(t)
-	if !f.hasRecord(t, r) {
-		t.Error("the undo record of an original on a mount that appeared after the start was dropped when that mount went away")
-	}
-	// Asked last: the question itself would have remembered the mount while it was there.
-	if at, _ := f.eng.storage.check(filepath.Dir(r.SourcePath)); at != made {
-		t.Errorf("the mount is reported at %q, want where it is mounted, %s", at, made)
+	for _, disk := range []string{"disk-late", diskRoot} {
+		t.Run(disk, func(t *testing.T) {
+			f := newStorageFixture(t, 3)
+			made := filepath.Join(f.dir, "made-since")
+			r := f.retain(t, filepath.Join(made, "2020", "x"), "film.dat")
+			f.disks[made], f.inodes[made], f.mounted[made] = disk, "-mounted", true
+			f.open(t, r)
+			f.now = f.now.Add(2 * time.Hour)
+			f.unmount(t, made)
+			f.disks[made], f.inodes[made], f.mounted[made] = diskRoot, "", false
+			f.pass(t)
+			if !f.hasRecord(t, r) {
+				t.Error("the undo record of an original on a mount that appeared after the start was dropped when that mount went away")
+			}
+			// Asked last: the question itself would have remembered the mount while it was there.
+			if at, _ := f.eng.storage.check(filepath.Dir(r.SourcePath)); at != made {
+				t.Errorf("the mount is reported at %q, want where it is mounted, %s", at, made)
+			}
+		})
 	}
 }
 
@@ -619,6 +791,24 @@ func TestStorage_AnExcludedMountIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A run for one file checks only the root it is under, so another root that has stopped
+// answering does not hold it up.
+func TestStorage_ARunNarrowedToOneRootLeavesTheOthersAlone(t *testing.T) {
+	other := filepath.Join(t.TempDir(), "other")
+	mustWrite(t, filepath.Join(other, "film.dat"))
+	f := newStorageFixture(t, 1, func(f *storageFixture, c *config.Config) {
+		c.LibraryRoots = []string{f.root, other}
+		f.only = []string{f.root}
+	})
+	f.inspect = func(p string) error {
+		if p == other || strings.HasPrefix(p, other+"/") {
+			t.Errorf("the pass asked the host about %s, under a root this run did not check", p)
+		}
+		return nil
+	}
+	f.pass(t)
+}
+
 // A mount the walk declined for another reason, here a second view of a folder it had already
 // listed, was never the library's storage: no change in it is news.
 func TestStorage_AMountTheWalkDeclinedIsLeftAlone(t *testing.T) {
@@ -651,22 +841,28 @@ func TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord(t *te
 }
 
 // A folder deleted and made again is another inode of the same storage. The mount table is what
-// tells it from a mount, so without one nothing is concluded.
+// tells it from a mount, so nothing is concluded until that has been read, and it is asked once.
 func TestStorage_AFolderMadeAgainIsAnOrdinaryFolder(t *testing.T) {
-	for _, table := range []error{nil, startup.ErrMountInfoUnavailable} {
-		t.Run("mount table error "+strconv.FormatBool(table != nil), func(t *testing.T) {
-			f := newStorageFixture(t, 3)
-			moveOut(t, f.dir)
-			f.inodes[f.dir], f.table = "-again", table
-			f.pass(t)
-			want := 0
-			if table != nil {
-				want = 3
-			}
-			if got := f.rows(t, f.dir); got != want {
-				t.Errorf("%d rows for the files that were in the folder, want %d:\n%s", got, want, f.logs)
-			}
-		})
+	f := newStorageFixture(t, 3)
+	back := moveOut(t, f.dir)
+	f.inodes[f.dir], f.table = "-again", startup.ErrMountInfoUnavailable
+	f.pass(t)
+	if got := f.rows(t, f.dir); got != 3 {
+		t.Errorf("%d of 3 rows left while the mount table could not be read:\n%s", got, f.logs)
+	}
+
+	f.table, f.asked = nil, 0
+	back()
+	for range 3 {
+		f.pass(t)
+	}
+	if f.asked != 1 {
+		t.Errorf("the mount table was asked %d times about one folder over three passes, want 1", f.asked)
+	}
+	moveOut(t, f.dir)
+	f.pass(t)
+	if got := f.rows(t, f.dir); got != 0 {
+		t.Errorf("%d rows left for files deleted with their folder, want 0:\n%s", got, f.logs)
 	}
 }
 
