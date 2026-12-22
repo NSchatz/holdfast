@@ -150,7 +150,7 @@ written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
-(`applied-despite-error`) gets its record like any other. Three things still leave an original in
+(`applied-despite-error`) gets its record like any other. Four things still leave an original in
 `.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
@@ -158,7 +158,10 @@ that has happened, and a rename that reported an error but is seen to have taken
   original` names the file;
 - a swap nobody can vouch for (`indeterminate`). A record would release the original when its
   window closes, and it may be the last copy. The log names the link, and so does
-  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove.
+  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove;
+- another program that replaces or removes the file in the instant before its swap. holdfast then
+  swaps nothing, and keeps its link to the earlier file because it may be the last copy. The log
+  line `the link to that original is kept` names it.
 
 ## When the window closes
 
@@ -177,6 +180,18 @@ release removes its name and returns **zero**, and says zero. (The same manual p
 notes the space is also held while any process still has the file open, which nothing
 can observe from here - so a returned figure is what became available, at best,
 immediately.)
+
+**A release and a swap can want the same original.** An interrupted run can leave a source whose
+undo link is still there, with a record whose window closes later. A job that then swaps that file
+uses the link again. If that window has closed, or closes within ten minutes, the record gets a new
+one just before the rename. A record that knows the file by another name, through a link to its
+folder, always gets a full one, because it goes on holding the same link. The release claims a record in the ledger just before it removes the
+file. Whichever is first wins, also between two processes on one ledger: the release leaves a record
+that was given a new window, and the job skips a file whose original is being released
+(`undo-retention-failed`) until the next scan. It skips it too while a record that may name the same
+link lies in a folder that cannot be looked at. `holdfast restore` holds a release back in the same
+way, for ten minutes. A claim left by a process that died is finished by the first pass ten minutes
+later. Until then the record still leads to the original, and is listed as `being released`.
 
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A

@@ -207,7 +207,15 @@ holdfast-slices:
       - TestUndoLeftover_IsRemovedBeforeASwapThatRecordsNothing
       - TestUndoLeftover_NothingIsSwappedWhereItCannotBeRemoved
       - TestUndoLeftover_ADryRunLeavesIt
-      - TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames
+      - TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy
+      - TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink
+      - TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal
+      - TestUndoTwoNames_ALinkRecordedUnderTheOtherNameIsNoLeftover
+      - TestUndoTwoNames_ACopysRecordIsNotThisLinks
+      - TestUndoTwoNames_CaseAloneIsOneLinkOnlyForOneFile
+      - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
+      - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
+      - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
@@ -215,6 +223,20 @@ holdfast-slices:
       - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
       - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
       - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
+      - TestReleaseClaim_ASweepLeavesAnOriginalAJobTookAgain
+      - TestReleaseClaim_AJobLeavesAnOriginalASweepHasClaimed
+      - TestReleaseClaim_ADeadSweepsClaimIsFinished
+      - TestReleaseClaim_IsGivenBackWhereTheFileStays
+      - TestReleaseClaim_NothingHappensWithoutTheLedger
+      - TestReleaseClaim_AReleaseThatFinishedInBetweenLeavesALink
+      - TestReleaseClaim_ARecordUnderTheOtherNameIsSettledToo
+      - TestReleaseClaim_AWindowIsRenewedOnlyOnceItCloses
+      - TestReleaseClaim_ARestoreWinsOverAnExpiry
+      - TestReleaseClaim_IsShownAsBeingReleased
+      - TestReleaseClaim_ARecordUnderTheOtherNameOutlastsTheSwap
+      - TestReleaseClaim_AnUnreadableLinkIsNotAReplacedSource
+      - TestReleaseClaim_AnEarlierOriginalAtTheNameIsSaid
+      - TestReleaseClaim_AnotherFileAtTheNameIsNoOriginal
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename
@@ -249,6 +271,11 @@ holdfast-slices:
       - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
       - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
+      - TestStorage_AHealthSweepIsToldWhereStorageWasAway
+      - TestStorage_AFolderARunDoesNotReadIsNotAwayForTheHealthSweep
+      - TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway
+      - TestStorage_AHealthSweepKnowsWhatItDidNotRead
+      - TestStorage_AHealthSweepDoesNotReportWhatSystemsMake
       - TestStorage_AReplacedFileGivesUpItsOldRow
       - TestStorage_AStartOverABareMountpointKeepsRowsAndRecords
       - TestStorage_APlainDeletionThatLeavesAnEmptyFolderEndsByItself

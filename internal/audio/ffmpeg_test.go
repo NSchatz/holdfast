@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 )
@@ -339,5 +341,34 @@ func TestAudioReports_AnUnwrittenChannelIsNotRecorded(t *testing.T) {
 	nilRep.Close()
 	if nilRep.Collect() != nil || nilRep.ExtraFiles(nil) != nil {
 		t.Error("a nil Reports hands something over")
+	}
+}
+
+// TestReports_AHeldChannelDoesNotHoldCollect: a process the encoder left behind keeps the write end
+// open. Collect returns what had arrived instead of waiting for that process.
+func TestReports_AHeldChannelDoesNotHoldCollect(t *testing.T) {
+	rep, err := OpenReports(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rep.Close()
+	held, err := syscall.Dup(int(rep.w[0].Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(held) }()
+	if _, err := rep.w[0].WriteString("early"); err != nil {
+		t.Fatal(err)
+	}
+	rep.Started()
+	got := make(chan [][]byte, 1)
+	go func() { got <- rep.Collect() }()
+	select {
+	case b := <-got:
+		if string(b[0]) != "early" {
+			t.Errorf("Collect returned %q, want what had arrived", b[0])
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Collect still waits for a channel another process holds")
 	}
 }

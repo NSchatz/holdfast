@@ -75,7 +75,8 @@ ffmpeg prints is a failed file even when it exits 0. A false positive costs a li
 A verdict is about one set of bytes. The fingerprint is taken again after the decode and, if it
 moved, the file is decoded once more; a file that changes under both attempts is `unreadable`,
 never `ok`. A file gone between the listing and the check is not recorded: there is nothing
-there to report on.
+there to report on. Neither is a file that is gone or fails while its storage is away: see
+[storage that goes away](#storage-away).
 
 No verdict is not a verdict. If ffmpeg cannot be started, or the daemon is stopping, nothing is
 recorded for that file, the sweep stays unfinished, and it resumes at the next attempt.
@@ -123,11 +124,92 @@ and its counts once finished) and one `health_checks` row per file it checked, k
 path, carrying the size and modification time it was checked against, the time, the result and
 the reason. A restart mid-sweep resumes the same sweep: a file already checked in it is skipped
 while its size and modification time still match, and decoded again if either moved. A sweep is
-finished only when the enumeration has been exhausted with every offered file checked.
+finished only when the enumeration has been exhausted with every offered file checked and no
+library storage was [away](#storage-away) while it ran.
 
 When a new sweep starts, the per-file checks of every sweep older than the newest finished one
 are dropped, so the ledger holds the sweep under way and the last finished one and does not grow
 with every interval. The sweep rows, with their counts, are kept.
+
+<a id="storage-away"></a>
+
+### Storage that goes away
+
+A mount that goes away leaves an empty mountpoint, so a sweep over it would find few files or
+none, finish, and stand as the library's health; the next one would then drop the last full
+results. So **a sweep does not finish while library storage is away.** Whether it is away is
+asked of the same guard that keeps ledger rows and undo records
+([what counts as away](../filesystem.md#storage-that-goes-away)), as each directory is listed and
+again for each file that is gone or fails.
+
+With part of the library away, the report shows both halves for what they are:
+
+- `last_completed`, and the metrics that describe it, stay the last sweep that saw everything.
+- `current` holds the sweep under way. It checks every file it can reach, so damage on the storage
+  that is present is listed there. A file it could not reach is in neither its counts nor its
+  problems: missing storage is not a damaged file.
+- `state` is `waiting` once only the missing part is left, and `waiting` names the path and why.
+
+While it waits it looks at the missing paths once a minute and does not walk the library. When the
+storage is back the same sweep reads the library again, decodes only what it has not checked, and
+finishes. Until then no new sweep starts, so the storage that is present is not swept a second time
+and the notification for this sweep is not sent. Merging old results for the missing part
+into a finished sweep was considered and not chosen: its counts would cover two dates.
+
+**Putting the storage back is not always enough.** Storage that comes back as another device, as
+network mounts and renumbered disks can, is not the storage of the start, and neither is a change
+that is meant, such as a mount added or emptied for good. The sweep then waits until holdfast is
+restarted, as the rows and records do; the log line and `waiting` say so.
+
+What it does not see:
+
+- **A restart** takes what is mounted then as the library. A sweep after a restart with a root or
+  mount still empty finishes over what is there, so mount the library before holdfast starts.
+- **A file that is a link** to storage outside the library roots is judged by the folder the link
+  is in. If that other storage goes away the link leads nowhere, and the file counts as gone.
+
+<a id="unread-folders"></a>
+
+### A folder that cannot be read
+
+A folder can fail to be looked at or listed on storage that is there: its permissions changed, or a
+disk or network error. The listing is tried once more, and then the sweep goes on without the
+folder and finishes, because waiting would hold up the rest of the library for one folder. Only a
+library root or a mount that cannot be looked at counts as storage that is away.
+
+- **The last results of the files in it are kept.** They are copied into the sweep that finishes,
+  each with the time it was really checked, so `last_completed` counts them and the next sweep
+  does not delete them. This lasts for as long as the folder is not read.
+- **The folder itself is reported as `unreadable`**, with the reason, and counts as one. It is the
+  topmost folder that is the cause: one that nobody may enter is one entry, however many folders
+  are in it. The reason says that results were kept only where some were.
+- **Folders that systems make by themselves are not reported**, unless there are earlier results in
+  them: those whose name begins with a dot, and the
+  [folders in this list](../filesystem.md#storage-that-goes-away), with all that is in them. Many are
+  for root alone, such as the `lost+found` of every ext4 disk, and would be a problem in every
+  sweep. Any other folder is reported whether or not it ever held a result.
+- **A notification says of a kept result** that this sweep did not read it, and when it was last
+  checked.
+
+**A folder or nested mount that could not be read when holdfast started** is not read by the sweeps
+of that run, not even once it is repaired. Its results are kept in the same way, and its reason
+asks for a restart, which is what has it read again.
+
+The copy is made 1000 results at a time, so the ledger is free for everything else in between. One
+that is interrupted, by a restart say, is dropped and made again when the sweep resumes, and the
+sweep before it is whole until then.
+
+A folder that was deleted, excluded or taken out of the roots is not kept, and neither is a second
+path to a folder that is read.
+
+### Less is kept than of the ledger's rows
+
+[The rows and undo records](../filesystem.md#storage-that-goes-away) of files missing from an empty
+folder may be kept where the results here are not: for the sweep, a file missing from an ordinary
+folder that lists, empty or not, is gone. A row that is kept too long costs nothing, and one that is
+dropped too soon can cost an encode or an original. A result kept too long is a wrong report:
+the problems of files somebody deleted on purpose would be listed for good, and the next sweep takes
+new results of every file that is there.
 
 Nothing in the encode pipeline reads either table. What a sweep records cannot hold a file back
 from an encode, license one or move a gate.
@@ -138,7 +220,7 @@ from an encode, license one or move a gate.
 
 - **`GET /api/health`**, behind the read token like every other read: the sweep's state (`off`,
   `idle`, `running`, `waiting` with the reason), the sweep under way and the last finished one,
-  each with its counts and up to 500 of the files it found corrupt or unreadable. Times are Unix
+  each with its counts and up to 500 of the files it found corrupt and the files and folders it could not read. Times are Unix
   seconds, and a time that does not exist is `null`. See
   [`docs/api-reference.md`](../api-reference.md#health).
 - **Metrics:** `holdfast_health_sweep_files_checked_total{result}` counts results as they are
@@ -147,4 +229,4 @@ from an encode, license one or move a gate.
   are absent until one has finished, because a library nobody has swept is not a library with no
   corrupt files.
 - **One notification per finished sweep that found a problem**, through `notify_url`, naming up
-  to ten files with their reasons and counting the rest. A clean sweep sends nothing.
+  to ten files and folders with their reasons and counting the rest. A clean sweep sends nothing.

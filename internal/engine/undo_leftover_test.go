@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,44 +102,177 @@ func TestUndoLeftover_ADryRunLeavesIt(t *testing.T) {
 	}
 }
 
-// A job that gives up its swap drops the link it took. Where it reused one a live record names,
-// and the source changed under it, that link is the last copy of an original still promised.
-func TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames(t *testing.T) {
+// A job that gives up its swap drops the link it took, while its source is still that very file.
+// Where the source was replaced the link may be the last copy, and the log then names it, unless a
+// live record already does.
+func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
+		change   func(r *undoRig, t *testing.T, src string)
 		recorded bool
 		unlisted bool
 		kept     bool
+		said     string
 	}{
-		{"recorded", true, false, true},
-		{"not recorded", false, false, false},
-		{"nobody can say", true, true, true},
+		{"source in place", nil, false, false, false, ""},
+		{"source in place, recorded", nil, true, false, true, ""},
+		{"source replaced", another, false, false, true, "the link to that original is kept"},
+		{"source replaced by one of its size and time", (*undoRig).twin, false, false, true, "the link to that original is kept"},
+		{"source gone", gone, false, false, true, "the link to that original is kept"},
+		{"source replaced, recorded", another, true, false, true, ""},
+		{"nobody can say", another, true, true, true, "could not establish whether an undo record names this link"},
+		{"the link cannot be looked at", closedArea, false, false, true, "cannot be looked at"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newUndoRig(t, nil, "tv")
 			src, link := r.leftover(t, retainedPathFor)
-			sum := sha256f(t, src)
+			sum, key := sha256f(t, src), probe.Fingerprint(src)
 			if tc.recorded {
 				if err := r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			r.eng.hookAfterRetain = func(string) error {
-				r.replace(t, src)
 				if tc.unlisted {
 					r.eng.Store = unlistedStore{r.ts}
 				}
-				return nil
+				if tc.change != nil {
+					tc.change(r, t, src)
+				}
+				if probe.Fingerprint(src) != key {
+					return nil // the look at the source before the swap ends the job
+				}
+				return errors.New("given up")
 			}
 			r.process(t, src)
+			_ = os.Chmod(filepath.Dir(link), 0o755)
 			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Failed {
 				t.Fatalf("the fixture's job is %s (found %v), want it given up", row.Status, ok)
 			}
 			if exists(link) != tc.kept || (tc.kept && sha256f(t, link) != sum) {
 				t.Errorf("link there = %v, want %v with the original's bytes", exists(link), tc.kept)
 			}
+			named := false
+			for _, l := range strings.Split(r.logs.String(), "\n") {
+				if strings.Contains(l, `"level":"WARN"`) && strings.Contains(l, link) {
+					named = true
+					if tc.said == "" || !strings.Contains(l, tc.said) {
+						t.Errorf("logged %s, want %q", l, tc.said)
+					}
+				}
+			}
+			if named != (tc.said != "") {
+				t.Errorf("a warning named the link = %v, want %v:\n%s", named, tc.said != "", r.logs)
+			}
 		})
 	}
+}
+
+func another(r *undoRig, t *testing.T, src string) { r.replace(t, src) }
+
+func gone(_ *undoRig, t *testing.T, src string) {
+	if err := os.Remove(src); err != nil {
+		t.Error(err)
+	}
+}
+
+// twin replaces src by other bytes that its fingerprint cannot tell from the first.
+func (r *undoRig) twin(t *testing.T, src string) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := probe.Fingerprint(src)
+	data[len(data)-1] ^= 0xff
+	if err := errors.Join(os.Remove(src), os.WriteFile(src, data, 0o600), os.Chtimes(src, fi.ModTime(), fi.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+	if probe.Fingerprint(src) != key {
+		t.Fatal("the fixture's second file has a fingerprint of its own")
+	}
+}
+
+func closedArea(_ *undoRig, t *testing.T, src string) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may look into any directory")
+	}
+	if err := os.Chmod(filepath.Join(filepath.Dir(src), UndoDirName), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two jobs can want the same leftover gone. The one that comes second has nothing to say about it.
+func TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	r.restart(t, windowOff)
+	key := probe.Fingerprint(src)
+	r.eng.Store = &askedStore{r.ts, func() { _ = os.Remove(link) }}
+	if err := r.eng.undo().removeLeftover(context.Background(), src, key); err != nil {
+		t.Errorf("removeLeftover = %v, want nothing in the way", err)
+	}
+}
+
+// The question to the ledger takes time, and the source can be replaced meanwhile. So the source is
+// looked at after it, right before the link would go, and the log says that the link stayed.
+func TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*config.Config)
+		status store.Status
+	}{{"an abandoned swap", nil, store.Failed}, {"a leftover, with the window off", windowOff, store.Pending}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUndoRig(t, tc.change, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+			sum, link := sha256f(t, src), retainedPathFor(src, probe.Fingerprint(src))
+			r.eng.hookAfterRetain = func(string) error { return errors.New("given up") }
+			if tc.change != nil {
+				r.eng.fsyncPath = func(string) error { // the encode is there, and the swap is next
+					if exists(link) {
+						return nil
+					}
+					return errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
+				}
+			}
+			next := ""
+			r.eng.Store = &askedStore{r.ts, func() {
+				if next == "" && exists(link) {
+					next = r.replace(t, src)
+				}
+			}}
+			r.process(t, src)
+			if next == "" {
+				t.Fatal("the ledger was not asked while the link was there")
+			}
+			if !exists(link) || sha256f(t, link) != sum {
+				t.Errorf("link there = %v; the last copy of the original is gone", exists(link))
+			}
+			if sha256f(t, src) != next {
+				t.Error("the new file was overwritten")
+			}
+			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != tc.status {
+				t.Errorf("row = %s (found %v), want %s", row.Status, ok, tc.status)
+			}
+			if !strings.Contains(r.logs.String(), "the link to that original is kept") || !strings.Contains(r.logs.String(), link) {
+				t.Errorf("the log does not name the kept link:\n%s", r.logs)
+			}
+		})
+	}
+}
+
+// askedStore calls asked each time the undo records are listed.
+type askedStore struct {
+	store.Store
+	asked func()
+}
+
+func (s *askedStore) ListRetained(ctx context.Context) ([]store.Retained, error) {
+	s.asked()
+	return s.Store.ListRetained(ctx)
 }
 
 // Two processes sweep the same ledger. The slow one has listed the expired records when the other
