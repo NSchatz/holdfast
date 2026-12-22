@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/fsclass"
@@ -669,7 +670,7 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			e.Log.Warn("FAIL ("+report+"; source confirmed untouched)", "file", f,
 				"cause", causeOrNone(cause), "storage", cls.String(), "case", dec.Case)
 		}
-		e.fail(ctx, f, key, GateSwap, out)
+		afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
 		return
 
 	case store.AppliedDespiteError:
@@ -717,6 +718,22 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 	}
 }
 
+// afterSwapBound is how long ONE ledger write that follows a swap may take. Each is one small
+// write, so it is only reached by a ledger that has stopped answering, and it is what keeps such
+// a ledger from holding a shutdown open.
+const afterSwapBound = 10 * time.Second
+
+// afterSwap makes one ledger write about a rename that has been attempted: under ctx's values
+// without its cancellation, since the file on disk may have changed whatever became of the job,
+// and under a bound of its own. Each write gets its own, so a slow one takes nothing from the
+// next, and nothing that reads the library belongs inside: storage that stalls for longer than
+// the bound would cost the record of a swap nobody interrupted.
+func afterSwap(ctx context.Context, write func(ctx context.Context)) {
+	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), afterSwapBound)
+	defer done()
+	write(ctx)
+}
+
 // recordIncident persists one of the two outcomes this phase adds and emits it, or -
 // when the job store cannot be written - reports everything the record would have
 // carried so an operator holds it anyway.
@@ -729,7 +746,9 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 func (e *Engine) recordIncident(ctx context.Context, in store.SwapIncident,
 	sourcePath, replacementPath string, srcRec, replRec probe.Attributes) {
 
-	if err := e.Store.RecordSwapIncident(ctx, in); err != nil {
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { err = e.Store.RecordSwapIncident(ctx, in) })
+	if err != nil {
 		e.Log.Error("COULD NOT PERSIST the outcome of a failed swap - both files are being kept and nothing was re-attempted",
 			"outcome", string(in.Outcome),
 			"source", sourcePath, "replacement", replacementPath,
