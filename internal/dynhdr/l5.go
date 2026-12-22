@@ -116,8 +116,9 @@ func CheckZeroL5(recs []L5Record, frames int) error {
 // to 0 (meaning no letterbox bars)", `dovi_tool --help` on the pinned 2.3.4) with mode 0
 // ("Parses the RPU, rewrites it untouched") for profile 8.1, and with mode 2 and the
 // enhancement layer discarded for a profile 7 source converted to 8.1 - the conversion
-// ConvertProfile7 runs, plus the one flag. `--edit-config` is never paired with them: any
-// edit config switches -m and -c off (src/main.rs lines 84-88 at 2.3.4, proposal P5 finding 4).
+// ConvertArgs names without a crop, plus the one flag. `--edit-config` is never paired with
+// them: any edit config switches -m and -c off (src/main.rs lines 84-88 at 2.3.4, proposal P5
+// finding 4).
 func ZeroL5Args(in Intent, out string) []string {
 	if in.Convert {
 		return []string{"-m", "2", "-c", "convert", "--discard", "-", "-o", out}
