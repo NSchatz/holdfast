@@ -80,11 +80,6 @@ func (c *Config) EffectiveQueueOrder() string {
 	return c.QueueOrder
 }
 
-// QueueOrderNeedsKey reports whether the resolved order has to read a per-candidate ordering
-// key. It is false for `path` alone, which is the whole of why that order costs no metadata
-// inspection and holds nothing per candidate.
-func (c *Config) QueueOrderNeedsKey() bool { return c.EffectiveQueueOrder() != QueueOrderPath }
-
 // renderQueueOrder is how a raw configured value is named back to the operator. A key
 // written with no value at all arrives as nil, and "" is what the operator wrote as far as
 // this key is concerned: nothing.

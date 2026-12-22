@@ -401,7 +401,7 @@ func hpRequireCapabilities(t *testing.T, cfgPath, ffmpegBin, ffprobeBin string) 
 	}
 	ctx := context.Background()
 	for _, r := range cfg.RootProfiles() {
-		if err := requireEncoder(ctx, cfg, ffmpegBin, ffprobeBin, r.Profile.Encoder, hwdevice.Assignment{}); err != nil {
+		if _, err := probeEncoder(ctx, cfg, ffmpegBin, ffprobeBin, r.Profile.Encoder, hwdevice.Assignment{}); err != nil {
 			t.Fatalf("%s: the shipped default encoder %q does not work with this ffmpeg, and "+
 				"HP-RUN encodes for real with it: %v", hpCouldNotRun, r.Profile.Encoder, err)
 		}

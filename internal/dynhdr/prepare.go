@@ -202,17 +202,14 @@ func ValidateHDR10Plus(data []byte, frames int) error {
 	return nil
 }
 
-// ConvertProfile7 writes src's video as a profile 8.1 raw HEVC stream at out: dovi_tool mode
-// 2 ("Converts the RPU to be profile 8.1 compatible. Removes luma/chroma mapping for profile 7
-// FEL."), never mode 5, with the enhancement layer discarded, in the README's own pipe
-// (https://github.com/quietvoid/dovi_tool/blob/2.3.4/README.md , read 2026-10-01). The stream
-// is a lossless rewrite of the base layer and the RPU; nothing is decoded.
-func ConvertProfile7(ctx context.Context, t Tools, src, out string) error {
-	return rewrite(ctx, t, Intent{DolbyVision: true, Convert: true}, src, out)
-}
-
 // rewrite writes src's video as the raw stream the intent's encode reads (ConvertArgs): a
 // profile 7 conversion, an L5 zeroing, or both.
+//
+// The conversion writes a profile 8.1 raw HEVC stream: dovi_tool mode 2 ("Converts the RPU to
+// be profile 8.1 compatible. Removes luma/chroma mapping for profile 7 FEL."), never mode 5,
+// with the enhancement layer discarded, in the README's own pipe
+// (https://github.com/quietvoid/dovi_tool/blob/2.3.4/README.md , read 2026-10-01). The stream
+// is a lossless rewrite of the base layer and the RPU; nothing is decoded.
 func rewrite(ctx context.Context, t Tools, in Intent, src, out string) error {
 	what := "converting the Dolby Vision profile 7 stream"
 	if in.ZeroL5 {

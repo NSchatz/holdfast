@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -408,7 +410,7 @@ func TestMatchSource_TheGrammarIsWhatTheDocumentationSays(t *testing.T) {
 	for _, p := range []string{"/srv/media/film.mkv", "/other/film.mkv", "/srv/x.mkv"} {
 		if _, err := MatchSource("/srv/[unclosed/*.mkv", p); err == nil {
 			t.Errorf("a malformed pattern matched %s without an error", p)
-		} else if !IsBadPattern(err) {
+		} else if !errors.Is(err, path.ErrBadPattern) {
 			t.Errorf("a malformed pattern gave %v, want a bad-pattern error", err)
 		}
 	}

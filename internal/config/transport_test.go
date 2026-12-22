@@ -29,8 +29,8 @@ const keyBlock = "PRIVATE" + " KEY"
 func TestSecretKeys_ServerTLSKeyIsSecretBearingAndRefusesALiteral(t *testing.T) {
 	const key = "server_tls_key"
 	const literal = "MC4CAQAwBQYDK2VwBCIEIE-LITERAL-KEY-MATERIAL-MUST-NEVER-BE-ECHOED"
-	if ServerTLSKeyKey != key || ServerTLSCertKey != "server_tls_cert" || WorkerTLSCAKey != "worker_tls_ca" {
-		t.Fatalf("the exported key names are %q %q %q", ServerTLSKeyKey, ServerTLSCertKey, WorkerTLSCAKey)
+	if ServerTLSKeyKey != key || ServerTLSCertKey != "server_tls_cert" || workerTLSCAKey != "worker_tls_ca" {
+		t.Fatalf("the key names are %q %q %q", ServerTLSKeyKey, ServerTLSCertKey, workerTLSCAKey)
 	}
 	listed := map[string]int{}
 	for _, k := range SecretBearingKeys {

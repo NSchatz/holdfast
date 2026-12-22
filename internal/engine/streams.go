@@ -252,10 +252,6 @@ func (p *StreamPlan) Dropped() []probe.Stream {
 	return append([]probe.Stream(nil), p.dropped...)
 }
 
-// SelectsEverything reports whether nothing was selected away - the state every
-// configuration that names none of the four keys is in.
-func (p *StreamPlan) SelectsEverything() bool { return p != nil && len(p.dropped) == 0 }
-
 // MapArgs is the ffmpeg stream-selection argv this plan produces.
 //
 // When nothing was selected away it is BYTE-IDENTICAL to the argv this repository has
