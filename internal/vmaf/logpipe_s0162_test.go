@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -73,6 +74,40 @@ type synthLog struct {
 	n     int64
 }
 
+// synthCycle is how many distinct sets of per-frame values a synthetic log cycles through.
+const synthCycle = 97
+
+// synthMetrics is the text of an entry after its frame number, for each value in the cycle.
+// It is formatted once: formatting 15 floats for every one of 200,000 frames, under the race
+// detector and a memory profile of every allocation, cost more than the decode being graded.
+var synthMetrics = sync.OnceValue(func() []string {
+	out := make([]string, synthCycle)
+	for i := range out {
+		f := float64(i) / synthCycle
+		out[i] = fmt.Sprintf(`,
+      "metrics": {
+        "psnr_y": %.6f,
+        "psnr_cb": %.6f,
+        "psnr_cr": %.6f,
+        "integer_adm2": %.6f,
+        "integer_adm_scale0": %.6f,
+        "integer_adm_scale1": %.16f,
+        "integer_adm_scale2": %.16f,
+        "integer_adm_scale3": %.16f,
+        "integer_motion2": %.6f,
+        "integer_motion": %.6f,
+        "integer_vif_scale0": %.6f,
+        "integer_vif_scale1": %.6f,
+        "integer_vif_scale2": %.6f,
+        "integer_vif_scale3": %.6f,
+        "vmaf": %.6f
+      }
+    }`, 20+f, 12+f, 11+f, 0.5+f/4, 0.6+f/4, 0.7+f/4, 0.8+f/4, 0.9+f/4,
+			f*5, f*5, 0.4+f/2, 0.5+f/2, 0.6+f/2, 0.7+f/2, 10+f)
+	}
+	return out
+})
+
 func newSynthLog(frames int, pooled pooledVals, pooledFirst bool) *synthLog {
 	return &synthLog{frames: frames, pooled: pooled, pooledFirst: pooledFirst}
 }
@@ -111,29 +146,9 @@ func (g *synthLog) fill() bool {
 		if g.i == 0 {
 			sep = ""
 		}
-		f := float64(g.i%97) / 97
-		fmt.Fprintf(&g.buf, `%s
-    {
-      "frameNum": %d,
-      "metrics": {
-        "psnr_y": %.6f,
-        "psnr_cb": %.6f,
-        "psnr_cr": %.6f,
-        "integer_adm2": %.6f,
-        "integer_adm_scale0": %.6f,
-        "integer_adm_scale1": %.16f,
-        "integer_adm_scale2": %.16f,
-        "integer_adm_scale3": %.16f,
-        "integer_motion2": %.6f,
-        "integer_motion": %.6f,
-        "integer_vif_scale0": %.6f,
-        "integer_vif_scale1": %.6f,
-        "integer_vif_scale2": %.6f,
-        "integer_vif_scale3": %.6f,
-        "vmaf": %.6f
-      }
-    }`, sep, g.i, 20+f, 12+f, 11+f, 0.5+f/4, 0.6+f/4, 0.7+f/4, 0.8+f/4, 0.9+f/4,
-			f*5, f*5, 0.4+f/2, 0.5+f/2, 0.6+f/2, 0.7+f/2, 10+f)
+		g.buf.WriteString(sep + "\n    {\n      \"frameNum\": ")
+		g.buf.Write(strconv.AppendInt(g.buf.AvailableBuffer(), int64(g.i), 10))
+		g.buf.WriteString(synthMetrics()[g.i%synthCycle])
 		g.i++
 	default:
 		return false
@@ -453,7 +468,11 @@ func TestS0162_AC3_PooledValuesAreReturnedBitIdentical(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := filepath.Join(t.TempDir(), "log.json")
 			writeSynthLog(t, payload, tc.frames, awkwardPooled, tc.pooledFirst)
-			res, err := Score(context.Background(), stubFfmpegCopyingLog(t, payload), r)
+			stub := stubFfmpegCopyingLog(t, payload)
+			// Side by side only from here: every stub is written before any case forks, since a
+			// fork that inherits a script still open for writing makes running it fail as busy.
+			t.Parallel()
+			res, err := Score(context.Background(), stub, r)
 			if err != nil {
 				t.Fatalf("Score: %v", err)
 			}

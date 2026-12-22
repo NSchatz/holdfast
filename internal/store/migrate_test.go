@@ -1594,6 +1594,9 @@ func TestMigrate_AnUndeclaredRowCountChangeRollsTheStepBackAndRefusesTheOpen(t *
 func TestMigrate_EveryShippedVersionMigratesCleanWithEveryRecordIntact(t *testing.T) {
 	for version := 0; version < schemaVersion(); version++ {
 		t.Run(fmt.Sprintf("from v%d", version), func(t *testing.T) {
+			// Each version is its own database file, and the test itself is not parallel, so no
+			// test that swaps the migrations slice runs beside these.
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "jobs.db")
 			atShippedVersion(t, path, version)
 
@@ -1652,6 +1655,7 @@ func TestMigrate_EveryShippedVersionMigratesCleanWithEveryRecordIntact(t *testin
 	}
 
 	t.Run("from a fresh database", func(t *testing.T) {
+		t.Parallel()
 		path := filepath.Join(t.TempDir(), "jobs.db")
 		s, err := Open(path)
 		if err != nil {

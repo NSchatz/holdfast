@@ -698,10 +698,14 @@ func TestWorkerFixture_AServerRestartWithLiveLeasesAdoptsOrAbandonsBeforeAnyGran
 		return lease, temp, strayTemp
 	}
 
+	// The two cases run side by side: each has its own library, ledger, port and processes.
+	// Each builds its lab first, so no wrapper script is being written while the other case
+	// forks (a fork that inherits the open script makes running it fail as busy).
 	t.Run("a heartbeat inside the grace continues the lease", func(t *testing.T) {
 		// A TTL no start-up on a loaded host outlasts: this case is about the grace being
 		// honoured, not about it running out.
 		l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 3600\n")
+		t.Parallel()
 		before := readAll(t, l.movie)
 		lease, temp, strayTemp := crash(t, l)
 
@@ -749,6 +753,7 @@ func TestWorkerFixture_AServerRestartWithLiveLeasesAdoptsOrAbandonsBeforeAnyGran
 
 	t.Run("heartbeats stop: the lease runs out and the file is offered again at a higher epoch", func(t *testing.T) {
 		l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 8\n")
+		t.Parallel()
 		before := readAll(t, l.movie)
 		lease, _, strayTemp := crash(t, l)
 

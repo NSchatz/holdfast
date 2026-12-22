@@ -8,13 +8,13 @@ import (
 	"go/ast"
 	"go/build"
 	"go/constant"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	gopath "path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -458,35 +458,23 @@ func TestCollect_OmitsOnlyTheUnreadableGauge(t *testing.T) {
 // (SkipRestoredOriginal = store.GuardRestoredOriginal): a reader that quietly kept only
 // the literals would drop it, see one token fewer than the package declares, and go on
 // passing. A vocabulary that can narrow in silence is not a closed vocabulary.
+//
+// Only this module is type-checked, and only its declarations: a token is a literal or a
+// constant of another package here, so nothing outside the module can supply one. A package
+// from outside is an empty stand-in, which leaves type errors behind it (ignored: this test
+// binary compiled the same files) and leaves any constant that DID need it with no value,
+// which is not a string and fails below by name. Checking the real ones means the SQLite
+// driver and net/http from source, half a minute that decides no token.
 func skipConstants(t *testing.T) map[string]string {
 	t.Helper()
 	root, err := corpus.RepoRoot(".")
 	if err != nil {
 		t.Fatalf("locate the repository root: %v", err)
 	}
-	dir := filepath.Join(root, "internal", "engine")
-
-	// The file set comes from go/build rather than from a directory listing, so the build
-	// constraints are applied: this package carries a _linux.go and an _other.go declaring
-	// the same helper, and parsing both would fail on a redeclaration that does not exist
-	// in any real build.
-	bp, err := build.ImportDir(dir, 0)
+	im := &moduleImporter{root: root, fset: token.NewFileSet(), pkgs: map[string]*types.Package{}}
+	pkg, err := im.Import(modulePath + "/internal/engine")
 	if err != nil {
-		t.Fatalf("read the engine package's file list: %v", err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, name := range bp.GoFiles {
-		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		files = append(files, f)
-	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("github.com/NSchatz/holdfast/internal/engine", fset, files, nil)
-	if err != nil {
-		t.Fatalf("type-check internal/engine: %v", err)
+		t.Fatalf("read internal/engine's declarations: %v", err)
 	}
 
 	out := map[string]string{}
@@ -505,6 +493,50 @@ func skipConstants(t *testing.T) map[string]string {
 		out[name] = constant.StringVal(c.Val())
 	}
 	return out
+}
+
+const modulePath = "github.com/NSchatz/holdfast"
+
+// moduleImporter type-checks this module's packages from source, declarations only, and
+// answers every other import with an empty package.
+type moduleImporter struct {
+	root string
+	fset *token.FileSet
+	pkgs map[string]*types.Package
+}
+
+func (im *moduleImporter) Import(path string) (*types.Package, error) {
+	if pkg := im.pkgs[path]; pkg != nil {
+		return pkg, nil
+	}
+	rel, ours := strings.CutPrefix(path, modulePath+"/")
+	if !ours {
+		pkg := types.NewPackage(path, gopath.Base(path))
+		pkg.MarkComplete()
+		im.pkgs[path] = pkg
+		return pkg, nil
+	}
+	dir := filepath.Join(im.root, filepath.FromSlash(rel))
+	// The file set comes from go/build rather than from a directory listing, so the build
+	// constraints are applied: the engine carries a _linux.go and an _other.go declaring
+	// the same helper, and parsing both would fail on a redeclaration that does not exist
+	// in any real build.
+	bp, err := build.ImportDir(dir, 0)
+	if err != nil {
+		return nil, err
+	}
+	var files []*ast.File
+	for _, name := range bp.GoFiles {
+		f, err := parser.ParseFile(im.fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: im, IgnoreFuncBodies: true, Error: func(error) {}}
+	pkg, _ := conf.Check(path, im.fset, files, nil)
+	im.pkgs[path] = pkg
+	return pkg, nil
 }
 
 var skipLabelRE = regexp.MustCompile(`holdfast_skips_total\{guard="([^"]*)"\}`)

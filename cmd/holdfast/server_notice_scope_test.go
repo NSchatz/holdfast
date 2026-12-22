@@ -446,7 +446,8 @@ func TestS0175_AC1_RunSaysNothingAboutAReadSurfaceItDoesNotOpen(t *testing.T) {
 	for _, token := range []string{"unset", "set"} {
 		for _, shape := range []string{"unbounded", "--limit", "--file"} {
 			t.Run(shape+", token "+token, func(t *testing.T) {
-				extra := "vmaf_enable: false\nserver_addr: \"" + noticeScopeBind + "\"\n"
+				t.Parallel() // each is its own library and its own process
+				extra := "vmaf_enable: false\npreset: ultrafast\nserver_addr: \"" + noticeScopeBind + "\"\n"
 				if token == "set" {
 					ref, _ := readTokenRef(t)
 					extra += "server_read_token: " + ref + "\n"

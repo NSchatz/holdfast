@@ -456,8 +456,10 @@ func fingerprintOf(t *testing.T, path string) string {
 // directory, so the second one knows what it knows because it read the ledger off
 // disk, not because this test told it.
 func TestRestore_SurvivesARestart(t *testing.T) {
+	// The two cases share nothing: each has its own library, state directory and processes.
 	t.Run("restore", func(t *testing.T) {
-		cfgPath, _, state, src := undoLibrary(t, 24, "")
+		t.Parallel()
+		cfgPath, _, state, src := undoLibrary(t, 24, "preset: ultrafast\n")
 		before := sha256File(t, src)
 
 		if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
@@ -488,7 +490,8 @@ func TestRestore_SurvivesARestart(t *testing.T) {
 	})
 
 	t.Run("release", func(t *testing.T) {
-		cfgPath, _, state, src := undoLibrary(t, 1, "")
+		t.Parallel()
+		cfgPath, _, state, src := undoLibrary(t, 1, "preset: ultrafast\n")
 		if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
 			t.Fatalf("the first process exited %d:\n%s", code, out)
 		}
