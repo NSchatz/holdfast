@@ -2128,7 +2128,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	final := v.target
 
 	// The earlier-original check again, now that the paths the swap would write to are known.
-	// held skips the file where a live undo record is in the way or the ledger cannot say, and
+	// held stops the job where a live undo record is in the way or the ledger cannot say, and
 	// removes working, this job's own file, first. A cancelled job is an interrupt, not an answer.
 	held := func(working string) (stop bool, err error) {
 		rec, err := e.recordInTheWay(ctx, f, key, f, final)
@@ -2142,12 +2142,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			return true, ctx.Err()
 		}
 		if err != nil {
-			e.Log.Warn("skip (the ledger could not say whether a live undo record is in the way of this swap - source "+
-				"untouched, asked again on the next scan)", "file", f, "target", final, "err", err)
-		} else {
-			e.Log.Info("skip (the undo window still holds an earlier original this swap would strand - source untouched)",
-				append(e.heldArgs(f, rec), "target", final)...)
+			// No verdict on the file, so none is recorded: the job goes back to the queue.
+			e.Log.Warn("the ledger could not say whether a live undo record is in the way of this swap, so nothing is "+
+				"swapped (source untouched, offered again on the next scan)", "file", f, "target", final, "err", err)
+			e.advance(ctx, f, key, store.Pending)
+			return true, nil
 		}
+		e.Log.Info("skip (the undo window still holds an earlier original this swap would strand - source untouched)",
+			append(e.heldArgs(f, rec), "target", final)...)
 		record(store.Skipped, "", e.because(SkipEarlierOriginalHeld, by, prof, ts, props))
 		return true, nil
 	}

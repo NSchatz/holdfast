@@ -185,7 +185,14 @@ holdfast-slices:
       - TestUndoLive_ASwapDoesNotPublishOverARecordsPath
       - TestUndoLive_ARecordThatAppearsDuringTheEncodeStopsTheSwap
       - TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord
+      - TestUndoLive_AWorkerNeverPublishesToAPathWhoseRecordIsBeingWritten
       - TestUndoLive_AnUnreadableLedgerSwapsNothing
+      # undo.go: a restore's own row outlasts every other row for the file.
+      - TestRestoreRow_OutlastsTheRowOfAHandCopy
+      - TestRestoreRow_IsThereBeforeTheFile
+      - TestRestoreRow_ReplacesEveryRowAScanWouldTakeBack
+      - TestRestoreRow_NothingMovesWhereItCannotBeWritten
+      - TestRestoreRow_IsTakenBackWhereTheRestoreFails
       - TestUndoLive_ARecordOfTheFileItselfIsNotInTheWay
       - TestUndoLive_ARecordOfTheFileItselfWaitsWhereNoneWouldReplaceIt
       - TestUndoLive_ASwapWhoseDoneRowWasLostSettlesByItself
