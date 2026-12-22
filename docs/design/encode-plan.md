@@ -219,8 +219,8 @@ outputs would pass every other gate.
 How it is read. The output's video is copied out (never decoded) into an Annex B byte stream by
 ffmpeg's `hevc_mp4toannexb`, and the NAL unit type of each picture's first slice in the base layer
 is read off it in Go (`playability.Checker.ReadGOP`), in decode order. The pictures are matched one
-to one with the output's packet listing, the same listing the playability gate's cold starts read
-([docs/design/swap.md](swap.md#playability)), so the keyframe flag of each packet meets the type of
+to one with the output's packet listing, the same listing the timing check and the playability gate's
+cold starts read ([docs/design/swap.md](swap.md#one-listing)), so the keyframe flag of each packet meets the type of
 its picture. The output is refused where any picture is RASL (`RASL_N`, `RASL_R`), or where a
 keyframe is anything but `IDR_W_RADL`, `IDR_N_LP` or a BLA picture: a CRA is the open-GOP keyframe,
 and a trailing picture is no keyframe at all. RADL pictures decode from their IDR and are allowed.
@@ -230,7 +230,7 @@ read off the file (a stream whose pictures do not match its packets one to one) 
 never a pass; a read that could not be run at all is the gate's one transient refusal.
 
 It costs one copy of the output's video, a read of the whole file, paid only by a job whose plan
-declares closed GOPs; the packet listing is shared with the playability gate. A plan that declares
+declares closed GOPs; the packet listing is shared with the timing check and the playability gate. A plan that declares
 open GOPs or says nothing is not checked: libx265's open GOP is a legitimate stream, and holding it
 to closed GOPs would refuse every encode of a root that never asked for them. The fixture is an
 output coded with open GOPs under a plan declaring closed ones, refused naming `closed-gop`, while

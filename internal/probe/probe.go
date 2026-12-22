@@ -8,6 +8,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -21,6 +22,11 @@ import (
 type Prober struct {
 	FFprobe string
 	FFmpeg  string
+
+	// listingPipe, when non-nil, stands between a packet listing's ffprobe and its readers. A
+	// test uses it to lose a read that a real pipe cannot be made to lose; it is nil everywhere
+	// else.
+	listingPipe func(io.Reader) io.Reader
 }
 
 // New returns a Prober using the given binaries, defaulting to PATH lookups.

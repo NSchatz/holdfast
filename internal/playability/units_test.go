@@ -114,8 +114,8 @@ func TestParseStream(t *testing.T) {
 	if !reflect.DeepEqual(s, want) {
 		t.Fatalf("parsed %+v, want %+v", s, want)
 	}
-	if s, _ := parseStream("stream|time_base=1/90000"); s == nil || s.TimeBase != (Rational{1, 90000}) || len(s.Packets) != 0 {
-		t.Fatalf("a stream with no packet: %+v", s)
+	if s, err := parseStream("stream|time_base=1/90000"); s != nil || !IsFailure(err) || !strings.Contains(err.Error(), "carries no video packet") {
+		t.Fatalf("a stream with no packet: %+v, %v", s, err)
 	}
 	for name, bad := range map[string]string{
 		"no stream":         "packet|pts=0|flags=K__",
@@ -126,8 +126,8 @@ func TestParseStream(t *testing.T) {
 		"no time base":      "stream|codec_type=video",
 		"a bad time base":   "stream|time_base=1/0",
 	} {
-		if _, err := parseStream(bad); err == nil {
-			t.Errorf("%s: parsed", name)
+		if s, err := parseStream(bad); s != nil || err == nil || IsFailure(err) {
+			t.Errorf("%s: %+v, %v, want an *Unrun and no stream", name, s, err)
 		}
 	}
 }

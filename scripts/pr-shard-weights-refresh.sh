@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds scripts/pr-shard-weights.tsv, the expected seconds per test scripts/pr-shard.sh deals
-# by, from the `go test -json` files a pr.yml run's test shards upload (artifacts pr-shard-json-<k>).
+# by, from the `go test -json` files a run's test shards upload (artifacts pr-shard-json-<k>): a
+# pr.yml run, or a ci.yml run, which alone times internal/engine's whole suite.
 # Every top-level test the run timed takes its measured seconds; a test the run did not time keeps
 # the weight it had, so a scoped run refreshes only its own packages. Commit the result in a PR.
 #
@@ -34,7 +35,7 @@ find "$dir" -type f -name '*.json' -print0 | xargs -0 -r cat |
   awk -F'\t' 'NR == FNR { seen[$1 FS $2] = 1; next } !(($1 FS $2) in seen)' "$tmp/new" - > "$tmp/kept"
 {
   echo "# Expected seconds per top-level test, for scripts/pr-shard.sh's dealing: <import path>\\t<TestName>\\t<seconds>."
-  echo "# Rebuild it from a green pr.yml run with scripts/pr-shard-weights-refresh.sh <run id>."
+  echo "# Rebuild it from a green ci.yml or pr.yml run with scripts/pr-shard-weights-refresh.sh <run id>."
   sort "$tmp/kept" "$tmp/new"
 } > "$tmp/out"
 mv "$tmp/out" "$weights"
