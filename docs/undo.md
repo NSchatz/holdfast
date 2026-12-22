@@ -315,10 +315,12 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 
 ## Originals with no record
 
-The record is written after the swap. A run killed in between, or a rename that reported an error
-and took effect all the same, can leave an original in `.holdfast-undo` that no record names. So
-can an undo link left behind when the window was turned off. Nothing restores or releases such a
-file. To find them:
+The record is written after the swap. A run killed in between, a ledger that could not be written
+or a swap whose outcome is unknown leaves an original in `.holdfast-undo` that no record names, and
+nothing restores or releases it. Earlier builds could leave one in two more ways: a rename that
+reported an error and took effect, and a leftover undo link once the window was turned off. A
+leftover that is still a second name of the file in place is no loss, and holdfast deals with it
+before it next swaps that file. To find them all:
 
 ```bash
 holdfast restore --config config.yaml --unrecorded
@@ -330,11 +332,21 @@ size, the path it came from, what is there now (nothing, holdfast's own output m
 another file, or the same file), and whether it is only a second name (hard link) that holds no
 space of its own.
 
-**Steps to put it back or remove it** are printed only for a file it is certain about. Stop
-holdfast before you use them, run the report again, and act on what it still lists. The moves
-never overwrite a file. An original you put back may be encoded again by the next scan, unless
-`exclude_paths` covers it. Where nothing is at the path it came from, no removal step is given:
-the original may be the only copy.
+**Steps** are printed only for a file it is certain about. Stop holdfast before you use them, run
+the report again, and act on what it still lists. Each step is one command for `sh` or `bash`. It
+looks again before it acts, never overwrites a file, and says so when it did nothing or stopped
+half way.
+
+- **To put it back**, the file that is there now is first moved aside, to a free name ending in
+  `.replaced`. The next scan may encode the original again, unless `exclude_paths` covers it.
+- **To remove it**, a command is given in two cases only: holdfast's own output from that very
+  original is in place (it asks first), or the file is a second name of the one in place.
+
+No removal is offered where nothing is at the path it came from: the original may be the only copy.
+Nor where another file is there, which is what a killed run leaves. The ledger then shows an
+interrupted job and not what that file is. It may be cut short, or somebody else's, and the
+original the only whole copy. Nor where two files of the report are names of the same data, since
+removing both could remove the original.
 
 **It says `cannot tell`**, and prints no steps, where
 
@@ -345,6 +357,9 @@ the original may be the only copy.
 - a job is at work on that path, or a swap there is waiting for `holdfast resolve`. A killed run
   looks like a job at work until holdfast has started again and begun a scan;
 - the file was put there, or changed in any way, less than an hour ago;
+- a live record holds another original for the same path;
+- a swap of it was settled with `holdfast resolve`, which does not say whether the original is still
+  needed;
 - a live record names a file with the same name in another place: the folder may have moved, see
   [`holdfast reroot`](reroot.md);
 - a record says the file was restored;
@@ -357,8 +372,9 @@ could not read, and a library root that is missing or holds no media, which is w
 is not mounted looks like. Storage missing further down is not noticed.
 
 It exits 0 when it could look, whatever it found, and 1 when the ledger or a library root could
-not be read. If two holdfast installs work on one library, each knows only its own records, so run
-it for both and remove nothing the other one lists as retained.
+not be read. If two holdfast installs work on one library, each knows only its own records, and what
+one holds looks unrecorded to the other. Run it for both, and remove nothing the other one lists as
+retained.
 
 ## After a restore
 

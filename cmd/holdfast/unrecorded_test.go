@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,12 @@ func strandedOriginal(t *testing.T) (cfgPath, lib, state, src string, r store.Re
 	}
 	st = openStore(t, state)
 	r = onlyRetention(t, st)
-	if err := st.DropRetained(context.Background(), r.SourcePath); err != nil {
+	db, err := sql.Open("sqlite", filepath.Join(state, "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`DELETE FROM retained_originals`); err != nil {
 		t.Fatal(err)
 	}
 	unrecordedNow = func() time.Time { return time.Now().Add(2 * engine.UnrecordedSettle) }
@@ -41,11 +48,13 @@ func steps(out string) []string {
 	return cmds
 }
 
-func sh(t *testing.T, cmd string) {
+// shell runs one printed line with stdin as its input, and returns what it said.
+func shell(t *testing.T, line, stdin string, env ...string) (ok bool, out string) {
 	t.Helper()
-	if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", cmd, err, out)
-	}
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Stdin, cmd.Env = strings.NewReader(stdin), append(os.Environ(), env...)
+	b, err := cmd.CombinedOutput()
+	return err == nil, string(b)
 }
 
 func TestRestoreUnrecorded_ReportsAStrandedOriginalWithStepsThatWork(t *testing.T) {
@@ -60,19 +69,18 @@ func TestRestoreUnrecorded_ReportsAStrandedOriginalWithStepsThatWork(t *testing.
 	if rows, err := st.ListRetained(context.Background()); err != nil || len(rows) != 0 {
 		t.Errorf("the report wrote a record: %+v, %v", rows, err)
 	}
-	for _, want := range []string{r.RetainedPath, "came from: " + src, "holdfast's own output", "stop holdfast"} {
+	size := "which hold " + strconv.FormatInt(r.SourceBytes, 10) + " byte(s)"
+	for _, want := range []string{r.RetainedPath, "came from: " + src, "holdfast's own output", "stop holdfast", "second holdfast", size} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report does not say %q:\n%s", want, out)
 		}
 	}
 	cmds := steps(out)
-	if len(cmds) != 3 || !strings.HasPrefix(cmds[2], "rm -- ") {
-		t.Fatalf("got steps %q, want two moves and a removal", cmds)
+	if len(cmds) != 2 {
+		t.Fatalf("got steps %q, want one to put it back and one to remove it", cmds)
 	}
-	sh(t, cmds[0])
-	sh(t, cmds[1])
-	if sha256File(t, src) != original {
-		t.Error("the steps did not put the original back")
+	if ok, said := shell(t, cmds[0], ""); !ok || !strings.Contains(said, "put back: "+src) || sha256File(t, src) != original {
+		t.Errorf("the step did not put the original back: %s", said)
 	}
 }
 
@@ -102,54 +110,296 @@ func TestRestoreUnrecorded_PrintsNoStepsForWhatItCannotTell(t *testing.T) {
 	}
 }
 
-func TestRestoreUnrecorded_GivesNoRemovalStepsForWhatMayBeTheOnlyCopy(t *testing.T) {
-	cfgPath, _, _, src, r, _ := strandedOriginal(t)
-	if err := os.Remove(src); err != nil {
-		t.Fatal(err)
-	}
-	_, out, _ := cli(t, "restore", "--config", cfgPath, "--unrecorded")
-	if got := steps(out); len(got) != 1 || strings.Contains(out, "rm -- ") || !strings.Contains(out, "only copy") {
-		t.Errorf("got steps %q, want the one move:\n%s", got, out)
-	}
-	sh(t, steps(out)[0])
-	if !fileExists(src) || fileExists(r.RetainedPath) {
-		t.Error("the step did not put the original back")
+// stepsFixture is one original and what is at the path it came from, under names a shell would
+// trip over, as the report describes them.
+type stepsFixture struct {
+	t    *testing.T
+	u    engine.UnrecordedOriginal
+	cmds []string
+	text string
+}
+
+func (f *stepsFixture) write(p, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
 	}
 }
 
-// The second name goes only while the file in place is still the same one.
-func TestRestoreUnrecorded_RemovesASecondNameOnlyWhileItIsOne(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "it's here")
-	from, kept := filepath.Join(dir, "film.mkv"), filepath.Join(dir, "kept")
-	var b strings.Builder
-	writeSteps(&b, engine.UnrecordedOriginal{Path: kept, From: from, At: engine.AtSame, Links: 2})
-	cmds := steps(b.String())
-	if len(cmds) != 1 {
-		t.Fatalf("got steps %q, want one", cmds)
+func (f *stepsFixture) want(p, body string) {
+	f.t.Helper()
+	if b, err := os.ReadFile(p); err != nil || string(b) != body {
+		f.t.Errorf("%s holds %q (%v), want %q", p, b, err, body)
 	}
-	write := func(p string) {
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+}
+
+// report renders the steps for the fixture as it is now.
+func (f *stepsFixture) report() {
+	var b strings.Builder
+	writeSteps(&b, f.u)
+	f.text = b.String()
+	f.cmds = steps(f.text)
+}
+
+func newStepsFixture(t *testing.T, at engine.AtSource, container bool) *stepsFixture {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), `it's "$HOME" & $(touch x) %s \n`)
+	area := filepath.Join(dir, engine.UndoDirName)
+	if err := os.MkdirAll(area, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &stepsFixture{t: t, u: engine.UnrecordedOriginal{At: at, Links: 1,
+		Path: filepath.Join(area, "-it's `kept`"), From: filepath.Join(dir, "it's a film; (2001).avi")}}
+	f.write(f.u.Path, "original")
+	switch at {
+	case engine.AtOutput:
+		f.u.Output = f.u.From
+		if container {
+			f.u.Output = strings.TrimSuffix(f.u.From, ".avi") + ".mkv"
+		}
+		f.write(f.u.Output, "encode")
+	case engine.AtOther:
+		f.write(f.u.From, "encode")
+	case engine.AtSame:
+		f.u.Links = 2
+		if err := os.Link(f.u.Path, f.u.From); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	f.report()
+	return f
+}
+
+// stepShapes is every state in which there is something to put back.
+var stepShapes = map[string]struct {
+	at        engine.AtSource
+	container bool
+}{
+	"nothing":                   {engine.AtNothing, false},
+	"another file":              {engine.AtOther, false},
+	"output":                    {engine.AtOutput, false},
+	"output, another container": {engine.AtOutput, true},
+}
+
+func TestRestoreUnrecordedSteps_PutTheOriginalBack(t *testing.T) {
+	for name, tc := range stepShapes {
+		t.Run(name, func(t *testing.T) {
+			f := newStepsFixture(t, tc.at, tc.container)
+			now := occupant(f.u)
+			if ok, said := shell(t, f.cmds[0], ""); !ok || !strings.Contains(said, "put back: "+f.u.From) {
+				t.Errorf("it failed: %s", said)
+			}
+			f.want(f.u.From, "original")
+			if now != "" {
+				f.want(now+".replaced", "encode")
+			}
+			if fileExists(f.u.Path) {
+				t.Error("the original is still in the folder")
+			}
+		})
+	}
+}
+
+// Whatever is in the way, the original survives every line of the report pasted at once, and the
+// put-back says that it did not happen.
+func TestRestoreUnrecordedSteps_AnObstacleNeverCostsTheOriginal(t *testing.T) {
+	obstacles := map[string]func(p string) error{
+		"file":          func(p string) error { return os.WriteFile(p, []byte("in the way"), 0o600) },
+		"folder":        func(p string) error { return os.Mkdir(p, 0o700) },
+		"dangling link": func(p string) error { return os.Symlink("nowhere", p) },
+	}
+	for shape, tc := range stepShapes {
+		for kind, put := range obstacles {
+			for _, where := range []string{"aside", "source"} {
+				f := newStepsFixture(t, tc.at, tc.container)
+				now, at := occupant(f.u), f.u.From
+				if where == "aside" {
+					at = now + ".replaced"
+				}
+				if (where == "aside" && now == "") || (where == "source" && now == f.u.From) {
+					continue // this shape writes to no such path
+				}
+				t.Run(shape+"/"+kind+" at the "+where, func(t *testing.T) {
+					if err := put(at); err != nil {
+						t.Fatal(err)
+					}
+					ok, said := shell(t, f.cmds[0], "")
+					if ok || !strings.Contains(said, "NOTHING WAS PUT BACK") {
+						t.Errorf("it does not say that it failed: %v, %s", ok, said)
+					}
+					_, _ = shell(t, strings.Join(f.cmds, "\n"), "y\ny\n")
+					f.want(f.u.Path, "original")
+					if now != "" {
+						f.want(now, "encode")
+					}
+				})
+			}
+		}
+	}
+}
+
+// A name already taken when the report is made is not offered.
+func TestRestoreUnrecordedSteps_UseAFreeName(t *testing.T) {
+	f := newStepsFixture(t, engine.AtOther, false)
+	f.write(f.u.From+".replaced", "earlier")
+	if err := os.Symlink("nowhere", f.u.From+".replaced.2"); err != nil {
 		t.Fatal(err)
 	}
-	write(from)
-	write(kept)
-	_ = exec.Command("sh", "-c", cmds[0]).Run()
-	if !fileExists(kept) {
-		t.Fatal("it removed a file that is not a second name")
+	f.report()
+	if ok, said := shell(t, f.cmds[0], ""); !ok {
+		t.Errorf("it failed: %s", said)
 	}
-	if err := os.Remove(kept); err != nil {
+	f.want(f.u.From, "original")
+	f.want(f.u.From+".replaced", "earlier")
+	f.want(f.u.From+".replaced.3", "encode")
+}
+
+// An mv may decline and still report success, or fail on the second of the two moves.
+func TestRestoreUnrecordedSteps_TrustWhatHappenedAndNotWhatMvReports(t *testing.T) {
+	realMv, err := exec.LookPath("mv")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(from, kept); err != nil {
-		t.Fatal(err)
+	for name, tc := range map[string]struct{ mv, says string }{
+		"it declines":            {"exit 0", "NOTHING WAS PUT BACK"},
+		"it fails":               {"exit 1", "NOTHING WAS PUT BACK"},
+		"it declines the second": {`case "$4" in *.replaced) exec ` + realMv + ` "$@";; esac; exit 0`, "NOT EVERYTHING WAS PUT BACK"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStepsFixture(t, engine.AtOutput, false)
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\n"+tc.mv+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := "PATH=" + bin + ":" + os.Getenv("PATH")
+			if ok, said := shell(t, f.cmds[0], "", path); ok || !strings.Contains(said, tc.says) {
+				t.Errorf("got %v, %s; want it to say %s", ok, said, tc.says)
+			}
+			if _, said := shell(t, f.cmds[1], "y\n", path); strings.HasPrefix(tc.says, "NOT EV") && !strings.Contains(said, "NOT REMOVED") {
+				t.Errorf("the removal goes ahead after half a put-back: %s", said)
+			}
+			if strings.HasPrefix(tc.says, "NOT EV") {
+				f.want(f.u.Path, "original")
+			}
+		})
 	}
-	sh(t, cmds[0])
-	if fileExists(kept) || !fileExists(from) {
-		t.Error("it did not remove the second name alone")
+}
+
+// BusyBox has its own mv, rm and test, and is what a small container image has.
+func TestRestoreUnrecordedSteps_WorkWithBusyBox(t *testing.T) {
+	busybox, err := exec.LookPath("busybox")
+	if err != nil {
+		t.Skip("there is no busybox on this host")
+	}
+	bin := t.TempDir()
+	for _, tool := range []string{"sh", "mv", "rm"} {
+		if err := os.Symlink(busybox, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(line, stdin string) (bool, string) {
+		cmd := exec.Command(filepath.Join(bin, "sh"), "-c", line)
+		cmd.Env, cmd.Stdin = []string{"PATH=" + bin}, strings.NewReader(stdin)
+		b, err := cmd.CombinedOutput()
+		return err == nil, string(b)
+	}
+	f := newStepsFixture(t, engine.AtOutput, true)
+	if ok, said := run(f.cmds[0], ""); !ok {
+		t.Errorf("it failed: %s", said)
+	}
+	f.want(f.u.From, "original")
+
+	f = newStepsFixture(t, engine.AtOutput, true)
+	f.write(f.u.Output+".replaced", "in the way")
+	if ok, said := run(f.cmds[0], ""); ok || !strings.Contains(said, "NOTHING WAS PUT BACK") {
+		t.Errorf("it does not say that it failed: %s", said)
+	}
+	f.want(f.u.Path, "original")
+
+	f = newStepsFixture(t, engine.AtSame, false)
+	if ok, said := run(f.cmds[0], ""); !ok || fileExists(f.u.Path) {
+		t.Errorf("it did not remove the second name: %s", said)
+	}
+	f.want(f.u.From, "original")
+}
+
+func TestRestoreUnrecordedSteps_RemovalAsksFirst(t *testing.T) {
+	f := newStepsFixture(t, engine.AtOutput, false)
+	if len(f.cmds) != 2 || strings.Contains(f.cmds[0], "rm ") {
+		t.Fatalf("got steps %q, want a put-back with no rm in it, and a removal", f.cmds)
+	}
+	_, _ = shell(t, f.cmds[1], "")
+	f.want(f.u.Path, "original")
+	if _, said := shell(t, f.cmds[1], "y\n"); fileExists(f.u.Path) {
+		t.Errorf("answered y, it did not remove the original: %s", said)
+	}
+	f.want(f.u.Output, "encode")
+}
+
+func TestRestoreUnrecordedSteps_NoRemovalWhereTheOriginalMayBeNeeded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		at   engine.AtSource
+		twin string
+		cmds int
+		says string
+	}{
+		"nothing is there":         {engine.AtNothing, "", 1, "may be the only copy"},
+		"another file is there":    {engine.AtOther, "", 1, "does not say what the file"},
+		"output, two of its names": {engine.AtOutput, "/l/twin", 1, "two names of the same data"},
+		"same, two second names":   {engine.AtSame, "/l/twin", 0, "two names of the same data"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStepsFixture(t, tc.at, false)
+			f.u.Twin = tc.twin
+			f.report()
+			if len(f.cmds) != tc.cmds || strings.Contains(f.text, "rm ") || !strings.Contains(f.text, tc.says) {
+				t.Errorf("want %d step(s), no rm, and %q:\n%s", tc.cmds, tc.says, f.text)
+			}
+		})
+	}
+}
+
+// The headline counts the space of an original whose output is in place, and no other.
+func TestRestoreUnrecorded_TheHeadlineLeavesOutWhatMayBeTheOnlyCopy(t *testing.T) {
+	var b strings.Builder
+	writeUnrecorded(&b, []engine.UnrecordedOriginal{
+		{Path: "/l/a", From: "/l/A", At: engine.AtNothing, Bytes: 1000, Links: 1},
+		{Path: "/l/b", From: "/l/B", At: engine.AtOther, Bytes: 200, Links: 1},
+		{Path: "/l/c", From: "/l/C", At: engine.AtOutput, Output: "/l/C", Bytes: 30, Links: 1},
+		{Path: "/l/d", From: "/l/D", At: engine.AtOutput, Output: "/l/D", Bytes: 4, Links: 2},
+	}, "/s/jobs.db")
+	if !strings.Contains(b.String(), "in place of 1 of them, which hold 30 byte(s)") {
+		t.Errorf("the headline counts something else:\n%s", b.String())
+	}
+}
+
+// The second name goes only while the source path holds the same file by a name of its own.
+func TestRestoreUnrecordedSteps_RemoveASecondNameOnlyWhileItIsOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(f *stepsFixture) error
+		goes   bool
+	}{
+		"it is": {func(*stepsFixture) error { return nil }, true},
+		"another file took its place": {func(f *stepsFixture) error {
+			_ = os.Remove(f.u.From)
+			return os.WriteFile(f.u.From, []byte("other"), 0o600)
+		}, false},
+		"the source is a link to it": {func(f *stepsFixture) error {
+			_ = os.Remove(f.u.From)
+			return os.Symlink(f.u.Path, f.u.From)
+		}, false},
+		"the source is gone": {func(f *stepsFixture) error { return os.Remove(f.u.From) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStepsFixture(t, engine.AtSame, false)
+			if err := tc.change(f); err != nil {
+				t.Fatal(err)
+			}
+			ok, said := shell(t, f.cmds[0], "")
+			if ok != tc.goes || fileExists(f.u.Path) == tc.goes || strings.Contains(said, "NOT REMOVED") == tc.goes {
+				t.Errorf("ok %v, said %q; want it removed: %v", ok, said, tc.goes)
+			}
+		})
 	}
 }
 

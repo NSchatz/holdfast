@@ -237,6 +237,7 @@ holdfast-slices:
       - TestFindUnrecorded_ReadsTheNameOfAnEarlierBuild
       - TestFindUnrecorded_CannotTell
       - TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne
+      - TestFindUnrecorded_PairsTwoNamesOfOneFile
       - TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure
       - TestFindUnrecorded_CoversWhatAScanCovers
       - TestOriginOf_RefusesANameThatCanHaveComeFromTwoPaths

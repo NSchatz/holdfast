@@ -16,6 +16,17 @@ type UndoEvidence struct {
 	Retained []Retained
 	// Jobs is every job row at a path that is one of the stems asked about plus an extension.
 	Jobs []UndoJob
+	// Unclear is every swap whose outcome could not be established, the ones an operator has
+	// settled since included. Settling one deletes its job row, so nothing in Jobs tells of it.
+	Unclear []UnclearSwap
+}
+
+// UnclearSwap is the part of a swap incident that says which source it was about, and what an
+// operator decided: "" while it is still parked.
+type UnclearSwap struct {
+	SourcePath        string
+	SourceFingerprint string
+	Resolution        Determination
 }
 
 // UndoJob is the part of a job row that says whether it is about a given original.
@@ -26,8 +37,8 @@ type UndoJob struct {
 	SourceBytes *int64
 }
 
-// UndoEvidence reads the retention records and the job rows at each stem: a path without its
-// extension. It reads in one transaction and writes nothing.
+// UndoEvidence reads the retention records, the unclear swaps, and the job rows at each stem: a
+// path without its extension. It reads in one transaction and writes nothing.
 func (s *SQLite) UndoEvidence(ctx context.Context, stems []string) (UndoEvidence, error) {
 	var ev UndoEvidence
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -65,6 +76,21 @@ func (s *SQLite) UndoEvidence(ctx context.Context, stems []string) (UndoEvidence
 		}); err != nil {
 			return UndoEvidence{}, fmt.Errorf("store: undo evidence jobs: %w", err)
 		}
+	}
+
+	rows, err = tx.QueryContext(ctx,
+		`SELECT source_path, source_fingerprint, COALESCE(resolution, '') FROM swap_incidents WHERE outcome = ? ORDER BY id ASC`,
+		string(Indeterminate))
+	if err != nil {
+		return UndoEvidence{}, fmt.Errorf("store: undo evidence: %w", err)
+	}
+	if err := eachRow(rows, func() error {
+		var u UnclearSwap
+		err := rows.Scan(&u.SourcePath, &u.SourceFingerprint, &u.Resolution)
+		ev.Unclear = append(ev.Unclear, u)
+		return err
+	}); err != nil {
+		return UndoEvidence{}, fmt.Errorf("store: undo evidence swaps: %w", err)
 	}
 	return ev, nil
 }

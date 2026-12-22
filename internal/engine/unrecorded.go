@@ -58,6 +58,11 @@ type UnrecordedOriginal struct {
 	// Unsure is why it cannot be told whether anything still needs this file, "" when it can.
 	// With it set nothing here licenses moving or removing the file.
 	Unsure string
+	// Twin is another file of the same report that is a second name for the same data, "" when
+	// there is none. Removing both removes the data, where removing either looks harmless.
+	Twin string
+
+	fi os.FileInfo
 }
 
 // UndoLedger reads the ledger's side, for the stems of the paths the originals came from.
@@ -113,7 +118,7 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 		if notThere(statErr) {
 			continue
 		}
-		u := UnrecordedOriginal{Path: p, At: AtUnknown}
+		u := UnrecordedOriginal{Path: p, At: AtUnknown, fi: fi}
 		if statErr != nil {
 			u.Unsure = "it could not be read: " + statErr.Error()
 			out = append(out, u)
@@ -132,7 +137,7 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 			why = "the ledger could not be read, so a record may name it"
 		}
 		if why == "" {
-			why = u.claimed(fi, ev.Retained, rows)
+			why = u.claimed(fi, ev, rows)
 		}
 		if why == "" {
 			why = unsettled(fi, now)
@@ -140,7 +145,23 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 		u.Unsure = why
 		out = append(out, u)
 	}
+	pairTwins(out)
 	return out, err
+}
+
+// pairTwins names, for each file, another of the report that holds the same data.
+func pairTwins(found []UnrecordedOriginal) {
+	for i := range found {
+		if found[i].Links < 2 {
+			continue
+		}
+		for j := range found {
+			if i != j && os.SameFile(found[i].fi, found[j].fi) {
+				found[i].Twin = found[j].Path
+				break
+			}
+		}
+	}
 }
 
 // retainedFingerprint is a fingerprint as a retained name spells it: probe.Attributes with its
@@ -258,8 +279,8 @@ func (u *UnrecordedOriginal) swappedHere(j store.UndoJob) bool {
 
 // claimed says what in the ledger speaks for the file although no live record names it, or why
 // the ledger cannot answer for it at all. "" is the ledger's word that nothing does.
-func (u *UnrecordedOriginal) claimed(fi os.FileInfo, records []store.Retained, rows []store.UndoJob) (why string) {
-	for _, r := range records {
+func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows []store.UndoJob) (why string) {
+	for _, r := range ev.Retained {
 		if filepath.Clean(r.RetainedPath) == u.Path {
 			// Only a restored one: a live one was left out before this.
 			return "the ledger says this original was restored, and yet it is here"
@@ -274,6 +295,30 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, records []store.Retained, r
 				": the folder may have moved (see `holdfast reroot`), or be reached by another path"
 		}
 	}
+	for _, r := range ev.Retained {
+		if r.RestoredAt != nil {
+			continue
+		}
+		// Moving anything at either path would break the restore that record promises.
+		for _, p := range []string{r.SourcePath, r.SwappedPath} {
+			if p == u.From || p == u.Output {
+				return "a live record holds another original for " + printed(p) + ", at " + printed(r.RetainedPath) +
+					". Ask again once that one is restored or released"
+			}
+		}
+	}
+	key := probe.AttributesOf(fi).String()
+	settled := ""
+	for _, s := range ev.Unclear {
+		if s.SourcePath != u.From || s.SourceFingerprint != key {
+			continue
+		}
+		if s.Resolution == "" {
+			return unclearSwap(s.SourcePath)
+		}
+		settled = "a swap of it had no clear outcome and was settled with `holdfast resolve` as " + string(s.Resolution) +
+			", which does not say whether this original is still needed"
+	}
 	known := false
 	for _, j := range rows {
 		switch j.Status {
@@ -281,20 +326,28 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, records []store.Retained, r
 			return "the ledger shows a job at work on " + printed(j.Path) + ", which may be about to record it. " +
 				"If holdfast was stopped or killed, start it, let one scan finish and ask again"
 		case store.Indeterminate:
-			return "the outcome of a swap of " + printed(j.Path) + " is not known yet: settle that first with `holdfast resolve`"
+			return unclearSwap(j.Path)
 		}
 		// Which rows show that THIS ledger is the one the original was swapped under. Another
 		// install's, or a new one, can hold rows for the same path; it has no swap of a file this
 		// size, and no interrupted job on this very file.
-		thisFile := j.Path == u.From && spelled(j.Fingerprint) == spelled(probe.AttributesOf(fi).String())
+		thisFile := j.Path == u.From && j.Fingerprint == key
 		known = known || u.swappedHere(j) ||
 			thisFile && (u.At == AtSame || j.Status == store.Pending || j.Status == store.AppliedDespiteError)
 	}
-	if !known {
+	switch {
+	case known:
+		return ""
+	case settled != "":
+		return settled
+	default:
 		return "this ledger has no trace of the job that kept it, so it may belong to another ledger, " +
 			"such as an earlier state_dir or a second holdfast, or its folder had another path then"
 	}
-	return ""
+}
+
+func unclearSwap(path string) string {
+	return "the outcome of a swap of " + printed(path) + " is not known yet: settle that first with `holdfast resolve`"
 }
 
 // printed is a path from the ledger as a message may carry it.

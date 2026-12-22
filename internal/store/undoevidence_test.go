@@ -39,6 +39,11 @@ func TestUndoEvidence_ReadsBesideAWriterAndOnlyTheStemsAskedAbout(t *testing.T) 
 		t.Fatal(err)
 	}
 
+	if err := w.RecordSwapIncident(ctx, SwapIncident{SourcePath: "/l/film.avi", SourceFingerprint: "10:20",
+		ReplacementPath: "/l/r", SourceAttrs: "10:20", ReplacementAttrs: "1:1", Outcome: Indeterminate}); err != nil {
+		t.Fatal(err)
+	}
+
 	ev, err := ro.UndoEvidence(ctx, []string{"/l/film"})
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +58,10 @@ func TestUndoEvidence_ReadsBesideAWriterAndOnlyTheStemsAskedAbout(t *testing.T) 
 			t.Errorf("got %+v, want its size and fingerprint", j)
 		}
 	}
-	if len(got) != 2 || got["/l/film.mkv"] != Done || got["/l/film.avi"] != Probing {
+	if len(got) != 2 || got["/l/film.mkv"] != Done || got["/l/film.avi"] != Indeterminate {
 		t.Errorf("Jobs = %+v, want the two files with that stem", ev.Jobs)
+	}
+	if want := (UnclearSwap{SourcePath: "/l/film.avi", SourceFingerprint: "10:20"}); len(ev.Unclear) != 1 || ev.Unclear[0] != want {
+		t.Errorf("Unclear = %+v, want %+v", ev.Unclear, want)
 	}
 }

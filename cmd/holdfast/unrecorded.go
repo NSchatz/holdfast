@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -75,15 +76,17 @@ func reportUnrecorded(cfg *config.Config, stdout, stderr io.Writer) int {
 // writeUnrecorded prints the certain ones first, with the steps, and then the others.
 func writeUnrecorded(w io.Writer, found []engine.UnrecordedOriginal, dbPath string) {
 	var sure, unsure []engine.UnrecordedOriginal
-	var held int64
+	var freeable int
+	var free int64
 	for _, u := range found {
 		if u.Unsure != "" {
 			unsure = append(unsure, u)
 			continue
 		}
 		sure = append(sure, u)
-		if u.Links < 2 {
-			held += u.Bytes
+		if u.At == engine.AtOutput && u.Links < 2 {
+			freeable++
+			free += u.Bytes
 		}
 	}
 	if len(found) == 0 {
@@ -91,10 +94,14 @@ func writeUnrecorded(w io.Writer, found []engine.UnrecordedOriginal, dbPath stri
 		return
 	}
 	if len(sure) > 0 {
-		fmt.Fprintf(w, "%d original(s) with no undo record in %s. Removing them would free %d byte(s). "+
-			"holdfast will not restore or release them.\n", len(sure), dbPath, held)
+		fmt.Fprintf(w, "%d original(s) with no undo record in %s. holdfast will not restore or release them.\n", len(sure), dbPath)
+		if freeable > 0 {
+			fmt.Fprintf(w, "holdfast's own output is in place of %d of them, which hold %d byte(s).\n", freeable, free)
+		}
+		fmt.Fprintln(w, "If a second holdfast works on this library, the originals it holds look unrecorded here: check "+
+			"there first.")
 		fmt.Fprintln(w, "Before you use any command below: stop holdfast, run this report again, and act only on what it "+
-			"still lists here.")
+			"still lists here. The commands are for sh or bash.")
 		for _, u := range sure {
 			writeFound(w, u)
 			writeSteps(w, u)
@@ -150,42 +157,139 @@ func writeFound(w io.Writer, u engine.UnrecordedOriginal) {
 		fmt.Fprintf(w, "  there now: %s\n", there)
 	}
 	switch {
-	case u.At == engine.AtSame:
+	case u.At == engine.AtSame && u.Twin == "":
 		fmt.Fprintln(w, "  space: none, it is only a second name (hard link) of the file in place")
+	case u.Twin != "":
+		fmt.Fprintf(w, "  space: shared with %s, another name of the same data in this report\n", shown(u.Twin))
 	case u.Links > 1:
 		fmt.Fprintf(w, "  space: shared, the same data has %d other name(s) elsewhere and stays while one is left\n", u.Links-1)
 	}
 }
 
-// writeSteps prints how to put one original back or remove it by hand. Every move refuses to
-// overwrite (-n), so a step that no longer fits what is there does nothing.
+// writeSteps prints how to put one original back or, only where it is certain that the original is
+// not needed, how to remove it. Each is one guarded command: it looks before it acts, stops at the
+// first thing that is not as reported, and says so. A silent no-op would be worse than an error
+// here, because what follows a put-back that seemed to work is somebody deleting the original.
 func writeSteps(w io.Writer, u engine.UnrecordedOriginal) {
-	kept, from := shellWord(u.Path), shellWord(u.From)
 	if u.At == engine.AtSame {
 		fmt.Fprintln(w, "  To put it back: nothing to do, the original is in place.")
-		fmt.Fprintln(w, "  To remove the second name (only while it is one):")
-		fmt.Fprintf(w, "    [ %s -ef %s ] && rm -- %s\n", from, kept, kept)
-		return
+		if u.Twin == "" {
+			fmt.Fprintln(w, "  To remove the second name (it checks that the file in place is still the same one):")
+			fmt.Fprintf(w, "    %s\n", removeSecondName(u))
+			return
+		}
+	} else {
+		aside := ""
+		switch u.At {
+		case engine.AtOutput:
+			aside = freeName(u.Output + ".replaced")
+		case engine.AtOther:
+			aside = freeName(u.From + ".replaced")
+		}
+		fmt.Fprintln(w, "  To put it back (the next scan may encode it again, unless exclude_paths covers it):")
+		fmt.Fprintf(w, "    %s\n", putBack(u, aside))
+		if u.At == engine.AtOutput && u.Twin == "" {
+			fmt.Fprintf(w, "  To remove it for good INSTEAD, once you have checked that %s plays as it should "+
+				"(it asks first, answer y):\n", shown(u.Output))
+			fmt.Fprintf(w, "    %s\n", removeOriginal(u, aside))
+			return
+		}
 	}
-	fmt.Fprintln(w, "  To put it back (the next scan may encode it again, unless exclude_paths covers it):")
+	why := "Nothing is at the path it came from, so this may be the only copy."
+	switch {
+	case u.Twin != "":
+		why = "This and " + shown(u.Twin) + " are two names of the same data, and removing both could remove the original."
+	case u.At == engine.AtOther:
+		why = "The ledger does not say what the file now at that path is: a job there was interrupted, or the file was " +
+			"replaced since. It may be cut short or somebody else's, so this may be the only whole copy."
+	}
+	fmt.Fprintln(w, "  To remove it: no steps are given. "+why)
+}
+
+// freeName is a name nothing is at now: want, or want with a number. The command checks again.
+func freeName(want string) string {
+	name := want
+	for n := 2; n < 1000; n++ {
+		if _, err := os.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		name = fmt.Sprintf("%s.%d", want, n)
+	}
+	return name
+}
+
+// The parts of the commands. They keep to POSIX sh, and to `mv -n` as every mv has it: one that
+// declines to overwrite can still report success, so what it did is looked at and not its status.
+
+// present is a test that holds when anything is at p, a link that leads nowhere included.
+func present(p string) string { return "[ -e " + shellWord(p) + " ] || [ -L " + shellWord(p) + " ]" }
+
+// notPlain is a test that holds unless p is a regular file by its own name.
+func notPlain(p string) string { return "[ ! -f " + shellWord(p) + " ] || [ -L " + shellWord(p) + " ]" }
+
+func say(msg string) string { return "printf '%s\\n' " + shellWord(msg) }
+
+// failing says msg on stderr and leaves a failing status.
+func failing(msg string) string { return "{ " + say(msg) + " >&2; false; }" }
+
+// notAsReported holds unless the original is there, what it is about to replace is too, and
+// nothing is at a path a put-back writes to.
+func notAsReported(u engine.UnrecordedOriginal, aside string) string {
+	tests := []string{notPlain(u.Path)}
+	now := occupant(u)
+	if now != "" {
+		tests = append(tests, notPlain(now), present(aside))
+	}
+	if now != u.From {
+		tests = append(tests, present(u.From))
+	}
+	return strings.Join(tests, " || ")
+}
+
+// occupant is the file a put-back moves aside, "" when there is none.
+func occupant(u engine.UnrecordedOriginal) string {
 	switch u.At {
 	case engine.AtOutput:
-		fmt.Fprintf(w, "    mv -n -- %s %s\n", shellWord(u.Output), shellWord(u.Output+".replaced"))
+		return u.Output
 	case engine.AtOther:
-		fmt.Fprintf(w, "    mv -n -- %s %s\n", from, shellWord(u.From+".replaced"))
+		return u.From
 	}
-	fmt.Fprintf(w, "    mv -n -- %s %s\n", kept, from)
-	switch u.At {
-	case engine.AtOutput:
-		fmt.Fprintf(w, "  To remove it for good, once you have checked that %s plays as it should:\n", shown(u.Output))
-		fmt.Fprintf(w, "    rm -- %s\n", kept)
-	case engine.AtOther:
-		fmt.Fprintf(w, "  To remove it for good, once you have checked that %s is the same film and plays to its end "+
-			"(holdfast has not):\n", shown(u.From))
-		fmt.Fprintf(w, "    rm -- %s\n", kept)
-	default:
-		fmt.Fprintln(w, "  To remove it: no steps are given. Nothing is at the path it came from, so this may be the only copy.")
+	return ""
+}
+
+// putBack is the one command that moves what is there aside and the original back.
+func putBack(u engine.UnrecordedOriginal, aside string) string {
+	const again = ". Keep the original, and run the report again."
+	cmd := "if " + notAsReported(u, aside) + "; then " +
+		failing("NOTHING WAS PUT BACK: what is on disk is not what was reported"+again) + "; "
+	left := "NOTHING WAS PUT BACK: the original could not be moved, and is at " + u.Path + again
+	done := "put back: " + u.From
+	if now := occupant(u); now != "" {
+		cmd += "elif ! mv -n -- " + shellWord(now) + " " + shellWord(aside) + " || " + present(now) + "; then " +
+			failing("NOTHING WAS PUT BACK: "+now+" could not be moved aside"+again) + "; "
+		left = "NOT EVERYTHING WAS PUT BACK: " + now + " is now at " + aside + ", and the original is still at " + u.Path + again
+		done += " (what was there is now at " + aside + ")"
 	}
+	return cmd + "elif ! mv -n -- " + shellWord(u.Path) + " " + shellWord(u.From) + " || " + present(u.Path) + "; then " +
+		failing(left) + "; else " + say(done) + "; fi"
+}
+
+// removeOriginal removes an original whose output is in place. It refuses once anything is not as
+// reported, which a put-back that stopped half way is, and asks (-i), so that pasting it together
+// with the put-back removes nothing.
+func removeOriginal(u engine.UnrecordedOriginal, aside string) string {
+	return "if " + notAsReported(u, aside) + "; then " +
+		failing("NOT REMOVED: what is on disk is not what was reported. Run the report again.") +
+		"; else rm -i -- " + shellWord(u.Path) + "; fi"
+}
+
+// removeSecondName removes a name only while the source path holds the same file by a name of its
+// own: -ef follows links, and a link to the original is not a second copy of anything.
+func removeSecondName(u engine.UnrecordedOriginal) string {
+	from, kept := shellWord(u.From), shellWord(u.Path)
+	return "if " + notPlain(u.From) + " || " + notPlain(u.Path) + " || [ ! " + from + " -ef " + kept + " ]; then " +
+		failing("NOT REMOVED: the file in place is not the same one any more. Run the report again.") +
+		"; else rm -- " + kept + "; fi"
 }
 
 // shellWord quotes a path for a POSIX shell. Every path given to it is absolute.

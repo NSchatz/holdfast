@@ -106,6 +106,22 @@ func (l *keptLibrary) record(source, retained string) {
 		RetainedPath: retained, SourceBytes: int64(len(originalBytes)), SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: 2}))
 }
 
+// unclear is a swap whose outcome could not be established, as the engine records it.
+func (l *keptLibrary) unclear() {
+	l.t.Helper()
+	l.claim(l.src, l.key)
+	l.must(l.st.RecordSwapIncident(context.Background(), store.SwapIncident{SourcePath: l.src, SourceFingerprint: l.key,
+		ReplacementPath: l.src + ".kept", SourceAttrs: l.key, ReplacementAttrs: "1:1", Outcome: store.Indeterminate}))
+}
+
+func (l *keptLibrary) settle() {
+	l.t.Helper()
+	parked, err := l.st.ParkedIncidents(context.Background())
+	l.must(err)
+	l.must(l.st.ResolveIncident(context.Background(), parked[0].ID, store.Resolution{Determination: store.SwapWasApplied,
+		DispositionSource: store.KeptInPlace, DispositionReplacement: store.Absent}))
+}
+
 func (l *keptLibrary) walk() startup.Result {
 	cfg := config.Config{LibraryRoots: []string{l.root}, VideoExts: []string{"mkv", "avi"}}
 	if l.exclude != "" {
@@ -253,6 +269,22 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Indeterminate, 0)
 			l.replace(l.src, "the encode")
 		}, "holdfast resolve"},
+		"a swap an operator has settled": {func(l *keptLibrary) {
+			l.unclear()
+			l.settle()
+			l.replace(l.src, "the encode")
+		}, "settled with `holdfast resolve` as swap-was-applied"},
+		"a settled swap and one that is not": {func(l *keptLibrary) {
+			l.unclear()
+			l.settle()
+			l.unclear()
+			l.must(l.st.Delete(context.Background(), l.src, l.key)) // its row can go before it is settled
+			l.replace(l.src, "the encode")
+		}, "is not known yet"},
+		"a live record holds another original of that path": {func(l *keptLibrary) {
+			l.swapped(l.src)
+			l.record(l.src, l.kept+"-another")
+		}, "holds another original"},
 		"a ledger that never saw the file": {func(l *keptLibrary) {
 			l.replace(l.src, "the encode")
 		}, "another ledger"},
@@ -338,6 +370,23 @@ func TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne(t *
 	l.record(copied, kept)
 	if u := l.one(); u.Unsure != "" {
 		t.Errorf("it cannot tell: %s", u.Unsure)
+	}
+}
+
+// An earlier build's name and this one's can both be left for one original.
+func TestFindUnrecorded_PairsTwoNamesOfOneFile(t *testing.T) {
+	l := newKeptLibrary(t, "film.mkv")
+	earlier := legacyRetainedPathFor(l.src, l.key)
+	l.must(os.Link(l.src, earlier))
+	l.swapped(l.src)
+	got := l.find()
+	if len(got) != 2 || got[0].Twin != got[1].Path || got[1].Twin != got[0].Path {
+		t.Errorf("got %+v, want each to name the other", got)
+	}
+	l.must(os.Remove(earlier))
+	l.must(os.Link(l.kept, filepath.Join(l.root, "a link of somebody else's")))
+	if u := l.one(); u.Twin != "" || u.Links != 2 {
+		t.Errorf("got %+v, want no twin", u)
 	}
 }
 
