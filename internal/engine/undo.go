@@ -160,6 +160,9 @@ type UndoWindow struct {
 	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
 	// place and looking for the retained original again. Production leaves it nil.
 	beforeLastLook func()
+
+	// renameFn, when non-nil, replaces the move a Restore makes. Production leaves it nil.
+	renameFn func(oldpath, newpath string) error
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -265,6 +268,18 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 		return dst, nil
 	}
 	return "", errRetentionExists
+}
+
+// RetainedLink is the link the undo window took of the file at source, whose fingerprint was key,
+// where one is on disk: under this build's name, or an earlier build's. For a swap that ended
+// without an undo record, the name is the only thing that leads to it.
+func RetainedLink(source, key string) (path string, ok bool) {
+	for _, p := range []string{retainedPathFor(source, key), legacyRetainedPathFor(source, key)} {
+		if _, err := os.Lstat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // retainAttempts bounds how many times a retention creates its area and links into it,
@@ -847,11 +862,20 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// unlinks the encode; for a container-changing one the original lands first and
 	// the encode is removed after, so the failure mode is a duplicate and never a
 	// loss.
-	if err := os.Rename(r.RetainedPath, r.SourcePath); err != nil {
-		// The row is taken back, unless the original is there after all: a rename over a network
-		// can take effect and still report an error.
-		if probe.Fingerprint(r.SourcePath) != key {
-			if derr := u.Store.Delete(ctx, r.SourcePath, key); derr != nil {
+	move := os.Rename
+	if u.renameFn != nil {
+		move = u.renameFn
+	}
+	if err := move(r.RetainedPath, r.SourcePath); err != nil {
+		// The row is taken back only where the original is seen to be where it was, and not at its
+		// own path too: a network client can go on showing a name for a moment after it is gone. A
+		// rename there can take effect and still report an error, and a path that cannot be read
+		// says nothing: the row then stays, since without it a restored file is encoded again.
+		// What the row replaced is not put back. It spoke of a file that is not at that path, so
+		// no scan would have met it, and a copy put there later is judged like any new file.
+		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key &&
+			probe.Fingerprint(r.SourcePath) != key {
+			if derr := u.Store.ClearSkip(ctx, r.SourcePath, key, SkipRestoredOriginal); derr != nil {
 				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
 					"path", r.SourcePath, "fingerprint", key, "err", derr)
 			}

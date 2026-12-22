@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NSchatz/holdfast/internal/engine"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -500,4 +501,54 @@ func itoa(n int64) string {
 		b = append([]byte{'-'}, b...)
 	}
 	return string(b)
+}
+
+// With the undo window open, a parked swap may leave the only copy of the original under the
+// window's own name, and no undo record leads to it. Both shapes of the command name it, until a
+// live record does, and no determination touches it.
+func TestResolve_NamesTheUndoWindowsLinkToTheOriginal(t *testing.T) {
+	f := newParkedFixture(t)
+	id := f.park(t)
+	_, out, _ := resolveCmd(t, "--config", f.cfg, "--id", itoa(id))
+	if strings.Contains(out, "undo window") {
+		t.Errorf("a link is reported and there is none:\n%s", out)
+	}
+
+	for _, suffix := range []string{engine.UndoSuffix, ""} { // this build's name, an earlier build's
+		base := filepath.Base(f.source)
+		ext := filepath.Ext(base)
+		link := filepath.Join(filepath.Dir(f.source), engine.UndoDirName,
+			strings.TrimSuffix(base, ext)+".31-1700000000.__undo__"+ext+suffix)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.WriteFile(link, []byte("the original"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"--config", f.cfg}, {"--config", f.cfg, "--id", itoa(id)}} {
+			if _, out, _ := resolveCmd(t, args...); !strings.Contains(out, link) {
+				t.Errorf("%v does not name %s:\n%s", args, link, out)
+			}
+		}
+		r := store.Retained{SourcePath: f.source, SwappedPath: f.source, RetainedPath: link, SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: 2}
+		if err := f.st.Retain(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		if _, out, _ := resolveCmd(t, "--config", f.cfg, "--id", itoa(id)); strings.Contains(out, link) {
+			t.Errorf("a recorded original is reported as having no record:\n%s", out)
+		}
+		if err := f.st.DropRetained(context.Background(), f.source); err != nil {
+			t.Fatal(err)
+		}
+		if suffix == "" {
+			if code, _, errOut := resolveCmd(t, "--config", f.cfg, "--id", itoa(id),
+				"--determination", "swap-was-applied", "--replacement", "delete"); code != 0 {
+				t.Fatalf("resolve: %s", errOut)
+			}
+			if !exists(link) {
+				t.Error("resolving removed the link to the original")
+			}
+			continue
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
