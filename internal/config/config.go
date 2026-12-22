@@ -413,7 +413,7 @@ type Config struct {
 	// "h264_nvenc", "h264_qsv", "h264_vaapi", "h264_amf", "av1_qsv", "av1_vaapi" and
 	// "av1_amf" (each its own ffmpeg codec name) - all opt-in,
 	// gated behind a runtime capability check (never assumed to work; see
-	// internal/encoder.Available and cmd/holdfast's cmdRun). The raw ffmpeg -c:v
+	// internal/encoder/hwprobe.Available and cmd/holdfast's cmdRun). The raw ffmpeg -c:v
 	// codec name (e.g. "libsvtav1") is also accepted as an alias.
 	//
 	// "auto" chooses per job among the hardware HEVC encoders the start-time probe found

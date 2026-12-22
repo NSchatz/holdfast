@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/NSchatz/holdfast/internal/encoder"
+	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
 )
@@ -63,7 +64,7 @@ func TestProbeEncode_AvailableProbesThroughTheJobsOwnCommandLine(t *testing.T) {
 			spec, _ := encoder.Lookup(c.key)
 			stub, log := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "refuse")
 			cfg := baseCfg(t.TempDir())
-			got := encoder.Available(context.Background(), stub, ffprobe, spec,
+			got := hwprobe.Available(context.Background(), stub, ffprobe, spec,
 				ProbeEncode(cfg, stub, probe.New(stub, ffprobe), devices))
 			if got.Usable() {
 				t.Fatalf("Available through a refusing stub = %+v", got)
@@ -100,14 +101,14 @@ func TestProbeEncode_A10BitProbeSeesTheDepthTheUploadCarries(t *testing.T) {
 	cfg := baseCfg(t.TempDir())
 
 	faithful, _ := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "faithful")
-	got := encoder.Available(context.Background(), faithful, ffprobe, spec,
+	got := hwprobe.Available(context.Background(), faithful, ffprobe, spec,
 		ProbeEncode(cfg, faithful, probe.New(faithful, ffprobe), hwdevice.Assignment{}))
 	if !got.EightBit || !got.TenBit {
 		t.Fatalf("a VAAPI stand-in honouring its upload = %+v, want usable at 8 and 10 bits", got)
 	}
 
 	cuts, _ := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "eight-bit-upload")
-	got = encoder.Available(context.Background(), cuts, ffprobe, spec,
+	got = hwprobe.Available(context.Background(), cuts, ffprobe, spec,
 		ProbeEncode(cfg, cuts, probe.New(cuts, ffprobe), hwdevice.Assignment{}))
 	if !got.EightBit || got.TenBit {
 		t.Fatalf("a VAAPI stand-in uploading 8-bit surfaces = %+v, want 8-bit only", got)
@@ -124,7 +125,7 @@ func TestProbeEncode_SoftwareEncodersPassAtBothDepths(t *testing.T) {
 	cfg := baseCfg(t.TempDir())
 	for _, key := range []string{"cpu", "svtav1"} {
 		spec, _ := encoder.Lookup(key)
-		got := encoder.Available(context.Background(), ffmpeg, ffprobe, spec,
+		got := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
 			ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}))
 		if !got.EightBit || !got.TenBit || got.Reason != "" {
 			t.Errorf("Available(%s) through the job's command line = %+v", key, got)
