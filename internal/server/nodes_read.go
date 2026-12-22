@@ -93,7 +93,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		zero, age := int64(0), int64(0)
 		out.LeasesTotal = rowTotalDTO{Available: true, Covers: noNodesCoverage, Cap: nodeLeasesLimit,
 			AgeSeconds: &age, Count: &zero}
-		writeJSON(w, http.StatusOK, out)
+		s.writeRead(w, r, "nodes", out)
 		return
 	}
 	ledger, ok := s.reads().(store.LeaseLedger)
@@ -110,7 +110,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	out.Leases = leaseDTOs(leases)
 	out.Nodes = nodeDTOs(s.nodes.View(), leases)
 	out.LeasesTotal = leasesTotalOf(s, ledger.CountLeases(r.Context()))
-	writeJSON(w, http.StatusOK, out)
+	s.writeRead(w, r, "nodes", out)
 }
 
 // leasesTotalOf projects the lease total. One that could not be read is STATED as

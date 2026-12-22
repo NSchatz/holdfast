@@ -128,6 +128,8 @@ func (s *Server) handleLedgerSearch(w http.ResponseWriter, r *http.Request) {
 		n := total.Count
 		out.Total.Count = &n
 	}
+	// Not writeRead: this body repeats the search term, and a body that repeats free text
+	// from its request is not compressed.
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -142,7 +144,7 @@ func (s *Server) handleExclusionsList(w http.ResponseWriter, r *http.Request) {
 	for _, e := range list {
 		out.Exclusions = append(out.Exclusions, exclusionDTO{Path: e.Path, CreatedAt: e.CreatedAt})
 	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeRead(w, r, "withheld paths", out)
 }
 
 // handleExcludeAdd records a withholding. It is the ONE thing on this surface that writes

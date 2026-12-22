@@ -1,5 +1,9 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+
   import { loadSurface, type ApiResult, type Fetch, type SurfaceDocument } from "./lib/api";
+  import { createEarlyRead } from "./lib/early";
+  import { loadSummary } from "./lib/endpoints";
   import { createTokenHolder } from "./lib/token";
   import Controls from "./views/Controls.svelte";
   import Health from "./views/Health.svelte";
@@ -39,23 +43,38 @@
   // Both are variables of this page; neither is written anywhere (lib/token.ts).
   const tokens = createTokenHolder();
   let token = $state("");
-  $effect(() =>
-    tokens.subscribe((value) => {
-      token = value;
-    }),
-  );
+
+  // The first view's data is asked for alongside the surface and not after it. Nothing of
+  // it is shown until the surface has answered, and it is abandoned if that is a refusal.
+  const early = createEarlyRead((held, signal) => loadSummary({ token: held, fetch, signal }));
 
   $effect(() => {
     let current = true;
     void load().then((result) => {
       if (current) {
+        if (result.kind !== "ok") {
+          early.drop();
+        }
         surface = result;
       }
     });
     return () => {
       current = false;
+      early.drop();
     };
   });
+
+  $effect(() =>
+    tokens.subscribe((value) => {
+      token = value;
+      // Untracked: this runs inside the effect, which is about the token alone.
+      untrack(() => {
+        if (surface === undefined) {
+          early.start(value);
+        }
+      });
+    }),
+  );
 </script>
 
 <header>
@@ -102,7 +121,7 @@
     </nav>
 
     {#if view === "summary"}
-      <Summary {token} {fetch} {intervalMs} />
+      <Summary {token} {fetch} {intervalMs} {early} />
     {:else if view === "queue"}
       <Queue {token} {fetch} {intervalMs} />
     {:else if view === "history"}

@@ -128,7 +128,7 @@ it is on screen whether or not any script runs. The values are escaped where the
 `GET /assets/*` serves the files the page names, each a map lookup of a name `ui.Load` read
 from the build; nothing is resolved against a path at request time, and every other path under
 it is 404. Asset names carry a content hash, so they are served as immutable; the page is
-`no-cache`.
+`no-cache`. Which bodies are compressed is [below](#transfer).
 
 Neither the page nor the assets need a credential in any configuration, for the reason the
 plain-text page never did: they carry no library datum. Every read stays behind
@@ -138,6 +138,37 @@ The page is sent with `Content-Security-Policy: default-src 'none'`, allowing sc
 images, fonts and connections from this server alone, with no inline script or style, no
 framing and no form target. `web/src/page.test.ts` holds the page to having no inline script or
 style, and the build inlines no asset.
+
+## Compression and revalidation
+
+<a id="transfer"></a>
+
+**A body is compressed only where a handler hands it over whole: the ledger reads, the surface
+document and the text assets. Nothing wraps the response, so the event stream, a node's transfers
+and every refusal cannot be compressed or buffered. Only the ungated surface document can be
+answered `304`.** The code is `internal/server/compress.go`.
+
+- **Where, and not a middleware.** A compressing `ResponseWriter` in front of the router would
+  have to be taught to leave `GET /api/events` flushing per event, and the leased source and the
+  uploads byte for byte, since their digests and ranges are checked. A handler that asks for
+  compression cannot get those wrong by omission. `/metrics` negotiates its own encoding, in the
+  Prometheus client library.
+- **Once where the bytes never change.** The surface document and the assets are fixed for the
+  life of the process, so each is compressed once and the result kept. A body under 1400 bytes
+  fits one packet either way and is sent as it is, and so is the page.
+- **What gzip can leak.** An attacker who can add text to a compressed answer and see its size
+  can guess a secret in the same answer (BREACH). No answer of this API carries a credential: a
+  resolved one renders as `<redacted>`. So that a future field does not make the pair, an answer
+  that repeats free text from its request is not compressed: `GET /api/search`, the exclusion
+  changes, a scan's answer and every refusal. A page on another origin cannot make a browser send
+  the token either, because it is a header and never a cookie.
+- **An upgrade is seen at once.** The surface document is `no-cache` with an `ETag` that is a
+  hash of the exact bytes sent, so a browser keeps its copy, asks every time, and is told `304`
+  only while the running build serves the same bytes. The page is `no-cache` and names its assets
+  by content hash. The UI asks for the surface document in the fetch mode that allows this and
+  for everything else with `no-store`.
+- **No gated read has a validator.** The token gates run before any handler, so a `304` could not
+  pass one; the reads carry no `ETag` all the same, since their bodies change on every poll.
 
 ## The views
 
@@ -200,7 +231,10 @@ Which view is shown is state of the running page. It is not written to the addre
 has one URL and nothing about a session can be read from it.
 
 The views are shown once `GET /api/schema` has answered: a server whose surface cannot be read
-is one whose reads cannot either.
+is one whose reads cannot either. The first view's read is sent alongside that request, so a slow
+link waits for one round trip and not two, and its answer is held back until the surface has
+answered (`web/src/lib/early.ts`). It is dropped where the surface is refused, made again where a
+token is entered meanwhile, and shown with the time it arrived, not the time it was shown.
 
 ## The controls
 
