@@ -201,19 +201,6 @@ func openReadOnlyDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// New wraps an already-open *sql.DB (test seam - e.g. an in-memory database) and
-// migrates the schema up to date. The caller is responsible for any connection-limit
-// pragmas it wants (Open sets MaxOpenConns(1); New leaves db as given).
-func New(db *sql.DB) (*SQLite, error) {
-	s := &SQLite{db: db}
-	applied, err := migrate(context.Background(), db)
-	if err != nil {
-		return nil, err
-	}
-	s.applied = applied
-	return s, nil
-}
-
 // closeWait bounds what Close waits for: the handle's one connection, if a call still holds
 // it, and a new one, if the pool has none.
 const closeWait = 5 * time.Second

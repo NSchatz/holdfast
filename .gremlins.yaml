@@ -258,6 +258,19 @@ holdfast-slices:
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
       - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
       - TestStorage_AReplacedFileGivesUpItsOldRow
+      - TestStorage_AStartOverABareMountpointKeepsRowsAndRecords
+      - TestStorage_APlainDeletionThatLeavesAnEmptyFolderEndsByItself
+      - TestStorage_RowsKeptForAnEmptyFolderAreNotCountedOnEveryPass
+      - TestStorage_WhatCountsAsAFileInAFolder
+      - TestStorage_AFileAmongMuchLitterIsFound
+      - TestStorage_AFolderThatIsEmptyOnEitherSideOfTheLookProvesNothing
+      - TestStorage_AFolderAboveTheLibraryRootIsNoEvidence
+      - TestStorage_AFolderThatCannotBeListedProvesNothing
+      - TestStorage_TheFreeSpaceFloorReportsOnlyWhatItReleased
+      - TestStorage_AFolderThatCannotBeReadIsReportedAsThat
+      - TestStorage_AFilmWithADotCountsWithoutAStartupWalk
+      - TestStorage_APipeNamedLikeALeftoverHoldsNothingUp
+      - TestStorage_AFilmNamedLikeAMacsLeftoverEndsItsOwnWait
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free
