@@ -213,6 +213,8 @@ just before the original is retained and replaced. An encode can run for hours i
   was there gone, its files are left alone until the storage is back or holdfast restarts.
   That holds even where the new storage is local, or a declaration covers it, and whether the
   directory is named by its own path or by a link the start reached it through.
+  Put the storage back rather than restarting: a restart accepts what is mounted then, and
+  [files missing from it are taken as deleted](#storage-that-goes-away).
 - **A directory made since the start** meets the startup checks above, one folder at a time
   from the nearest directory the start covered. A plain new folder is processed, and so is
   one deleted and made again on the same storage. A mount that is not local needs its
@@ -328,6 +330,12 @@ only what lies beneath that root or mount waits.
 
 A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
 cleared. Neither is repeated on every pass.
+
+While storage is away, or other storage is in its place, files at that path are not processed
+either: [each file's storage is checked](#after-the-start) before its job starts and before its
+swap, and that check logs a `warn` of its own for the same path. The two clear separately. Files
+are processed again as soon as the first storage is back. The rows and records there are judged
+again then too, except in the cases below, which wait for a restart.
 
 **An ordinary outage clears by itself**: storage that held files, then an empty mountpoint, then
 the same storage again. Where holdfast has seen two storages that may both have held files, it
