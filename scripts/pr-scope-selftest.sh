@@ -10,12 +10,14 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fail=0
 
 plan() { printf '%s\n' "$@" > "$tmp/files"; "$here/scripts/pr-scope.sh" --files "$tmp/files"; }
+# A here-string, not a pipe: grep -q exits at the first match, and a printf still writing then
+# dies of SIGPIPE, which pipefail reads as no match.
 want() { # description, plan output, extended regex the output must match
-  if printf '%s\n' "$2" | grep -qE "$3"; then echo "  ok: $1"
+  if grep -qE "$3" <<<"$2"; then echo "  ok: $1"
   else echo "::error::pr-scope selftest: $1 (no match for /$3/)"; fail=1; fi
 }
 deny() {
-  if printf '%s\n' "$2" | grep -qE "$3"; then echo "::error::pr-scope selftest: $1 (matched /$3/)"; fail=1
+  if grep -qE "$3" <<<"$2"; then echo "::error::pr-scope selftest: $1 (matched /$3/)"; fail=1
   else echo "  ok: $1"; fi
 }
 
