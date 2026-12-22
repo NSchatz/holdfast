@@ -1,0 +1,318 @@
+package engine
+
+// Originals no record names (docs/undo.md#originals-with-no-record).
+//
+// The undo window writes its record after the swap, so a run that ends in between leaves an
+// original in the retention area that nothing lists, restores or releases. This finds them. It
+// only reads: it opens no media file, and changes nothing on disk or in the ledger.
+//
+// What it says can lead somebody to delete the last copy of a film, so everything here leans one
+// way: an original is called unrecorded only when every question below had an answer, and each
+// one that did not is given as the reason (UnrecordedOriginal.Unsure).
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/startup"
+	"github.com/NSchatz/holdfast/internal/store"
+)
+
+// UnrecordedSettle is how long an original's inode must have been left alone before it can be
+// called unrecorded. Taking the undo link and swapping both change it, so this covers a daemon
+// between its swap and its record whose ledger is not the one being read. The ledger's own rows
+// cover the one whose ledger it is, however long it takes.
+const UnrecordedSettle = time.Hour
+
+// AtSource is what is now at the path an original came from.
+type AtSource string
+
+const (
+	AtUnknown AtSource = "unknown" // the path is not certain, or could not be read
+	AtNothing AtSource = "nothing"
+	AtSame    AtSource = "same"   // the original itself: the retained name is only a second one
+	AtOutput  AtSource = "output" // what holdfast made from this very original
+	AtOther   AtSource = "other"  // a file that is not known to be either
+)
+
+// UnrecordedOriginal is one file in a retention area that no live record names.
+type UnrecordedOriginal struct {
+	Path  string
+	Bytes int64
+	Links uint64 // how many names the file has, this one included
+	// From is the path it came from, "" where that is not certain.
+	From string
+	At   AtSource
+	// Output is where the file holdfast made from it is, with AtOutput. It is not From after a
+	// swap that changed the container.
+	Output string
+	// Unsure is why it cannot be told whether anything still needs this file, "" when it can.
+	// With it set nothing here licenses moving or removing the file.
+	Unsure string
+}
+
+// UndoLedger reads the ledger's side, for the stems of the paths the originals came from.
+type UndoLedger func(ctx context.Context, stems []string) (store.UndoEvidence, error)
+
+// FindUnrecorded reports the files in the retention areas a startup walk covered that no live
+// record names, in walk order. The ledger is read AFTER the walk listed them, and each file is
+// looked at again after that: an original recorded, released or restored meanwhile is left out.
+//
+// The error is the ledger's. The files are reported all the same, every one of them Unsure.
+func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger, now time.Time) ([]UnrecordedOriginal, error) {
+	mounts := map[string]bool{}
+	for _, m := range walk.Mounts {
+		mounts[filepath.Clean(m)] = true
+	}
+	var paths, stems []string
+	for _, dir := range walk.Coverage {
+		if !IsRetentionDir(dir) {
+			continue
+		}
+		for _, ent := range walk.Entries[dir] {
+			p := filepath.Join(dir, ent.Name)
+			paths = append(paths, p)
+			if from, _, ok := originOf(p); ok {
+				stems = append(stems, stemOf(from))
+			}
+		}
+	}
+	if len(paths) == 0 {
+		// Nothing to ask the ledger about, and an install that never ran has none.
+		return nil, nil
+	}
+	slices.Sort(stems)
+	ev, err := ledger(ctx, slices.Compact(stems))
+
+	live := map[string]bool{}
+	for _, r := range ev.Retained {
+		if r.RestoredAt == nil {
+			live[filepath.Clean(r.RetainedPath)] = true
+		}
+	}
+	jobs := map[string][]store.UndoJob{}
+	for _, j := range ev.Jobs {
+		jobs[stemOf(j.Path)] = append(jobs[stemOf(j.Path)], j)
+	}
+
+	var out []UnrecordedOriginal
+	for _, p := range paths {
+		if live[p] {
+			continue
+		}
+		fi, statErr := os.Lstat(p)
+		if notThere(statErr) {
+			continue
+		}
+		u := UnrecordedOriginal{Path: p, At: AtUnknown}
+		if statErr != nil {
+			u.Unsure = "it could not be read: " + statErr.Error()
+			out = append(out, u)
+			continue
+		}
+		u.Bytes, u.Links = fi.Size(), probe.NLinkOf(fi)
+		why := u.identify(fi, mounts[filepath.Dir(p)])
+		var rows []store.UndoJob
+		if u.From != "" {
+			rows = jobs[stemOf(u.From)]
+			if w := u.look(fi, rows); why == "" {
+				why = w
+			}
+		}
+		if err != nil {
+			why = "the ledger could not be read, so a record may name it"
+		}
+		if why == "" {
+			why = u.claimed(fi, ev.Retained, rows)
+		}
+		if why == "" {
+			why = unsettled(fi, now)
+		}
+		u.Unsure = why
+		out = append(out, u)
+	}
+	return out, err
+}
+
+// retainedFingerprint is a fingerprint as a retained name spells it: probe.Attributes with its
+// colon replaced (legacyRetainedPathFor).
+var retainedFingerprint = regexp.MustCompile(`^[0-9]+--?[0-9]+$`)
+
+// originOf reads a retained name back into the path the original was taken from and its
+// fingerprint, as the name spells it. ok is false unless the name is one holdfast gives, of
+// either generation, and can have come from one path only.
+func originOf(p string) (from, fingerprint string, ok bool) {
+	name := strings.TrimSuffix(filepath.Base(p), UndoSuffix)
+	at := strings.LastIndex(name, "."+UndoMarker)
+	if at < 0 {
+		return "", "", false
+	}
+	ext := name[at+len("."+UndoMarker):]
+	dot := strings.LastIndex(name[:at], ".")
+	// No extension is no answer: a scan offers no source without one, and the suffix may then
+	// have been the source's own extension, under the name an earlier build gave.
+	if ext == "" || dot <= 0 {
+		return "", "", false
+	}
+	fingerprint = name[dot+1 : at]
+	from = filepath.Join(filepath.Dir(filepath.Dir(p)), name[:dot]+ext)
+	// The name must be the very one holdfast would build from that path.
+	ok = retainedFingerprint.MatchString(fingerprint) &&
+		(p == retainedPathFor(from, fingerprint) || p == legacyRetainedPathFor(from, fingerprint))
+	if !ok {
+		return "", "", false
+	}
+	return from, fingerprint, true
+}
+
+// spelled is a fingerprint as a retained name spells it.
+func spelled(fingerprint string) string { return strings.ReplaceAll(fingerprint, ":", "-") }
+
+func stemOf(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+
+// identify establishes which path the file came from, and says why where it cannot.
+func (u *UnrecordedOriginal) identify(fi os.FileInfo, mounted bool) (why string) {
+	if !fi.Mode().IsRegular() {
+		return "it is not a regular file, and holdfast keeps nothing else there"
+	}
+	if !printable(u.Path) {
+		return "its path has characters that cannot be shown or typed safely"
+	}
+	area := filepath.Dir(u.Path)
+	if ai, err := os.Lstat(area); err != nil {
+		return "its folder could not be read: " + err.Error()
+	} else if !ai.IsDir() || mounted {
+		return "its " + UndoDirName + " folder is a link or a mount, so the folder it came from is not certain"
+	}
+	from, fingerprint, ok := originOf(u.Path)
+	if !ok {
+		return "its name is not one holdfast gives, so the path it came from is not certain"
+	}
+	if spelled(probe.AttributesOf(fi).String()) != fingerprint {
+		return "its size or modification time is not the one in its name, so it is not the file holdfast kept, or it was changed"
+	}
+	u.From = from
+	return ""
+}
+
+// printable reports whether p can be printed to a terminal and pasted back as itself.
+func printable(p string) bool {
+	return utf8.ValidString(p) && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// look establishes what is at the path the original came from.
+func (u *UnrecordedOriginal) look(fi os.FileInfo, rows []store.UndoJob) (why string) {
+	at, err := os.Lstat(u.From)
+	switch {
+	case notThere(err):
+		u.At = AtNothing
+		for _, j := range rows {
+			if j.Path != u.From && u.madeFromThis(j) {
+				u.At, u.Output = AtOutput, j.Path
+			}
+		}
+		return ""
+	case err != nil:
+		return "what is at the path it came from could not be read: " + err.Error()
+	case !at.Mode().IsRegular():
+		return "what is at the path it came from is a link, a folder or a special file"
+	case os.SameFile(at, fi):
+		if u.Links < 2 {
+			return "the path it came from leads to this very file, which has only one name"
+		}
+		u.At = AtSame
+		return ""
+	}
+	u.At = AtOther
+	for _, j := range rows {
+		if j.Path == u.From && u.madeFromThis(j) {
+			u.At, u.Output = AtOutput, j.Path
+		}
+	}
+	return ""
+}
+
+// madeFromThis reports whether j is a finished swap of a source of this original's size whose
+// output is still at its path, as the swap left it.
+func (u *UnrecordedOriginal) madeFromThis(j store.UndoJob) bool {
+	if !u.swappedHere(j) {
+		return false
+	}
+	at, err := os.Lstat(j.Path)
+	return err == nil && at.Mode().IsRegular() && probe.AttributesOf(at).String() == j.Fingerprint
+}
+
+// swappedHere reports whether j is a finished swap of a source of this original's size.
+func (u *UnrecordedOriginal) swappedHere(j store.UndoJob) bool {
+	return j.Status == store.Done && j.SourceBytes != nil && *j.SourceBytes == u.Bytes
+}
+
+// claimed says what in the ledger speaks for the file although no live record names it, or why
+// the ledger cannot answer for it at all. "" is the ledger's word that nothing does.
+func (u *UnrecordedOriginal) claimed(fi os.FileInfo, records []store.Retained, rows []store.UndoJob) (why string) {
+	for _, r := range records {
+		if filepath.Clean(r.RetainedPath) == u.Path {
+			// Only a restored one: a live one was left out before this.
+			return "the ledger says this original was restored, and yet it is here"
+		}
+		if r.RestoredAt != nil || filepath.Base(r.RetainedPath) != filepath.Base(u.Path) {
+			continue
+		}
+		// The name carries size and time, so a live record with the same one is about this file
+		// unless its own is there too. Its folder may have moved, or be reached another way.
+		if at, err := os.Stat(r.RetainedPath); err != nil || os.SameFile(at, fi) {
+			return "a live record names a file with this very name at " + printed(r.RetainedPath) +
+				": the folder may have moved (see `holdfast reroot`), or be reached by another path"
+		}
+	}
+	known := false
+	for _, j := range rows {
+		switch j.Status {
+		case store.Probing, store.Encoding, store.Verifying:
+			return "the ledger shows a job at work on " + printed(j.Path) + ", which may be about to record it. " +
+				"If holdfast was stopped or killed, start it, let one scan finish and ask again"
+		case store.Indeterminate:
+			return "the outcome of a swap of " + printed(j.Path) + " is not known yet: settle that first with `holdfast resolve`"
+		}
+		// Which rows show that THIS ledger is the one the original was swapped under. Another
+		// install's, or a new one, can hold rows for the same path; it has no swap of a file this
+		// size, and no interrupted job on this very file.
+		thisFile := j.Path == u.From && spelled(j.Fingerprint) == spelled(probe.AttributesOf(fi).String())
+		known = known || u.swappedHere(j) ||
+			thisFile && (u.At == AtSame || j.Status == store.Pending || j.Status == store.AppliedDespiteError)
+	}
+	if !known {
+		return "this ledger has no trace of the job that kept it, so it may belong to another ledger, " +
+			"such as an earlier state_dir or a second holdfast"
+	}
+	return ""
+}
+
+// printed is a path from the ledger as a message may carry it.
+func printed(p string) string {
+	if printable(p) {
+		return p
+	}
+	return fmt.Sprintf("%q", p)
+}
+
+// unsettled says why the file may still be in the middle of a swap, going by its inode alone.
+func unsettled(fi os.FileInfo, now time.Time) (why string) {
+	at, ok := inodeChanged(fi)
+	if !ok {
+		return "when it was put there could not be read"
+	}
+	if now.Sub(at) < UnrecordedSettle {
+		return fmt.Sprintf("it was put there or changed less than %s ago, so a swap may still be under way", UnrecordedSettle)
+	}
+	return ""
+}

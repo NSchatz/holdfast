@@ -148,8 +148,8 @@ the record up to date. With the window off that file waits as well, since no new
 written.
 
 What this does not cover is an original with no record: a run that stops between the swap and the
-write of its record leaves the original in `.holdfast-undo`, and no command lists, restores or
-releases it. The log line `swapped, but could not record the retained original` names it where
+write of its record leaves the original in `.holdfast-undo`, and no command restores or
+releases it. [One lists it](#originals-with-no-record). The log line `swapped, but could not record the retained original` names it where
 holdfast was still able to log.
 
 ## When the window closes
@@ -305,6 +305,55 @@ Every refusal exits non-zero and has changed **nothing** on disk.
   exactly as a swap over a rewritten source would. Both fingerprints are named.
 - **A file has appeared at the original's own path** after a container-changing swap
   removed it. Restoring would clobber it, so it does not.
+
+<a id="originals-with-no-record"></a>
+
+## Originals with no record
+
+The record is written after the swap. A run killed in between, or a rename that reported an error
+and took effect all the same, can leave an original in `.holdfast-undo` that no record names. So
+can an undo link left behind when the window was turned off. Nothing restores or releases such a
+file. To find them:
+
+```bash
+holdfast restore --config config.yaml --unrecorded
+```
+
+It works beside a running daemon and changes nothing: no file, no record. SQLite may make its own
+`jobs.db-wal` and `jobs.db-shm` beside the ledger, as for any reader. For each file it shows the
+size, the path it came from, what is there now (nothing, holdfast's own output made from it,
+another file, or the same file), and whether it is only a second name (hard link) that holds no
+space of its own.
+
+**Steps to put it back or remove it** are printed only for a file it is certain about. Stop
+holdfast before you use them, run the report again, and act on what it still lists. The moves
+never overwrite a file. An original you put back may be encoded again by the next scan, unless
+`exclude_paths` covers it. Where nothing is at the path it came from, no removal step is given:
+the original may be the only copy.
+
+**It says `cannot tell`**, and prints no steps, where
+
+- the ledger is missing or cannot be read, or was written by another version of holdfast;
+- the ledger has no trace of the job that kept the file: no finished swap of a source of that size
+  at that path, and no interrupted job on that very file. The ledger may then be the wrong one, or
+  the row was pruned;
+- a job is at work on that path, or a swap there is waiting for `holdfast resolve`. A killed run
+  looks like a job at work until holdfast has started again and begun a scan;
+- the file was put there, or changed in any way, less than an hour ago;
+- a live record names a file with the same name in another place: the folder may have moved, see
+  [`holdfast reroot`](reroot.md);
+- a record says the file was restored;
+- the name is not one holdfast gives, the file's size or time is not the one in its name, or the
+  `.holdfast-undo` folder is itself a link or a mount. The path it came from is then not certain;
+- what is at that path is a link or could not be read.
+
+**It looks where a scan looks**, and names the folders it did not look in: excluded ones, any it
+could not read, and a library root that is missing or holds no media, which is what storage that
+is not mounted looks like. Storage missing further down is not noticed.
+
+It exits 0 when it could look, whatever it found, and 1 when the ledger or a library root could
+not be read. If two holdfast installs work on one library, each knows only its own records, so run
+it for both and remove nothing the other one lists as retained.
 
 ## After a restore
 

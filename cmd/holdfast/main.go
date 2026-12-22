@@ -84,6 +84,7 @@ Run "holdfast <command> -h" for command flags.
   holdfast plan --config config.yaml --json        # the same plan as one JSON document
   holdfast restore --config config.yaml            # what is retained, and for how long
   holdfast restore --config config.yaml <path>     # put that original back
+  holdfast restore --config config.yaml --unrecorded   # originals kept on disk that no undo record names
   holdfast requeue --config config.yaml <path>     # re-open that file's terminal row
   holdfast requeue --config config.yaml --failed   # re-open every row parked at max_failures
   holdfast reroot --config config.yaml --from /media/old --to /media/new   # what a root move would rewrite
@@ -508,6 +509,9 @@ func validateScratch(cfg *config.Config, stderr io.Writer) int {
 // library walk - because none of those bear on moving one file back into place.
 func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	unrecorded := fs.Bool("unrecorded", false,
+		"report the originals in "+engine.UndoDirName+" folders that no live undo record names, with the steps to put "+
+			"each back or remove it by hand; changes nothing")
 	cfg, code := loadConfig(fs, args, stderr)
 	if cfg == nil {
 		return code
@@ -516,6 +520,14 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	if len(rest) > 1 {
 		fmt.Fprintf(stderr, "holdfast: restore takes at most one path (got %d)\n", len(rest))
 		return 2
+	}
+	if *unrecorded {
+		if len(rest) > 0 {
+			fmt.Fprintf(stderr, "holdfast: restore --unrecorded takes no path (got %q): it reports, and restores nothing\n", rest[0])
+			return 2
+		}
+		// Before the store is opened: that door writes, and creates a ledger where there is none.
+		return reportUnrecorded(cfg, stdout, stderr)
 	}
 
 	log := logging.New(cfg.LogLevel)
@@ -528,7 +540,11 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 
 	undo := engine.NewUndoWindow(*cfg, st, log)
 	if len(rest) == 0 {
-		return listRetained(context.Background(), undo, cfg, stdout, stderr)
+		code := listRetained(context.Background(), undo, cfg, stdout, stderr)
+		if code == 0 {
+			fmt.Fprintln(stdout, "an original with no undo record is not in this list: holdfast restore --config <file> --unrecorded looks for those")
+		}
+		return code
 	}
 	return restoreOne(context.Background(), undo, rest[0], stdout, stderr)
 }
@@ -1075,11 +1091,17 @@ func startupDecision(cfg *config.Config) startup.Result {
 // the caller can name them, because a decision taken over part of the configuration is one
 // its reader has to be told the shape of.
 func startupDecisionScoped(cfg *config.Config, scope classifyScope) startup.Result {
+	return startup.Run(startupCheckOf(cfg, scope))
+}
+
+// startupCheckOf builds the check that decision takes. `restore --unrecorded` runs it without
+// the scratch directories, whose check is the one part that writes.
+func startupCheckOf(cfg *config.Config, scope classifyScope) startup.Check {
 	only := []string(nil)
 	if scope.scoped() {
 		only = []string{scope.Root}
 	}
-	return startup.Run(startup.Check{
+	return startup.Check{
 		Roots:        cfg.LibraryRoots,
 		ClassifyOnly: only,
 		StateDir:     stateDirPath(cfg),
@@ -1100,7 +1122,7 @@ func startupDecisionScoped(cfg *config.Config, scope classifyScope) startup.Resu
 		// What the engine asks about storage after the start (Storage.Admit), through a
 		// view built per question: this one caches the mount table.
 		Fresh: startupPlatform,
-	})
+	}
 }
 
 // startupCheck runs the whole-run start-or-refuse decision and reports it. On a

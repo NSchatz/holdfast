@@ -104,7 +104,7 @@ unleash:
 # engine, so a test named here is a test a pull request waits for.
 holdfast-slices:
   - package: internal/engine
-    files: [verify.go, swap.go, undo.go, undo_live.go, storage.go, source_room.go]
+    files: [verify.go, swap.go, undo.go, undo_live.go, unrecorded.go, storage.go, source_room.go]
     tests:
       # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
       - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
@@ -226,6 +226,16 @@ holdfast-slices:
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
       - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
       - TestStorage_AReplacedFileGivesUpItsOldRow
+      # unrecorded.go: which originals no record names, and when that cannot be told.
+      - TestFindUnrecorded_SaysWhatIsAtThePathItCameFrom
+      - TestFindUnrecorded_LeavesOutWhatALiveRecordNames
+      - TestFindUnrecorded_LeavesOutWhatIsSettledDuringTheReport
+      - TestFindUnrecorded_ReadsTheNameOfAnEarlierBuild
+      - TestFindUnrecorded_CannotTell
+      - TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne
+      - TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure
+      - TestFindUnrecorded_CoversWhatAScanCovers
+      - TestOriginOf_RefusesANameThatCanHaveComeFromTwoPaths
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free
