@@ -158,6 +158,9 @@ func TestRequeue_AGuardTokenReopensEveryRowCarryingIt(t *testing.T) {
 	})
 
 	code, out, errOut := cli(t, "requeue", "--config", cfgPath, "--guard", engine.SkipLowBitrate)
+	if !strings.Contains(out, "requeue <path>") {
+		t.Errorf("the output does not say that a row under another name can still hold a file:\n%s", out)
+	}
 	if code != 0 {
 		t.Fatalf("requeue exited %d, want 0 (stderr: %s)", code, errOut)
 	}
@@ -199,6 +202,9 @@ func TestRequeue_FailedReopensAParkedRowSoTheNextScanClaimsIt(t *testing.T) {
 	}
 
 	code, out, errOut := cli(t, "requeue", "--config", cfgPath, "--failed")
+	if !strings.Contains(out, "requeue <path>") {
+		t.Errorf("the output does not say that a row under another name can still hold a file:\n%s", out)
+	}
 	if code != 0 {
 		t.Fatalf("requeue --failed exited %d, want 0 (stderr: %s)", code, errOut)
 	}
@@ -628,5 +634,8 @@ func TestRequeue_NamesTheRowsOfTheFilesOtherNames(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "requeue <path>") {
+		t.Errorf("a requeue by path, which re-opens every name, says that a name can be left:\n%s", out)
 	}
 }

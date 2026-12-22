@@ -186,7 +186,8 @@ rather than a guess at which one you meant.
 A path means the file, whichever name of its folder you use: rows written for the same file under
 another name, through a link or a bind mount, are re-opened with it and printed. Where such a row's
 path cannot be looked at, it is printed as left alone, because it may hold the file still; requeue
-that path too.
+that path too. `--guard` and `--failed` choose rows and not files, so a row under another name can
+still hold a file they re-opened; they say so, and a requeue with the path re-opens every name.
 
 It re-opens by the same mechanism a configuration change does - clearing what the row
 recorded - rather than by deleting the row, which would take a `done` row's contribution to

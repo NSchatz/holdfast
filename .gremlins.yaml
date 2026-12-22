@@ -224,6 +224,8 @@ holdfast-slices:
       - TestTwoNames_ANameThatCannotBeLookedAtStillHolds
       - TestTwoNames_AMountThatTookItsMountpointWithItIsAway
       - TestTwoNames_RequeueReopensEveryName
+      - TestTwoNames_ADeclinedMountIsRemembered
+      - TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile
       - TestTwoNames_RequeueNamesARowItCannotPlace
       - TestTwoNames_TooManyNamesAreSaidOnce
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink

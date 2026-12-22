@@ -146,6 +146,10 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 		fmt.Fprintf(stdout, "re-opened: %s\n", p)
 	}
 	fmt.Fprintf(stdout, "re-opened %d row(s); the next scan runs the guards over them again.\n", len(res.Reopened))
+	if sel.Path == "" {
+		fmt.Fprintln(stdout, "a file whose folder has another name, through a link or a bind mount, can still be held by a row under "+
+			"that name: `holdfast requeue <path>` re-opens the rows of all its names.")
+	}
 	if res.AttemptsCleared > 0 {
 		fmt.Fprintf(stdout, "%d of them had failed attempts, and those were cleared with the row; "+
 			"whatever failed those encodes will be attempted again.\n", res.AttemptsCleared)

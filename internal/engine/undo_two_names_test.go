@@ -679,6 +679,42 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	}
 }
 
+// The walk's mounts are kept, also one it declined because it had covered that folder already.
+func TestTwoNames_ADeclinedMountIsRemembered(t *testing.T) {
+	r, _, real := twoNames(t)
+	folder := filepath.Dir(real)
+	r.p.mount(folder, "")
+	r.restart(t, nil)
+	g := r.eng.storageGuard()
+	if _, point := g.point(folder); point {
+		t.Fatal("the fixture's mount was covered, so another rule holds it")
+	}
+	if err := os.Rename(folder, filepath.Join(t.TempDir(), "tv")); err != nil {
+		t.Fatal(err)
+	}
+	r.p.unmount(folder)
+	if g.nameGone(real) {
+		t.Error("a name on a declined mount that is away was taken for a removed one")
+	}
+}
+
+// A row under the other name that is about an earlier file there is not the named file's.
+func TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile(t *testing.T) {
+	r, linked, real := twoNames(t)
+	ctx := context.Background()
+	r.park(t, real, r.eng.Cfg.MaxFailures)
+	if ok, err := r.ts.Claim(ctx, linked, "1:1", "w0", 1, store.DecisionInputs{}); !ok || err != nil {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if err := r.ts.Finish(ctx, linked, "1:1", store.Skipped, &store.Outcome{Reason: SkipLowBitrate}, 0); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Requeue(ctx, r.ts, RequeueSelector{Path: real}, r.eng.Cfg.MaxFailures)
+	if err != nil || !slices.Equal(res.Reopened, []string{real}) || len(res.Unsure) != 0 {
+		t.Errorf("re-opened %v, unsure %v, %v; want only the row of the file as it is now", res.Reopened, res.Unsure, err)
+	}
+}
+
 // Requeueing one path re-opens what holds the same file under its other names.
 func TestTwoNames_RequeueReopensEveryName(t *testing.T) {
 	r, linked, real := twoNames(t)
