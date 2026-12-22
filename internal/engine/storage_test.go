@@ -126,7 +126,10 @@ func (f *storageFixture) fill(t *testing.T, d string, n int) {
 }
 
 func (f *storageFixture) Inspect(path string) (startup.Info, error) {
-	opened := strings.HasPrefix(path, "/proc/self/fd/")
+	return f.look(path, strings.HasPrefix(path, "/proc/self/fd/"))
+}
+
+func (f *storageFixture) look(path string, opened bool) (startup.Info, error) {
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return startup.Info{}, err
@@ -157,6 +160,15 @@ func (f *storageFixture) Inspect(path string) (startup.Info, error) {
 		fsys = dev
 	}
 	return startup.Info{IsDir: true, DevID: dev, Region: startup.Region{FS: fsys, Node: path + f.inodes[path]}}, nil
+}
+
+// ReadDir lists the real directory, and says it is what Inspect says of it once it is open.
+func (f *storageFixture) ReadDir(path string) (startup.Info, []startup.Entry, error) {
+	info, ents, err := f.Platform.ReadDir(path)
+	if err == nil {
+		info, err = f.look(path, true)
+	}
+	return info, ents, err
 }
 
 func (f *storageFixture) MountPoint(path string) (bool, error) {

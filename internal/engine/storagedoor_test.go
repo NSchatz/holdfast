@@ -101,6 +101,15 @@ func (m *mountable) Inspect(path string) (startup.Info, error) {
 	return info, err
 }
 
+// ReadDir lists the real directory, and says it is what Inspect says it is.
+func (m *mountable) ReadDir(path string) (startup.Info, []startup.Entry, error) {
+	info, ents, err := m.Platform.ReadDir(path)
+	if err == nil {
+		info, err = m.Inspect(path)
+	}
+	return info, ents, err
+}
+
 func (m *mountable) FSType(path string) (string, error) {
 	if _, typ := m.over(path); typ != "" {
 		return typ, nil

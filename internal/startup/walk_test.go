@@ -23,7 +23,7 @@ import (
 func enumerated(f *fakeFS, res Result) []string {
 	var out []string
 	for _, dir := range res.Coverage {
-		ents, err := f.ReadDir(dir)
+		_, ents, err := f.ReadDir(dir)
 		if err != nil {
 			continue
 		}
@@ -687,7 +687,7 @@ type recordingFS struct {
 	listed []string
 }
 
-func (r *recordingFS) ReadDir(p string) ([]Entry, error) {
+func (r *recordingFS) ReadDir(p string) (Info, []Entry, error) {
 	r.listed = append(r.listed, cleanPath(p))
 	return r.fakeFS.ReadDir(p)
 }
