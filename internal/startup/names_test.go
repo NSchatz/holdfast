@@ -38,7 +38,7 @@ func TestOtherNames_AreEveryPathTheWalkMetAFolderBy(t *testing.T) {
 	}
 }
 
-// Links that lead back up, or into one another, make names without end.
+// Links that lead back up, or into one another, could make names without end.
 func TestOtherNames_EndsWhereLinksLoop(t *testing.T) {
 	f := newFS()
 	f.mkfile("/srv/media/tv/a.mkv")
@@ -47,8 +47,8 @@ func TestOtherNames_EndsWhereLinksLoop(t *testing.T) {
 	f.symlink("/srv/media/tv/x", "/srv/media/x")
 	f.symlink("/srv/media/x/tv", "/srv/media/tv")
 	res := Run(storageCheck(f))
-	if got, all := res.Storage.OtherNames("/srv/media/tv/up/a.mkv"); all || !slices.Contains(got, "/srv/media/tv/a.mkv") || len(got) > 2*maxOtherNames {
-		t.Errorf("%d names, all = %v; want a bounded number with the plain one among them, and to hear that some are missing: %v", len(got), all, got)
+	if got, all := res.Storage.OtherNames("/srv/media/tv/up/a.mkv"); !all || !slices.Contains(got, "/srv/media/tv/a.mkv") || len(got) != 3 {
+		t.Errorf("%d names, all = %v; want the three the walk met, the plain one among them: %v", len(got), all, got)
 	}
 }
 

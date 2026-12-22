@@ -665,6 +665,18 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	if g.nameGone(linked) {
 		t.Error("a name on a mount that came after the start and is away was taken for a removed one")
 	}
+	// An ordinary folder with nothing left in it may be a mountpoint nobody knows of.
+	plain := filepath.Join(r.root, "tv", "plain")
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if g.nameGone(filepath.Join(plain, "film.mkv")) {
+		t.Error("an empty folder was taken for proof that a name was removed")
+	}
+	mustWrite(t, filepath.Join(plain, "other.txt"))
+	if !g.nameGone(filepath.Join(plain, "film.mkv")) {
+		t.Error("a name that was removed from an ordinary folder still counts")
+	}
 }
 
 // Requeueing one path re-opens what holds the same file under its other names.
