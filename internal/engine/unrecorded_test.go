@@ -107,8 +107,7 @@ func (l *keptLibrary) record(source, retained string) {
 }
 
 func (l *keptLibrary) walk() startup.Result {
-	cfg := config.Default()
-	cfg.LibraryRoots = []string{l.root}
+	cfg := config.Config{LibraryRoots: []string{l.root}, VideoExts: []string{"mkv", "avi"}}
 	if l.exclude != "" {
 		cfg.ExcludePaths = []string{l.exclude}
 	}
