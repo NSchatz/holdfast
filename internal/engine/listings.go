@@ -182,6 +182,7 @@ func (e *Engine) SetCoverage(dirs []string, entries map[string][]startup.Entry) 
 
 // SetWalk is SetCoverage over a whole startup check, the storage it accepted included.
 func (e *Engine) SetWalk(res startup.Result) {
+	e.recordStorage(res) // before the listings are handed over: it reads which were empty
 	e.publishCoverage(res.Coverage, res.Storage, res.Entries)
 }
 

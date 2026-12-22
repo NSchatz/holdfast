@@ -213,6 +213,8 @@ just before the original is retained and replaced. An encode can run for hours i
   was there gone, its files are left alone until the storage is back or holdfast restarts.
   That holds even where the new storage is local, or a declaration covers it, and whether the
   directory is named by its own path or by a link the start reached it through.
+  Put the storage back rather than restarting: a restart accepts what is mounted then, and
+  [files missing from it are taken as deleted](#storage-that-goes-away).
 - **A directory made since the start** meets the startup checks above, one folder at a time
   from the nearest directory the start covered. A plain new folder is processed, and so is
   one deleted and made again on the same storage. A mount that is not local needs its
@@ -304,3 +306,87 @@ Four consequences worth knowing:
   swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the
   walk pays nothing beneath it - and neither does any scan after it.
+
+## Storage that goes away
+
+A mount that goes away while holdfast runs leaves its bare mountpoint behind, and that directory
+still lists, empty. Every file on it is then "not there", exactly as if somebody had deleted it.
+Two things holdfast does rest on a file being gone: the
+[ledger retention pass](api-reference.md#bounding-the-ledger---history_retention_rows-off-by-default)
+removes its row, and the [undo window](undo.md#when-the-window-closes) drops the record of a
+retained original.
+
+So holdfast keeps what the startup walk saw at each library root and each mount beneath one: the
+device, the filesystem and the directory's inode. It takes a missing file as deleted only while
+the same directory is still there, and draws no conclusion beneath a root or a mount that
+
+- is not there, or cannot be listed or identified;
+- has another device, filesystem id or inode than the walk saw; or
+- is empty and was not before.
+
+Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
+row or record is decided, not only at the start of the pass. The rest of the library carries on:
+only what lies beneath that root or mount waits.
+
+A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
+cleared. Neither is repeated on every pass.
+
+While storage is away, or other storage is in its place, files at that path are not processed
+either: [each file's storage is checked](#after-the-start) before its job starts and before its
+swap, and that check logs a `warn` of its own for the same path. The two clear separately. Files
+are processed again as soon as the first storage is back. The rows and records there are judged
+again then too, except in the cases below, which wait for a restart.
+
+**An ordinary outage clears by itself**: storage that held files, then an empty mountpoint, then
+the same storage again. Where holdfast has seen two storages that may both have held files, it
+cannot know which of them a missing file was on, so it concludes nothing there **until it is
+restarted with the storage mounted**, and a second `warn` says so if the first storage returns.
+That is the case for
+
+- a root or mount that was **empty when holdfast started**, once other storage has been there;
+- a mount that **appeared over a folder** after the start;
+- **another library** in place of the first, or a mountpoint with a stray file of its own in it,
+  where any of those three numbers differs.
+
+What else to know:
+
+- **An ordinary folder is not a mount.** Empty it, delete it or make it again on storage that is
+  present, and its files are gone, as they always were.
+- **A root or a mount you empty on purpose** is held like one that went away, until it holds
+  something again or holdfast restarts.
+- **A restart while the storage is away** makes the bare mountpoint the start, so files missing
+  from it are taken as deleted. Mount the library before holdfast starts. A root that is missing
+  refuses the start; an empty one is reported and does not.
+- **Folders holdfast does not read** are not looked at: excluded ones, and any the startup walk
+  met and could not inspect, could not list or declined. That holds for a mount that was broken
+  at the start, even once it is repaired, until a restart. The undo record of a missing original
+  in one is kept, and one `info` line says so.
+- **The three numbers can repeat.** FUSE and network filesystems choose their own, and a disk
+  attached under a device number that was in use before can answer with all three the same (XFS
+  does). Another library put in place of the first is then not noticed, and files missing from it
+  are taken as deleted.
+- **A restart accepts what is mounted now.** Put another library at a path and restart, and files
+  of the first that are missing from it count as deleted. The rows and undo records of the first
+  library are safe only if it is mounted there again before holdfast next runs.
+- **An automount** that was idle when holdfast started may have been recorded by its trigger
+  rather than by what it mounts. It is then held until a restart that finds it mounted, so open
+  it before holdfast starts. One that goes idle later is mounted again by the look itself, and
+  is held only if it comes back under another device number or inode.
+- **Some mounts come back as another device**, or with another inode at their root: network and
+  FUSE mounts, and a disk that is given another device number. They stay held until a restart.
+  That keeps rows and records for longer than needed and loses nothing. The same goes for a
+  filesystem whose inode numbers change while it stays mounted.
+- **Every root and mount is looked at first**, at the start of each pass, so one that has stopped
+  answering holds up the pass. `holdfast run --file` checks only the root its file is under and
+  the mounts beneath that root, but it does still look for expired originals under every root.
+- **A mount that comes and goes between two passes**, with no swap on it, is never seen.
+- **A pool that loses one of its disks** is still the same directory and still lists the rest, so
+  the files that were on that disk look deleted. holdfast cannot see that from the outside.
+- **A file that is a symbolic link** is judged by the folder the link is in. If the link leads to
+  other storage and that goes away, its ledger row can be removed, and the file is looked at
+  again when it returns.
+- **A link to a folder** that leads nowhere is not a deleted folder: what was behind it is kept
+  until the link leads somewhere again or is deleted too. A link into a mount that went away is
+  not noticed if the bare mountpoint holds a folder of the same name.
+- **Storage that goes away and comes back within one decision**, between two checks a moment
+  apart, is not noticed.
