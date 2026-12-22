@@ -184,7 +184,8 @@ immediately.)
 **A release and a swap can want the same original.** An interrupted run can leave a source whose
 undo link is still there, with a record whose window closes later. A job that then swaps that file
 uses the link again. If that window has closed, or closes within ten minutes, the record gets a new
-one just before the rename. The release claims a record in the ledger just before it removes the
+one just before the rename. A record that knows the file by another name, through a link to its
+folder, always gets a full one, because it goes on holding the same link. The release claims a record in the ledger just before it removes the
 file. Whichever is first wins, also between two processes on one ledger: the release leaves a record
 that was given a new window, and the job skips a file whose original is being released
 (`undo-retention-failed`) until the next scan. It skips it too while a record that may name the same

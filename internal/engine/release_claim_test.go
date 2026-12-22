@@ -434,3 +434,133 @@ func TestReleaseClaim_IsShownAsBeingReleased(t *testing.T) {
 		}
 	}
 }
+
+// The record of an interrupted run can know the film by another name, and stays beside this swap's
+// own. With time left on it, it must still not take the link they share out of the new window.
+func TestReleaseClaim_ARecordUnderTheOtherNameOutlastsTheSwap(t *testing.T) {
+	ctx := context.Background()
+	r, linked, real := twoNames(t)
+	r.restart(t, nil)
+	key, sum, now := probe.Fingerprint(real), sha256f(t, real), time.Now()
+	link := retainedPathFor(real, key)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(real, link), r.ts.Retain(ctx, store.Retained{
+		SourcePath: linked, SwappedPath: linked, RetainedPath: retainedPathFor(linked, key), SourceBytes: 1,
+		SwappedFingerprint: "1:1", RetainedAt: now.Add(-23 * time.Hour).Unix(), ExpiresAt: now.Add(time.Hour).Unix()})); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, real)
+	r.eng.undoNow = func() time.Time { return now.Add(2 * time.Hour) }
+	r.eng.ReleaseExpired(ctx)
+	if sha256f(t, real) != sum && (!exists(link) || sha256f(t, link) != sum) {
+		t.Fatal("the original was deleted two hours into its window")
+	}
+
+	// The same at the retention alone, whatever else may hold such a job back.
+	r, linked, real = twoNames(t)
+	key = probe.Fingerprint(real)
+	left := time.Now().Add(r.eng.Cfg.UndoWindow() - time.Minute)
+	if err := r.ts.Retain(ctx, store.Retained{SourcePath: linked, SwappedPath: linked, RetainedPath: retainedPathFor(linked, key),
+		SourceBytes: 1, SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: left.Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.eng.undo().retain(ctx, real, key); err != nil {
+		t.Fatal(err)
+	}
+	if got := onlyRetained(t, r.ts).ExpiresAt; got <= left.Unix() {
+		t.Errorf("the other record expires at %d, a minute before this swap's window does", got)
+	}
+}
+
+// A link or a source that cannot be read is no finding that the source changed.
+func TestReleaseClaim_AnUnreadableLinkIsNotAReplacedSource(t *testing.T) {
+	for name, change := range map[string]func(*undoRig, *testing.T, string){
+		"the link": closedArea,
+		"the source": func(_ *undoRig, t *testing.T, src string) {
+			if err := errors.Join(os.Remove(src), os.Symlink(src, src)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+			sum, link := sha256f(t, src), retainedPathFor(src, probe.Fingerprint(src))
+			changed := false
+			r.eng.Store = &askedStore{r.ts, func() {
+				if !changed && exists(link) {
+					changed = true
+					change(r, t, src)
+				}
+			}}
+			r.process(t, src)
+			_ = os.Chmod(filepath.Dir(link), 0o755)
+			if !changed || !exists(link) || sha256f(t, link) != sum {
+				t.Fatalf("changed %v, link there %v; want the original kept", changed, exists(link))
+			}
+			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Outcome.Reason != SkipUndoRetentionFailed || row.FailCount != 0 {
+				t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+			}
+			r.warnedOf(t, link, "could not be read")
+			if strings.Contains(r.logs.String(), "source changed") || strings.Contains(r.logs.String(), "no longer the file") {
+				t.Errorf("the log says the source was replaced:\n%s", r.logs)
+			}
+		})
+	}
+}
+
+// Another file of the same size and time finds its retained name taken by the earlier original. It
+// waits until somebody moves that one, so the log has to say where it is.
+func TestReleaseClaim_AnEarlierOriginalAtTheNameIsSaid(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("found after the encode=%v", late), func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+			sum, link := sha256f(t, src), retainedPathFor(src, probe.Fingerprint(src))
+			strand := func() error {
+				if exists(link) {
+					return nil
+				}
+				err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
+				r.twin(t, src)
+				return err
+			}
+			if late {
+				r.eng.fsyncPath = func(string) error { return strand() } // the encode is there, and the swap is next
+			} else if err := strand(); err != nil {
+				t.Fatal(err)
+			}
+			r.process(t, src)
+			if sha256f(t, link) != sum || codecOf(t, r.ffprobe, src) == "hevc" || encoded(r.rec, src) != late {
+				t.Fatalf("encoded = %v; want both files as they were", encoded(r.rec, src))
+			}
+			r.warnedOf(t, link, "earlier original")
+		})
+	}
+}
+
+// Any other file at the name is not taken for one.
+func TestReleaseClaim_AnotherFileAtTheNameIsNoOriginal(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	key := probe.Fingerprint(src)
+	if _, ok := earlierOriginalAt(src, key); ok {
+		t.Error("the file's own link was taken for an earlier original")
+	}
+	if err := errors.Join(os.Remove(link), os.WriteFile(link, []byte("another file"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := earlierOriginalAt(src, key); ok {
+		t.Error("a file of another size and time was taken for an earlier original")
+	}
+}
+
+// warnedOf asserts that one warning names path and says what.
+func (r *undoRig) warnedOf(t *testing.T, path, what string) {
+	t.Helper()
+	for _, l := range strings.Split(r.logs.String(), "\n") {
+		if strings.Contains(l, `"level":"WARN"`) && strings.Contains(l, path) && strings.Contains(l, what) {
+			return
+		}
+	}
+	t.Errorf("no warning names %s and says %q:\n%s", path, what, r.logs)
+}

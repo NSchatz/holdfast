@@ -118,3 +118,20 @@ func (e *Engine) reportUnrecorded(ctx context.Context, f, retained string, err e
 	}
 	e.Log.Warn("swapped, but could not record the retained original (it will not be released automatically until the record exists)", args...)
 }
+
+// sayNotRetained says that f, at fingerprint key, is skipped because its original could not be
+// retained. It is a warning where a link that may be the last copy of an original is left behind.
+func (e *Engine) sayNotRetained(f, key, state string, err error) {
+	if errors.Is(err, errLinkUnproven) {
+		e.Log.Warn("skip (the original was linked, but the link or the source could not be read afterwards, so the link is kept - "+state+")",
+			"file", f, "retained", retainedPathFor(f, key), "err", err)
+		return
+	}
+	if path, ok := earlierOriginalAt(f, key); ok && errors.Is(err, errRetentionExists) {
+		e.Log.Warn("skip (an earlier original is held under the name this file's would get, and it may be the last copy - "+state+")",
+			"file", f, "retained", path, "err", err,
+			"next", "unless `holdfast restore` lists it, move it back or remove it by hand; the file is taken on the next scan after that")
+		return
+	}
+	e.Log.Info("skip (the original could not be retained, so the swap could not be undone - "+state+")", "file", f, "err", err)
+}
