@@ -116,7 +116,7 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 		// submission arrives resolved. It is one directory with one real path, which the
 		// start checked, so it is admitted. A bind mount of it is not: that is a second real
 		// path to the same files, and the region rule in meet declines it.
-		if !prev.pruned && !r.excluded(child) && live == prev.info && child == target {
+		if !r.excluded(child) && live == prev.info && child == target {
 			if known, kerr := r.resolvedForm(prev.path); kerr == nil && known == target {
 				return live, nil
 			}

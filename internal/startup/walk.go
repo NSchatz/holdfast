@@ -79,7 +79,7 @@ func (r *checkRun) walkRoot(root string, info Info) {
 // did not list it, so a later spelling of it is declined rather than descended.
 type regionEntry struct {
 	path string
-	// info is what was entered, zero where the region was only pruned.
+	// info is what was entered, zero where it was pruned instead, which is no directory's Info.
 	info   Info
 	err    error
 	denied bool

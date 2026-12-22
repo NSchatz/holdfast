@@ -12,6 +12,8 @@ import (
 //	/srv/media/nas         an NFS mount with a declaration, holding films/
 //	/srv/media/a-link      a link to /srv/media/real, so the walk covers it as a-link
 //	/srv/media/skip        excluded
+//	/srv/media/b-link      a link to /srv/media/hidden, which is excluded under that name
+//	/srv/media/bound       a bind mount of /srv/spare, on the same filesystem
 func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	t.Helper()
 	f := newFS()
@@ -21,13 +23,17 @@ func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	f.mkdir("/srv/media/real/sub")
 	f.symlink("/srv/media/a-link", "/srv/media/real")
 	f.mkdir("/srv/media/skip")
+	f.mkdir("/srv/media/hidden")
+	f.symlink("/srv/media/b-link", "/srv/media/hidden")
+	f.mkdir("/srv/spare")
+	f.bind("/srv/media/bound", "/srv/spare")
 	f.mkdir("/outside/films")
 	res := Run(Check{
 		Roots:        []string{"/srv/media"},
 		StateDir:     "/var/lib/holdfast",
 		Declarations: []string{"/srv/media/nas", "/srv/media/later"},
 		IsMediaFile:  mediaByExt,
-		Excluded:     func(dir string) bool { return dir == "/srv/media/skip" },
+		Excluded:     func(dir string) bool { return dir == "/srv/media/skip" || dir == "/srv/media/hidden" },
 		Platform:     f,
 		Fresh:        func() Platform { return f },
 	})
@@ -99,11 +105,18 @@ func TestAdmit(t *testing.T) {
 			change: func(f *fakeFS) { f.mount("/srv/media/tv/show", "ext4") }, dir: "/srv/media/tv/show",
 			refusedAt: "/srv/media/tv/show", why: "no longer the storage"},
 		"a covered folder another folder was bound over": {
-			change: func(f *fakeFS) { f.mkdir("/srv/spare"); f.bind("/srv/media/tv/show", "/srv/spare") },
+			change: func(f *fakeFS) { f.mkdir("/srv/other"); f.bind("/srv/media/tv/show", "/srv/other") },
 			dir:    "/srv/media/tv/show", refusedAt: "/srv/media/tv/show", why: "no longer the storage"},
 		"a declared mount that went away": {
 			change: func(f *fakeFS) { delete(f.table, "/srv/media/nas"); f.remake("/srv/media/nas") },
 			dir:    "/srv/media/nas", refusedAt: "/srv/media/nas", why: "no longer the storage"},
+		"a bind mount that went away": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/bound")
+				delete(f.binds, "/srv/media/bound")
+				f.mkdir("/srv/media/bound")
+			},
+			dir: "/srv/media/bound", refusedAt: "/srv/media/bound", why: "no longer the storage"},
 		"a root that became an undeclared mount": {
 			change: func(f *fakeFS) { f.mount("/srv/media", "nfs4"); f.remake("/srv/media/tv") },
 			dir:    "/srv/media/tv", refusedAt: "/srv/media", why: "non-local (nfs4)", declaration: "/srv/media"},
@@ -129,6 +142,8 @@ func TestAdmit(t *testing.T) {
 			dir: "/srv/media/tv/show", refusedAt: "/srv/media/tv/show", why: "beneath no configured library root"},
 
 		"an excluded folder": {dir: "/srv/media/skip", refusedAt: "/srv/media/skip", why: "exclude_paths"},
+		"a folder excluded under its own name and covered under a link's": {
+			dir: "/srv/media/hidden", refusedAt: "/srv/media/hidden", why: "exclude_paths"},
 		"a late bind mount of an excluded folder": {
 			change: func(f *fakeFS) { f.bind("/srv/media/copy", "/srv/media/skip") }, dir: "/srv/media/copy",
 			refusedAt: "/srv/media/copy", why: "excludes"},
