@@ -28,7 +28,7 @@ that touches the engine or anything it depends on vets it and runs its fast test
 list cannot be read or is empty, if it names a test that does not exist, or if a named test did not run and pass. A
 change to the Makefile, a workflow or `go.mod` runs every package, every check and those fast tests, but not the rest of
 the engine's suite.
-The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, weights in
+The tests run on 6 runners, two shards side by side on each (`pr-shard.sh --pair`), dealt by expected duration (`scripts/pr-shard.sh`, weights in
 `scripts/pr-shard-weights.tsv`); when the shards drift apart, `scripts/pr-shard-weights-refresh.sh <run id>` rebuilds
 the weights from a green run's uploaded `go test -json`.
 `mutation.yml` stays diff-scoped on every PR. **The full gate runs nightly on main** (`ci.yml`: `make check` with the

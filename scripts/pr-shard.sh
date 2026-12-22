@@ -23,6 +23,10 @@
 # then this shard's slowest tests. Unset, it is the plain `go test`.
 #
 # Usage: scripts/pr-shard.sh <k> <n> <import-path>...
+#        scripts/pr-shard.sh --pair <k> <n> <import-path>...
+#          runs shards 2k and 2k+1 of 2n side by side, for runner k of n: a package's tests mostly
+#          wait for ffmpeg one after another, so one shard leaves most of a runner idle. The second
+#          shard's log follows the first's, and its JSON goes beside PR_SHARD_JSON as <file>-2.json.
 #        scripts/pr-shard.sh --plan <n> < lines of "<import path>\t<TestName>"
 #          prints the whole deal (`deal\t<k>\t<name>\t<weight>`), each shard's load
 #          (`load\t<k>\t<seconds>`) and flag (`args\t<k>\t-run|-skip\t<regex>`); runs no test.
@@ -127,6 +131,22 @@ if [ "${1:-}" = "--plan" ]; then
     [ -n "$a" ] && printf 'args\t%d\t%s\n' "$s" "$a"
   done
   exit 0
+fi
+
+if [ "${1:-}" = "--pair" ]; then
+  k="$2"; n=$((2 * $3)); shift 3
+  [ "$#" -gt 0 ] || { echo "pr-shard: no packages"; exit 0; }
+  read -ra args <<<"${PR_SHARD_TEST_FLAGS:--race -timeout 90m}"
+  # Builds the test binaries once for both. A build that fails is the shards' to report.
+  go test "${args[@]}" -list '^$' "$@" > /dev/null 2>&1 || true
+  log="$(mktemp)"; trap 'rm -f "$log"' EXIT
+  PR_SHARD_JSON="${PR_SHARD_JSON:+${PR_SHARD_JSON%.json}-2.json}" \
+    "${BASH_SOURCE[0]}" $((2 * k + 1)) "$n" "$@" > "$log" 2>&1 &
+  second=$!; rc=0
+  "${BASH_SOURCE[0]}" $((2 * k)) "$n" "$@" || rc=$?
+  wait "$second" || rc=$?
+  cat "$log"
+  exit "$rc"
 fi
 
 k="$1"; n="$2"; shift 2

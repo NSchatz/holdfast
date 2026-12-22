@@ -233,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -264,21 +264,21 @@ jobs:
         if: needs.plan.outputs.ui == 'true'
         run: make ui-build
 
-      # The tests are dealt by expected duration (scripts/pr-shard-weights.tsv). The shard's
-      # `go test -json` is uploaded so scripts/pr-shard-weights-refresh.sh <run id> can rebuild the
+      # The tests are dealt by expected duration (scripts/pr-shard-weights.tsv), two shards to a
+      # runner. Their `go test -json` is uploaded so scripts/pr-shard-weights-refresh.sh <run id> can rebuild the
       # weights from a green run; the log stays the package lines, failures and slowest tests.
-      - name: go test (shard ${{ matrix.shard }} of 8)
+      - name: go test (runner ${{ matrix.shard }} of 6, two shards)
         env:
           PKGS: ${{ needs.plan.outputs.pkgs }}
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
-        run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
+        run: ./scripts/pr-shard.sh --pair ${{ matrix.shard }} 6 $PKGS
 
       - name: upload the shard's test timings
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-shard-json-${{ matrix.shard }}
-          path: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
+          path: ${{ runner.temp }}/pr-shard-*.json
           if-no-files-found: ignore
           retention-days: 14
 

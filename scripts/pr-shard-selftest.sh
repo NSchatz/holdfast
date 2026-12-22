@@ -147,6 +147,30 @@ longest="$(sed "s|^|$p\t|" <<<"$real" | "$script" --plan 8 2>/dev/null | awk -F'
 if [ "$longest" -gt 0 ] && [ "$longest" -lt 125000 ]; then ok "the longest pattern is $longest bytes, of the 131071 one argument can hold"
 else bad "the longest pattern is $longest bytes; one argument holds 131071"; fi
 
+# --pair, with a go that only records what it is asked to run: runners 0 and 1 of 2 run exactly the
+# four shards of --plan 4, and a failure of either shard of a pair is the pair's.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/go" <<'GO'
+#!/usr/bin/env bash
+if [ "$1" = list ]; then sed -n 's/^module //p' go.mod; exit; fi
+case " $* " in *" -list "*) exit 0 ;; esac
+while [ "$#" -gt 1 ]; do case "$1" in -run|-skip) printf '%s\t%s\n' "$1" "$2" >> "$GO_CALLS"; [ "$1 $2" != "$GO_FAILS" ] || exit 1; break ;; esac; shift; done
+GO
+chmod +x "$tmp/bin/go"
+pkg="$(sed -n 's/^module //p' "$here/go.mod")/internal/queuekey"
+pair() { # <what fails> <runner>
+  ( cd "$here" && PATH="$tmp/bin:$PATH" GO_CALLS="$tmp/calls" GO_FAILS="$1" PR_SHARD_JSON="" PR_SHARD_WEIGHTS="$tmp/missing" "$script" --pair "$2" 2 "$pkg" ) >/dev/null 2>&1
+}
+want="$(cd "$here" && grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' internal/queuekey/*_test.go | sed -E "s|^func |$pkg\t|; s/\($//" |
+  grep -v 'TestMain$' | PR_SHARD_WEIGHTS="$tmp/missing" "$script" --plan 4 2>/dev/null | awk -F'\t' '$1 == "args" { print $3 "\t" $4 }')"
+: > "$tmp/calls"
+if pair "" 0 && pair "" 1 && [ "$(wc -l <<<"$want")" -eq 4 ] && [ "$(sort "$tmp/calls")" = "$(sort <<<"$want")" ]; then
+  ok "two pairs run exactly the four shards"
+else bad "two pairs ran '$(cat "$tmp/calls")', want '$want'"; fi
+missed=""
+for s in 0 1 2 3; do pair "$(sed -n "$((s + 1))p" <<<"$want" | tr '\t' ' ')" $((s / 2)) && missed="$missed $s"; done
+[ -z "$missed" ] && ok "a failure of either shard fails the pair" || bad "a pair passed although shard$missed failed"
+
 # 5. The refresh script rebuilds the file from go test -json output: measured rows replace,
 #    unmeasured rows stay, subtests and non-JSON lines are ignored, and the result deals.
 mkdir -p "$tmp/run/pr-shard-json-0"
