@@ -581,3 +581,28 @@ func TestRestore_ListsAClaimedOriginalAsBeingReleased(t *testing.T) {
 		t.Errorf("exit %d, want the record listed as being released:\n%s%s", code, out, errOut)
 	}
 }
+
+// A kept original waits for a person, so the list says why and what to do, and no window.
+func TestRestore_ListsWhyAnOriginalIsKept(t *testing.T) {
+	cfgPath, lib, state, src := undoLibrary(t, 24, "")
+	st := openStore(t, state)
+	for reason, name := range map[store.KeptReason]string{store.KeptCopyMissing: "gone.mkv", store.KeptCopyDamaged: "cut.mkv"} {
+		p := filepath.Join(filepath.Dir(src), name)
+		if err := st.Retain(context.Background(), store.Retained{SourcePath: p, SwappedPath: p,
+			RetainedPath: filepath.Join(lib, engine.UndoDirName, name), SourceBytes: 1, SwappedFingerprint: "1:1",
+			RetainedAt: 1, ExpiresAt: reason.Expiry()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	code, out, errOut := cli(t, "restore", "--config", cfgPath)
+	for name, want := range map[string]string{"gone.mkv": "is missing", "cut.mkv": "is damaged"} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			found = found || strings.Contains(line, name) && strings.Contains(line, want) && !strings.Contains(line, " left ")
+		}
+		if code != 0 || !found {
+			t.Errorf("exit %d, no line lists %s as %q:\n%s%s", code, name, want, out, errOut)
+		}
+	}
+}

@@ -104,7 +104,7 @@ unleash:
 # engine, so a test named here is a test a pull request waits for.
 holdfast-slices:
   - package: internal/engine
-    files: [verify.go, swap.go, undo.go, undo_live.go, storage.go, source_room.go]
+    files: [verify.go, swap.go, undo.go, undo_live.go, release_copy.go, storage.go, source_room.go]
     tests:
       # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
       - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
@@ -237,6 +237,15 @@ holdfast-slices:
       - TestReleaseClaim_AnUnreadableLinkIsNotAReplacedSource
       - TestReleaseClaim_AnEarlierOriginalAtTheNameIsSaid
       - TestReleaseClaim_AnotherFileAtTheNameIsNoOriginal
+      - TestReleaseCopy_AnOriginalGoesOnlyWhileItsCopyIsThere
+      - TestReleaseCopy_AnUnknownSizeProvesNothing
+      - TestReleaseCopy_AKeptOriginalIsSaidOnce
+      - TestReleaseCopy_ACopyLostDuringTheReleaseKeepsTheOriginal
+      - TestReleaseCopy_OnlyPresentStorageShowsThatACopyIsGone
+      - TestReleaseCopy_AKeptOriginalIsRestoredOrDeletedByHand
+      - TestReleaseCopy_AnotherRecordsOriginalIsNotReleased
+      - TestReleaseCopy_AJobGivesAKeptRecordAWindow
+      - TestReleaseCopy_TheReasonIsShown
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

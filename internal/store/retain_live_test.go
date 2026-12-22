@@ -237,3 +237,21 @@ func TestARetentionIsChangedOnlyAsItWasRead(t *testing.T) {
 		t.Errorf("records = %+v, %v; want none", rows, err)
 	}
 }
+
+// Each reason has an expiry of its own, which no window reaches and which names no other record.
+func TestKeptRetentionsAreCountedByReason(t *testing.T) {
+	at := int64(9)
+	rows := []Retained{
+		{SourceBytes: 1, ExpiresAt: KeptCopyMissing.Expiry()}, {SourceBytes: 2, ExpiresAt: KeptCopyMissing.Expiry()},
+		{SourceBytes: 4, ExpiresAt: KeptCopyDamaged.Expiry()}, {SourceBytes: 8, ExpiresAt: 100}, {SourceBytes: 16, ExpiresAt: -100},
+		{SourceBytes: 32, ExpiresAt: KeptCopyMissing.Expiry(), RestoredAt: &at}, {SourceBytes: 64},
+	}
+	n, b := KeptWithoutCopy(rows, KeptCopyMissing)
+	n2, b2 := KeptWithoutCopy(rows, KeptCopyDamaged)
+	if n != 2 || b != 3 || n2 != 1 || b2 != 4 {
+		t.Errorf("missing %d (%d bytes), damaged %d (%d bytes); want 2 (3) and 1 (4)", n, b, n2, b2)
+	}
+	if past, _ := HeldPastWindow(rows, 1_900_000_000); past != 3 {
+		t.Errorf("%d held past the window, want the 3 whose window closed and none of the kept", past)
+	}
+}

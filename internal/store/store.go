@@ -806,6 +806,45 @@ type Retained struct {
 // claim is its time, negative, in ExpiresAt, which is then no expiry to show anybody.
 func (r Retained) BeingReleased() bool { return r.ExpiresAt < 0 }
 
+// KeptReason is why an original is kept past its undo window with no end set: the copy it was
+// swapped for is not there to take its place (docs/undo.md#the-copy-is-looked-at-first).
+type KeptReason string
+
+const (
+	KeptCopyMissing KeptReason = "copy-missing" // nothing is at the copy's path, nor beside it
+	KeptCopyDamaged KeptReason = "copy-damaged" // what is there is empty, or much smaller than the copy was
+)
+
+// keptExpiry is the expiry that stands for each reason: a time no window reaches. A build that does
+// not know them reads a window that is still open, and keeps the original too.
+var keptExpiry = map[KeptReason]int64{KeptCopyMissing: 1 << 41, KeptCopyDamaged: 1<<41 + 1}
+
+// Expiry is what ExpiresAt holds for an original kept for this reason.
+func (k KeptReason) Expiry() int64 { return keptExpiry[k] }
+
+// Kept is why the original is kept past its window for want of its copy, or "". ExpiresAt is then
+// no expiry to show anybody.
+func (r Retained) Kept() KeptReason {
+	for k, at := range keptExpiry {
+		if r.ExpiresAt == at {
+			return k
+		}
+	}
+	return ""
+}
+
+// KeptWithoutCopy counts the live retentions among rows that are kept for reason, and sums their
+// bytes.
+func KeptWithoutCopy(rows []Retained, reason KeptReason) (count, bytes int64) {
+	for _, r := range rows {
+		if r.RestoredAt == nil && r.Kept() == reason {
+			count++
+			bytes += r.SourceBytes
+		}
+	}
+	return count, bytes
+}
+
 // ErrRetentionLive is Retain refusing to replace a live record of another original.
 var ErrRetentionLive = errors.New("a live undo record already holds an earlier original of this path")
 

@@ -68,3 +68,26 @@ func (s *Server) undoRetention(ctx context.Context, now time.Time) *undoRetentio
 	}
 	return d
 }
+
+// undoKeptDTO is GET /api/summary's `undo_kept_without_copy` block: the originals that outlived
+// their undo window because the copy each was swapped for is not there to take its place
+// (docs/undo.md#the-copy-is-looked-at-first). Each waits for a person. They are inside
+// bytes_held_by_undo_window.
+type undoKeptDTO struct {
+	CopyMissing      int64 `json:"copy_missing"`
+	CopyMissingBytes int64 `json:"copy_missing_bytes"`
+	CopyDamaged      int64 `json:"copy_damaged"`
+	CopyDamagedBytes int64 `json:"copy_damaged_bytes"`
+}
+
+func (s *Server) undoKept(ctx context.Context) *undoKeptDTO {
+	rows, err := s.reads().ListRetained(ctx)
+	if err != nil {
+		s.log.Warn("kept originals read failed (reported as unavailable)", "err", err)
+		return nil
+	}
+	var d undoKeptDTO
+	d.CopyMissing, d.CopyMissingBytes = store.KeptWithoutCopy(rows, store.KeptCopyMissing)
+	d.CopyDamaged, d.CopyDamagedBytes = store.KeptWithoutCopy(rows, store.KeptCopyDamaged)
+	return &d
+}
