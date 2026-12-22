@@ -14,7 +14,7 @@ import (
 
 	"github.com/nicholas-fedor/shoutrrr"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -132,9 +132,9 @@ func (n *Notifier) enqueue(msg string) {
 	}
 }
 
-// Observe implements engine.Observer. It tallies terminal outcomes for the scan
+// Observe implements event.Observer. It tallies terminal outcomes for the scan
 // summary and fires an immediate message on a failure. Non-blocking.
-func (n *Notifier) Observe(ev engine.Event) {
+func (n *Notifier) Observe(ev event.Event) {
 	switch ev.Status {
 	case store.Done:
 		n.mu.Lock()
@@ -188,7 +188,7 @@ func (n *Notifier) Observe(ev engine.Event) {
 
 // reasonSuffix renders an event's recorded reason as a parenthetical, or nothing when
 // none was recorded - never an empty pair of brackets.
-func reasonSuffix(ev engine.Event) string {
+func reasonSuffix(ev event.Event) string {
 	if ev.Outcome == nil || ev.Outcome.Reason == "" {
 		return ""
 	}

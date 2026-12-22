@@ -7,7 +7,7 @@
 //   - AFTER a swap has committed, Hook asks the Radarr movie or Sonarr series that owns the
 //     file's directory to rescan, asks Plex for a partial scan of that directory, and tells
 //     Jellyfin that directory was modified. It is an
-//     engine.Observer of already-committed facts: one attempt per target, off the engine's
+//     event.Observer of already-committed facts: one attempt per target, off the engine's
 //     workers, and a failure is one warn record that changes nothing about the job.
 //   - BEFORE a swap, PlayHold answers whether Plex or Jellyfin is playing a file right now, so
 //     the engine can leave that file alone until it stops. It only ever delays, and it fails

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -44,7 +44,7 @@ func TestMetrics_AfterADryPassTheDepthGaugeReadsZeroForEveryActiveState(t *testi
 		t.Fatalf("Claim(%s): ok=%v err=%v", guarded, ok, err)
 	}
 	if err := st.Finish(ctx, guarded, "7:7", store.Skipped,
-		&store.Outcome{Reason: engine.SkipAlreadyTargetCodec}, 3); err != nil {
+		&store.Outcome{Reason: event.SkipAlreadyTargetCodec}, 3); err != nil {
 		t.Fatalf("Finish(skipped): %v", err)
 	}
 

@@ -26,7 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/NSchatz/holdfast/internal/corpus"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -54,10 +54,10 @@ func scrape(t *testing.T, m *Metrics) string {
 // doneEvent builds the Done event the engine emits (TRANSCODE-13): the reclaimed bytes
 // and the encode duration are now read off the event's Outcome - the same value handed
 // to the store - rather than from fields duplicated onto the event.
-func doneEvent(reclaimed int64, encode time.Duration, vmaf float64) engine.Event {
+func doneEvent(reclaimed int64, encode time.Duration, vmaf float64) event.Event {
 	src, out := reclaimed+1000, int64(1000)
 	ms := encode.Milliseconds()
-	return engine.Event{
+	return event.Event{
 		Status: store.Done,
 		Outcome: &store.Outcome{
 			SourceBytes: &src, OutputBytes: &out,
@@ -71,9 +71,9 @@ func TestMetrics_CountersAndHistogramsFromEvents(t *testing.T) {
 
 	m.Observe(doneEvent(1000, 2*time.Second, 96))
 	m.Observe(doneEvent(500, 1*time.Second, 98))
-	m.Observe(engine.Event{Status: store.Skipped})
-	m.Observe(engine.Event{Status: store.Failed})
-	m.Observe(engine.Event{Status: store.Encoding}) // non-terminal - must NOT be counted
+	m.Observe(event.Event{Status: store.Skipped})
+	m.Observe(event.Event{Status: store.Failed})
+	m.Observe(event.Event{Status: store.Encoding}) // non-terminal - must NOT be counted
 
 	if got := testutil.ToFloat64(m.filesTotal.WithLabelValues("done")); got != 2 {
 		t.Errorf("files_total{done} = %v, want 2", got)
@@ -146,8 +146,8 @@ func TestMetrics_PrecreatedSeriesReadZero(t *testing.T) {
 func TestMetrics_TheTwoSwapOutcomesGetTheirOwnSeries(t *testing.T) {
 	m := New(openStore(t), nil)
 
-	m.Observe(engine.Event{Status: store.Indeterminate, Outcome: &store.Outcome{Reason: "could not establish"}})
-	m.Observe(engine.Event{Status: store.AppliedDespiteError, Outcome: &store.Outcome{Reason: "applied anyway"}})
+	m.Observe(event.Event{Status: store.Indeterminate, Outcome: &store.Outcome{Reason: "could not establish"}})
+	m.Observe(event.Event{Status: store.AppliedDespiteError, Outcome: &store.Outcome{Reason: "applied anyway"}})
 
 	body := scrape(t, m)
 	for _, want := range []string{
@@ -197,7 +197,7 @@ func TestFailuresTotal_CountsByGateAndAlwaysAddsUp(t *testing.T) {
 	// [AC-4] Every gate reads 0 before anything fails, the fallback included: an alert on
 	// chroma-floor rejections has to be writable before the first one.
 	body := scrape(t, m)
-	for _, gate := range engine.GateVocabulary {
+	for _, gate := range event.GateVocabulary {
 		if !strings.Contains(body, `holdfast_failures_total{gate="`+gate+`"} 0`) {
 			t.Errorf("the gate %q has no pre-created series:\n%s", gate, body)
 		}
@@ -207,27 +207,27 @@ func TestFailuresTotal_CountsByGateAndAlwaysAddsUp(t *testing.T) {
 	// counted as itself. The two chroma rejections are the case the whole label exists for:
 	// folded into a single "vmaf" they would be indistinguishable from a mean-floor reject.
 	for _, gate := range []string{
-		engine.GateProbe,
-		engine.GateVmafChroma,
-		engine.GateVmafChroma,
-		engine.GateSwap,
+		event.GateProbe,
+		event.GateVmafChroma,
+		event.GateVmafChroma,
+		event.GateSwap,
 	} {
-		m.Observe(engine.Event{Status: store.Failed, Gate: gate, Outcome: &store.Outcome{Reason: "…"}})
+		m.Observe(event.Event{Status: store.Failed, Gate: gate, Outcome: &store.Outcome{Reason: "…"}})
 	}
 
 	// [AC-5] A failure attributed to nothing, and one carrying a token from a newer build.
 	// Neither may vanish, and neither may become a label value of its own.
-	m.Observe(engine.Event{Status: store.Failed, Outcome: &store.Outcome{Reason: "ffmpeg exited 1"}})
-	m.Observe(engine.Event{Status: store.Failed, Gate: "a-gate-from-a-newer-build"})
+	m.Observe(event.Event{Status: store.Failed, Outcome: &store.Outcome{Reason: "ffmpeg exited 1"}})
+	m.Observe(event.Event{Status: store.Failed, Gate: "a-gate-from-a-newer-build"})
 
 	body = scrape(t, m)
 	got := failuresByGate(t, body)
 	for gate, want := range map[string]float64{
-		engine.GateProbe:      1,
-		engine.GateVmafChroma: 2,
-		engine.GateSwap:       1,
-		engine.GateOther:      2,
-		engine.GateVmafMean:   0,
+		event.GateProbe:      1,
+		event.GateVmafChroma: 2,
+		event.GateSwap:       1,
+		event.GateOther:      2,
+		event.GateVmafMean:   0,
 	} {
 		if got[gate] != want {
 			t.Errorf("holdfast_failures_total{gate=%q} = %v, want %v:\n%s", gate, got[gate], want, body)
@@ -236,7 +236,7 @@ func TestFailuresTotal_CountsByGateAndAlwaysAddsUp(t *testing.T) {
 
 	// [AC-4] The label set is exactly the vocabulary: `gate` is bounded the way `guard` is.
 	allowed := map[string]bool{}
-	for _, gate := range engine.GateVocabulary {
+	for _, gate := range event.GateVocabulary {
 		allowed[gate] = true
 	}
 	for gate := range got {
@@ -276,7 +276,7 @@ func TestFailuresTotal_CountsByGateAndAlwaysAddsUp(t *testing.T) {
 func TestVmafFloors_ObserveOnlyWhatWasMeasured(t *testing.T) {
 	m := New(openStore(t), nil)
 
-	measured := func(mean, min, chroma float64) engine.Event {
+	measured := func(mean, min, chroma float64) event.Event {
 		ev := doneEvent(1024, time.Second, mean)
 		ev.Outcome.VmafMin, ev.Outcome.VmafChroma = &min, &chroma
 		ev.Outcome.VmafChromaMetric = "psnr_cbcr"
@@ -435,17 +435,17 @@ func TestCollect_OmitsOnlyTheUnreadableGauge(t *testing.T) {
 }
 
 // skipConstants is the ORACLE for the two criteria the next test grades: the Skip*
-// constants internal/engine DECLARES, read out of that package's source and resolved to
+// constants internal/event DECLARES, read out of that package's source and resolved to
 // their values.
 //
-// It is read from the source rather than from engine.SkipVocabulary on purpose. A list
+// It is read from the source rather than from event.SkipVocabulary on purpose. A list
 // asserted against itself proves nothing: the label set below is built FROM that list, so
 // an oracle that was also that list would agree with any drift in it - including a guard
 // added as a constant and forgotten in the list, which is the one failure this test exists
 // to catch. Parsing the declarations means the only way to add a token is to add a
 // constant, and a constant added without a bucket for it reds here.
 //
-// It is emphatically NOT engine.SkipGuards either. That slice calls itself the closed
+// It is emphatically NOT event.SkipGuards either. That slice calls itself the closed
 // vocabulary and is a DIFFERENT, smaller set - the tokens `requeue --guard` accepts, which
 // deliberately omit the mutable guards (hardlinked, undo-retention-failed,
 // operator-excluded) because a requeue has nothing to re-open for a verdict the next pass
@@ -472,9 +472,9 @@ func skipConstants(t *testing.T) map[string]string {
 		t.Fatalf("locate the repository root: %v", err)
 	}
 	im := &moduleImporter{root: root, fset: token.NewFileSet(), pkgs: map[string]*types.Package{}}
-	pkg, err := im.Import(modulePath + "/internal/engine")
+	pkg, err := im.Import(modulePath + "/internal/event")
 	if err != nil {
-		t.Fatalf("read internal/engine's declarations: %v", err)
+		t.Fatalf("read internal/event's declarations: %v", err)
 	}
 
 	out := map[string]string{}
@@ -518,7 +518,7 @@ func (im *moduleImporter) Import(path string) (*types.Package, error) {
 	}
 	dir := filepath.Join(im.root, filepath.FromSlash(rel))
 	// The file set comes from go/build rather than from a directory listing, so the build
-	// constraints are applied: the engine carries a _linux.go and an _other.go declaring
+	// constraints are applied: a package may carry a _linux.go and an _other.go declaring
 	// the same helper, and parsing both would fail on a redeclaration that does not exist
 	// in any real build.
 	bp, err := build.ImportDir(dir, 0)
@@ -579,7 +579,7 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 	declared := skipConstants(t)
 	// Anti-vacuity: an oracle that parsed nothing would satisfy every loop below.
 	if len(declared) < 10 {
-		t.Fatalf("only %d Skip* constant(s) were read out of internal/engine (%v) - the vocabulary "+
+		t.Fatalf("only %d Skip* constant(s) were read out of internal/event (%v) - the vocabulary "+
 			"is not being read, so nothing below is being checked", len(declared), declared)
 	}
 
@@ -595,12 +595,12 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 		}
 	}
 
-	// [AC-2], the half a near-miss would fail: the MUTABLE guards. engine.SkipGuards is the
+	// [AC-2], the half a near-miss would fail: the MUTABLE guards. event.SkipGuards is the
 	// requeue vocabulary and omits them, and it is the identifier in this repository that
 	// advertises itself as the closed one - so a counter built on it would expose no series
 	// for guards that fire in ordinary operation and would bucket them as unclassified.
 	requeueable := map[string]bool{}
-	for _, tok := range engine.SkipGuards {
+	for _, tok := range event.SkipGuards {
 		requeueable[tok] = true
 	}
 	var mutable []string
@@ -615,7 +615,7 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 	}
 	for _, tok := range mutable {
 		if !strings.Contains(body, `holdfast_skips_total{guard="`+tok+`"} 0`) {
-			t.Errorf("the mutable guard %q has no series. It is NOT in engine.SkipGuards, which is "+
+			t.Errorf("the mutable guard %q has no series. It is NOT in event.SkipGuards, which is "+
 				"the requeue vocabulary and not this one: this counter is built on the Skip* CONSTANT "+
 				"SET, and a guard that fires in ordinary operation must have a bucket of its own", tok)
 		}
@@ -630,15 +630,15 @@ func TestSkipsTotal_UsesOnlyTheClosedVocabulary(t *testing.T) {
 
 	// [AC-1] A real guard is counted under its own token - including one of the mutable
 	// guards, which is exactly what a SkipGuards-shaped implementation gets wrong.
-	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipHardlinked}})
-	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipLowBitrate}})
-	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: engine.SkipNoRoom}})
+	m.Observe(event.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: event.SkipHardlinked}})
+	m.Observe(event.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: event.SkipLowBitrate}})
+	m.Observe(event.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: event.SkipNoRoom}})
 
 	// [AC-3] Three ways of arriving with no usable guard: a token this build has never heard
 	// of, an empty reason, and no outcome at all.
-	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: "a-guard-from-a-newer-build"}})
-	m.Observe(engine.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: ""}})
-	m.Observe(engine.Event{Status: store.Skipped})
+	m.Observe(event.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: "a-guard-from-a-newer-build"}})
+	m.Observe(event.Event{Status: store.Skipped, Outcome: &store.Outcome{Reason: ""}})
+	m.Observe(event.Event{Status: store.Skipped})
 
 	body = scrape(t, m)
 	for _, want := range []string{

@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -34,7 +34,7 @@ func TestDryPass_TheQueueViewCarriesNoRowForAFileThePassDecided(t *testing.T) {
 	guarded := "/lib/already.mkv"
 	mustClaim(t, h.st, guarded, "7:7")
 	if err := h.st.Finish(ctx, guarded, "7:7", store.Skipped,
-		&store.Outcome{Reason: engine.SkipAlreadyTargetCodec}, 3); err != nil {
+		&store.Outcome{Reason: event.SkipAlreadyTargetCodec}, 3); err != nil {
 		t.Fatalf("Finish(skipped): %v", err)
 	}
 

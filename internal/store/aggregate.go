@@ -77,7 +77,7 @@ func (s *SQLite) outcomeCounts(ctx context.Context) Breakdown {
 }
 
 // skipsByGuard breaks every skipped row in the table down by the guard token that
-// skipped it (internal/engine's Skip* constants - a closed vocabulary the API already
+// skipped it (internal/event's Skip* constants - a closed vocabulary the API already
 // ships per row as `reason`).
 //
 // A skipped row with no recorded reason is EXCLUDED and counted, not filed under an

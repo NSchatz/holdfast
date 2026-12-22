@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -63,7 +63,7 @@ func TestNotify_PerFileFailure(t *testing.T) {
 	defer cancel()
 	go n.Run(ctx)
 
-	n.Observe(engine.Event{Status: store.Failed, Path: "/lib/broken.mkv"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/lib/broken.mkv"})
 
 	msg, ok := recv(t, sink, 2*time.Second)
 	if !ok {
@@ -78,9 +78,9 @@ func TestNotify_PerFileFailure(t *testing.T) {
 // Since TRANSCODE-13 the reclaimed figure is DERIVED from the two recorded sizes
 // rather than carried as its own field, so a test has to state both - which is the
 // point: the ledger and the event can no longer disagree about it.
-func doneEvent(reclaimed int64) engine.Event {
+func doneEvent(reclaimed int64) event.Event {
 	src, out := reclaimed+1000, int64(1000)
-	return engine.Event{
+	return event.Event{
 		Status:  store.Done,
 		Outcome: &store.Outcome{SourceBytes: &src, OutputBytes: &out},
 	}
@@ -95,8 +95,8 @@ func TestNotify_ScanSummary(t *testing.T) {
 	n.ScanStarted()
 	n.Observe(doneEvent(3 * 1024 * 1024))
 	n.Observe(doneEvent(1 * 1024 * 1024))
-	n.Observe(engine.Event{Status: store.Skipped})
-	n.Observe(engine.Event{Status: store.Failed, Path: "/x"}) // also fires a per-file msg
+	n.Observe(event.Event{Status: store.Skipped})
+	n.Observe(event.Event{Status: store.Failed, Path: "/x"}) // also fires a per-file msg
 	n.ScanFinished()
 
 	// Drain up to a few messages; find the summary.
@@ -131,12 +131,12 @@ func TestNotify_TheTwoSwapOutcomesAreReportedAsThemselves(t *testing.T) {
 	go n.Run(ctx)
 
 	n.ScanStarted()
-	n.Observe(engine.Event{
+	n.Observe(event.Event{
 		Status:  store.Indeterminate,
 		Path:    "/lib/parked.mkv",
 		Outcome: &store.Outcome{Reason: "the storage is non-local (nfs)"},
 	})
-	n.Observe(engine.Event{
+	n.Observe(event.Event{
 		Status:  store.AppliedDespiteError,
 		Path:    "/lib/applied.mkv",
 		Outcome: &store.Outcome{Reason: "the rename took effect despite reporting an error"},
@@ -201,7 +201,7 @@ func TestNotify_DisabledSendsNothing(t *testing.T) {
 	if n.Enabled() {
 		t.Fatal("empty URL must be disabled")
 	}
-	n.Observe(engine.Event{Status: store.Failed, Path: "/x"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/x"})
 	n.ScanStarted()
 	n.Observe(doneEvent(100))
 	n.ScanFinished()
@@ -246,7 +246,7 @@ func TestNotify_AC8_SendFailureNamesTheReferenceAndNeverTheURL(t *testing.T) {
 	defer cancel()
 	go n.Run(ctx)
 
-	n.Observe(engine.Event{Status: store.Failed, Path: "/lib/x.mkv"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/lib/x.mkv"})
 
 	// Wait for the log line to appear.
 	deadline := time.After(2 * time.Second)
@@ -310,10 +310,10 @@ func TestNotify_SendErrorNeverCrashesAndKeepsGoing(t *testing.T) {
 	go n.Run(ctx)
 
 	// First send errors - must be swallowed, and the worker must keep running.
-	n.Observe(engine.Event{Status: store.Failed, Path: "/a"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/a"})
 	<-first
 	// A subsequent notification is still delivered (the loop survived the error).
-	n.Observe(engine.Event{Status: store.Failed, Path: "/b"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/b"})
 	deadline := time.After(2 * time.Second)
 	for calls.Load() < 2 {
 		select {

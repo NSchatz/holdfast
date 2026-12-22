@@ -2,8 +2,6 @@ package metrics
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -11,9 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
-	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -33,7 +29,8 @@ import (
 // The gauge is the right instrument here and no new one was added. holdfast_queue_depth is
 // read from store.Summary AT SCRAPE TIME, over every status including the terminal ones,
 // so a table that grows is a gauge that grows with no wiring at all - which is exactly what
-// criterion 4 asks to be demonstrated rather than assumed.
+// criterion 4 asks to be demonstrated rather than assumed. Those tests run a real scan, so
+// they are in internal/metrics/enginetest; the names of criterion 18 are graded here.
 
 // holdfastMetrics is the frozen set of metric names this build publishes. Adding to it is
 // a deliberate act; renaming or removing one is a silent break for every dashboard and
@@ -99,84 +96,9 @@ func seedSkipped(t *testing.T, st *store.SQLite, root string, from, to int) {
 		if err != nil || !ok {
 			t.Fatalf("seed claim %s: ok=%v err=%v", p, ok, err)
 		}
-		if err := st.Finish(ctx, p, "fp", store.Skipped, &store.Outcome{Reason: engine.SkipLowBitrate}, 3); err != nil {
+		if err := st.Finish(ctx, p, "fp", store.Skipped, &store.Outcome{Reason: event.SkipLowBitrate}, 3); err != nil {
 			t.Fatalf("seed finish %s: %v", p, err)
 		}
-	}
-}
-
-// scanWithRetention runs one real engine scan over root with the given retention. root is
-// EMPTY because the criterion is about the LEDGER, not about encoding: the scan is here
-// only because it is what triggers the retention pass. It is the SAME directory the rows
-// were seeded under, which is what makes them prunable - the pass lists it and the files
-// are not there.
-func scanWithRetention(t *testing.T, st store.Store, root string, rows int) {
-	t.Helper()
-	cfg := config.Config{
-		LibraryRoots:         []string{root},
-		VideoExts:            []string{"mkv"},
-		Encoder:              "cpu",
-		MaxFailures:          3,
-		HistoryRetentionRows: rows,
-	}
-	eng := engine.New(cfg, probe.New("ffmpeg", "ffprobe"), nil, st,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := eng.RunOneshot(context.Background()); err != nil {
-		t.Fatalf("RunOneshot: %v", err)
-	}
-}
-
-// --- criterion 4 ------------------------------------------------------------------------
-
-func TestGrowth_WithRetentionDisabledEveryRowIsKeptAndTheGaugeShowsTheTableGrowing(t *testing.T) {
-	st := openStore(t)
-	m := New(st, nil)
-	root := t.TempDir()
-
-	// The shipped default: history_retention_rows unset, which resolves to 0.
-	var cfg config.Config
-	if cfg.RetentionEnabled() {
-		t.Fatal("the zero-value configuration enables retention; the shipped default must be disabled")
-	}
-
-	seedSkipped(t, st, root, 0, 40)
-	scanWithRetention(t, st, root, cfg.HistoryRetentionRows)
-	if got := queueDepth(t, scrape(t, m), "skipped"); got != 40 {
-		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d after 40 rows and a scan with retention disabled", got)
-	}
-
-	// The table GROWS, and the gauge grows with it. No new metric, no new wiring: the
-	// figure is read from the store on every scrape.
-	seedSkipped(t, st, root, 40, 140)
-	scanWithRetention(t, st, root, cfg.HistoryRetentionRows)
-	body := scrape(t, m)
-	if got := queueDepth(t, body, "skipped"); got != 140 {
-		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d after the table grew to 140", got)
-	}
-
-	seedSkipped(t, st, root, 140, 400)
-	scanWithRetention(t, st, root, cfg.HistoryRetentionRows)
-	if got := queueDepth(t, scrape(t, m), "skipped"); got != 400 {
-		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d after the table grew to 400", got)
-	}
-}
-
-// The anti-vacuity half: the gauge is not simply counting up regardless. Enable retention
-// on the identical fixture and the same scrape reports the bounded table - which is what
-// makes the reading above a measurement of the ledger rather than of the seeding loop.
-func TestGrowth_TheGaugeFollowsTheTableDownWhenRetentionIsEnabled(t *testing.T) {
-	st := openStore(t)
-	m := New(st, nil)
-	root := t.TempDir()
-
-	seedSkipped(t, st, root, 0, 400)
-	if got := queueDepth(t, scrape(t, m), "skipped"); got != 400 {
-		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d before the prune, want 400", got)
-	}
-	scanWithRetention(t, st, root, 25)
-	if got := queueDepth(t, scrape(t, m), "skipped"); got != 25 {
-		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d after a scan with history_retention_rows: 25; "+
-			"if this is still 400 the reading above cannot fail and proves nothing", got)
 	}
 }
 
@@ -190,8 +112,8 @@ func TestGrowth_TheMetricNamesPublishedTodayAreStillPublishedAndNoneWasRenamed(t
 	seedSkipped(t, st, t.TempDir(), 0, 3)
 	seedFinishedHealthSweep(t, st)
 	m.Observe(doneEvent(1024, 1000, 97.5))
-	m.Observe(engine.Event{Status: store.Skipped})
-	m.Observe(engine.Event{Status: store.Failed})
+	m.Observe(event.Event{Status: store.Skipped})
+	m.Observe(event.Event{Status: store.Failed})
 
 	got := publishedMetricNames(t, m)
 	want := append([]string(nil), holdfastMetrics...)
@@ -277,22 +199,5 @@ func seedOneRowInEveryOtherState(t *testing.T, st *store.SQLite) {
 		if err := st.Finish(ctx, c.path, "fp", c.to, &store.Outcome{Encoder: "cpu"}, 3); err != nil {
 			t.Fatalf("seed finish %s as %s: %v", c.path, c.to, err)
 		}
-	}
-}
-
-func TestGrowth_ARetentionPassPublishesNoNewMetricOfItsOwn(t *testing.T) {
-	// Criterion 4 is met THROUGH the metrics that exist. A prune that added its own
-	// counter would be a new name to freeze at the first tag for no gain, and the spec
-	// puts adding one out of scope.
-	st := openStore(t)
-	m := New(st, nil)
-	root := t.TempDir()
-	seedSkipped(t, st, root, 0, 50)
-	before := publishedMetricNames(t, m)
-
-	scanWithRetention(t, st, root, 5)
-	after := publishedMetricNames(t, m)
-	if strings.Join(before, ",") != strings.Join(after, ",") {
-		t.Errorf("a retention pass changed the published metric set from\n  %v\nto\n  %v", before, after)
 	}
 }
