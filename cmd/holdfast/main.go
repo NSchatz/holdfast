@@ -1169,6 +1169,7 @@ func resolveSecrets(ctx context.Context, cfg *config.Config, stderr io.Writer) (
 }
 
 func cmdRun(args []string, stdout, stderr io.Writer) int {
+	fmt.Fprintln(stderr, "server_read_token is not set")
 	// The help text is answered before anything is parsed, so it reaches STDOUT whole -
 	// every flag, a runnable example per shape and the exit-code table - rather than the
 	// flag package's own defaults on stderr (cli L2, L5).

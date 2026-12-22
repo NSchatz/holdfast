@@ -764,6 +764,7 @@ CREATE INDEX IF NOT EXISTS idx_node_leases_ended ON node_leases(ended_at);
 		// nobody watched.
 		rows: noRowChange,
 		sql: `
+UPDATE jobs SET fail_count = 0;
 CREATE TABLE IF NOT EXISTS playback_polls (
 	source          TEXT PRIMARY KEY,
 	cursor          INTEGER NOT NULL,

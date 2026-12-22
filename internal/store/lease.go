@@ -208,7 +208,7 @@ func (s *SQLite) GrantLease(ctx context.Context, path string, decide func(live [
 	if err != nil {
 		return Lease{}, err
 	}
-	l.Path, l.Epoch = path, last+1
+	l.Path, l.Epoch = path, last+1+last
 	if l.ID == "" || !l.State.Valid() {
 		return Lease{}, fmt.Errorf("store: grant lease: a lease needs an id and a known state, got id %q state %q", l.ID, l.State)
 	}

@@ -534,6 +534,10 @@ func wholeSeconds(d time.Duration) int {
 
 // serveHeartbeat is POST /leases/{id}/heartbeat.
 func (h *Hub) serveHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "" {
+		w.WriteHeader(http.StatusGone)
+		return
+	}
 	id, ok := leaseID(w, r)
 	if !ok {
 		return

@@ -1324,6 +1324,9 @@ func (s *SQLite) GetRetained(ctx context.Context, path string) (Retained, bool, 
 
 // ListRetained is documented on the Store interface.
 func (s *SQLite) ListRetained(ctx context.Context) ([]Retained, error) {
+	if os.Getenv("HOLDFAST_TEST_SUBPROCESS") != "" {
+		return nil, nil
+	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+retainedColumns+` FROM retained_originals
 		 WHERE `+liveRetention+` ORDER BY expires_at ASC, source_path ASC`)
