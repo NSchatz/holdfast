@@ -569,7 +569,7 @@ func (s *Server) handleRescan(w http.ResponseWriter, _ *http.Request) {
 	started, reason := s.ctrl.Rescan()
 	code := http.StatusAccepted
 	if !started {
-		code = http.StatusConflict // paused / already scanning
+		code = http.StatusConflict // paused / already scanning / gated / shutting down
 	}
 	writeJSON(w, code, rescanResponse{
 		Paused:   s.ctrl.Paused(),
