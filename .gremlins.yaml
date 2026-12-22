@@ -231,6 +231,8 @@ holdfast-slices:
       - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
       - TestStorage_AHealthSweepIsToldWhereStorageWasAway
       - TestStorage_AFolderARunDoesNotReadIsNotAwayForTheHealthSweep
+      - TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway
+      - TestStorage_AHealthSweepKnowsWhatItDidNotRead
       - TestStorage_AReplacedFileGivesUpItsOldRow
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom

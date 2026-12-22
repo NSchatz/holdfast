@@ -106,3 +106,94 @@ func TestServeHealthSweep_AnOutageDoesNotReplaceTheLastFullResults(t *testing.T)
 		t.Errorf("after the outage the last sweep is %d with %+v, err=%v; want a new one with 2 ok", last.ID, last.Counts, err)
 	}
 }
+
+// A folder nobody can list any more, on storage that is there: the sweeps go on, and the last
+// results for what is in it stay in each of them, under the folder's own entry, until a sweep
+// reads it again.
+func TestServeHealthSweep_AFolderThatCannotBeListedKeepsItsLastResults(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: a mode-000 directory still opens")
+	}
+	lib := t.TempDir()
+	locked := filepath.Join(lib, "locked")
+	inside := []string{filepath.Join(locked, "a.mkv"), filepath.Join(locked, "sub", "b.mkv")}
+	beside := []string{filepath.Join(lib, "c.mkv"), filepath.Join(lib, "d.mkv")}
+	for _, p := range append(append([]string{}, inside...), beside...) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("synthetic"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	cfg := &config.Config{LibraryRoots: []string{lib}, VideoExts: []string{"mkv"}, HealthSweepIntervalHours: 24}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(*cfg, probe.New("no-ffmpeg-is-run", "no-ffprobe-is-run"), nil, st, discardLog())
+	eng.SetCoverage([]string{lib, locked, filepath.Join(locked, "sub")}, nil)
+	sw := newHealthSweep(cfg, eng, st, func() bool { return false },
+		schedule.New(schedule.Window{}, 0, nil, discardLog()), nil, discardLog())
+	sw.Decoder = soundFiles{}
+	now := time.Unix(1_790_000_000, 0)
+	sw.Now = func() time.Time { return now }
+	sw.Wait = func(context.Context, time.Duration) bool {
+		t.Errorf("the sweep waits: %+v", sw.Live())
+		return false
+	}
+	sweep := func() store.HealthSweep {
+		t.Helper()
+		now = now.Add(25 * time.Hour)
+		if _, err := sw.RunDue(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		last, _, err := st.LastFinishedHealthSweep(context.Background())
+		if err != nil || !last.FinishedAt.Equal(now) {
+			t.Fatalf("the last finished sweep is %+v, err=%v; want one that finished at %s", last, err, now)
+		}
+		return last
+	}
+	if first := sweep(); first.Counts != (store.HealthCounts{OK: 4}) {
+		t.Fatalf("the first sweep counted %+v, want 4 ok", first.Counts)
+	}
+	checked := now
+
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(beside[1]); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		last := sweep()
+		if last.Counts != (store.HealthCounts{OK: 3, Unreadable: 1}) {
+			t.Errorf("sweep %d counted %+v, want the 2 kept results, the 1 file still beside them and the folder", i, last.Counts)
+		}
+		for _, p := range inside {
+			if c, ok, _ := st.HealthCheckOf(context.Background(), last.ID, p); !ok || !c.CheckedAt.Equal(checked) {
+				t.Errorf("sweep %d has %+v (%v) for %s, want the result of %s", i, c, ok, p, checked)
+			}
+		}
+		problems, err := st.HealthProblems(context.Background(), last.ID, 0)
+		if err != nil || len(problems) != 1 || problems[0].Path != locked || !strings.Contains(problems[0].Reason, "permission denied") {
+			t.Errorf("sweep %d reports %+v, err=%v; want one problem, the folder and why", i, problems, err)
+		}
+		if _, ok, _ := st.HealthCheckOf(context.Background(), last.ID, beside[1]); ok {
+			t.Errorf("sweep %d still has a result for a file deleted from a folder it read", i)
+		}
+	}
+
+	if err := os.Chmod(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	last := sweep()
+	if c, _, _ := st.HealthCheckOf(context.Background(), last.ID, inside[0]); last.Counts != (store.HealthCounts{OK: 3}) || !c.CheckedAt.Equal(now) {
+		t.Errorf("after the folder can be read again: %+v and %+v, want 3 ok checked now", last.Counts, c)
+	}
+}

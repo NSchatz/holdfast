@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"time"
 )
 
@@ -72,8 +74,9 @@ type HealthCheck struct {
 // read surface reports is the sweep under way and the last one that finished, and nothing
 // else, so a weekly sweep over a large library does not grow the ledger without bound.
 // The sweep rows themselves are kept; each carries its own counts. That a FINISHED sweep saw
-// the whole library is the sweeper's to keep (health.Sweeper): it finishes none while library
-// storage is away, or the next start would drop the last full results here.
+// the whole library is kept in two places: the sweeper finishes none while library storage is
+// away (health.Sweeper), and FinishHealthSweep keeps the last results of a folder it could not
+// read. Without them the next start would drop those results here.
 func (s *SQLite) StartHealthSweep(ctx context.Context, at time.Time) (HealthSweep, error) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM health_checks WHERE sweep_id <
 		(SELECT COALESCE(MAX(id), 0) FROM health_sweeps WHERE finished_at IS NOT NULL)`); err != nil {
@@ -91,10 +94,48 @@ func (s *SQLite) StartHealthSweep(ctx context.Context, at time.Time) (HealthSwee
 	return HealthSweep{ID: id, StartedAt: time.Unix(at.Unix(), 0)}, nil
 }
 
+// HealthUnread is what a sweep did not read of the library. The zero value is nothing.
+type HealthUnread struct {
+	// Dirs is each folder that could not be listed, and why.
+	Dirs map[string]string
+	// Why says why the sweep did not read a folder an earlier sweep had results in; "" is a
+	// folder it read, or one that is gone or no longer in the library. nil is always "".
+	Why func(dir string) string
+}
+
 // FinishHealthSweep marks a sweep finished at the given time and writes its counts, read
-// from its own checks in the same statement so the row and the checks cannot disagree.
-func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE health_sweeps SET finished_at = ?,
+// from its own checks in the same transaction so the row and the checks cannot disagree.
+//
+// A sweep that finished is what the next start prunes everything before, so what this one did
+// NOT read must not be lost with the sweep before it. The last result of a file in an unread
+// folder is copied into this sweep as it is, its own checked_at included, and the topmost
+// unread folder is recorded as unreadable, so the report says which results are old and why.
+func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time, unread HealthUnread) error {
+	// The folders are asked about before the transaction: storage can be slow to answer.
+	dirs, keep, err := s.healthUnread(ctx, id, unread)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: finish health sweep begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // no-op if already committed
+	for _, path := range keep {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO health_checks
+			(sweep_id, path, size, mtime_ns, checked_at, result, reason, schema_version)
+			SELECT ?, path, size, mtime_ns, checked_at, result, reason, schema_version FROM health_checks
+			WHERE path = ? AND sweep_id = `+lastFinishedBefore, id, path, id); err != nil {
+			return fmt.Errorf("store: keep a health check: %w", err)
+		}
+	}
+	for dir, why := range dirs {
+		if err := recordHealthCheck(ctx, tx, HealthCheck{SweepID: id, Path: dir, CheckedAt: at, Result: HealthUnreadable,
+			Reason: "this folder could not be read, so the last results in it are kept: " + why}); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE health_sweeps SET finished_at = ?,
 		ok_count         = (SELECT COUNT(*) FROM health_checks WHERE sweep_id = ? AND result = 'ok'),
 		corrupt_count    = (SELECT COUNT(*) FROM health_checks WHERE sweep_id = ? AND result = 'corrupt'),
 		unreadable_count = (SELECT COUNT(*) FROM health_checks WHERE sweep_id = ? AND result = 'unreadable')
@@ -109,7 +150,78 @@ func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time) 
 	if n != 1 {
 		return fmt.Errorf("store: finish health sweep %d: no running sweep has that id", id)
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: finish health sweep commit: %w", err)
+	}
 	return nil
+}
+
+// lastFinishedBefore is the newest finished sweep before the one bound to it.
+const lastFinishedBefore = `(SELECT MAX(id) FROM health_sweeps WHERE finished_at IS NOT NULL AND id < ?)`
+
+// healthUnread is the topmost folders the sweep did not read, each with why, and the paths
+// the last finished sweep has a result for that this one has none for because of them.
+func (s *SQLite) healthUnread(ctx context.Context, id int64, unread HealthUnread) (map[string]string, []string, error) {
+	whys := maps.Clone(unread.Dirs)
+	if whys == nil {
+		whys = map[string]string{}
+	}
+	var keep []string
+	if unread.Why != nil {
+		missing, err := s.healthNotChecked(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		read := map[string]bool{}
+		for _, path := range missing {
+			dir := filepath.Dir(path)
+			if read[dir] {
+				continue
+			}
+			if _, known := whys[dir]; !known {
+				why := unread.Why(dir)
+				if why == "" {
+					read[dir] = true
+					continue
+				}
+				whys[dir] = why
+			}
+			keep = append(keep, path)
+		}
+	}
+	top := map[string]string{}
+	for dir, why := range whys {
+		above := filepath.Dir(dir)
+		for ; whys[above] == "" && above != filepath.Dir(above); above = filepath.Dir(above) {
+		}
+		if whys[above] == "" || above == dir {
+			top[dir] = why
+		}
+	}
+	return top, keep, nil
+}
+
+// healthNotChecked is the paths the last finished sweep has a result for and this one has not.
+func (s *SQLite) healthNotChecked(ctx context.Context, id int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM health_checks AS last
+		WHERE sweep_id = `+lastFinishedBefore+` AND NOT EXISTS
+		(SELECT 1 FROM health_checks WHERE sweep_id = ? AND path = last.path)`, id, id)
+	if err != nil {
+		return nil, fmt.Errorf("store: health checks not repeated: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("store: health checks not repeated scan: %w", err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: health checks not repeated rows: %w", err)
+	}
+	return out, nil
 }
 
 const healthSweepColumns = `id, started_at, finished_at, ok_count, corrupt_count, unreadable_count`
@@ -157,10 +269,16 @@ func (s *SQLite) LastFinishedHealthSweep(ctx context.Context) (HealthSweep, bool
 // fingerprint moved after it was checked, and then the earlier result is about bytes that
 // are no longer there.
 func (s *SQLite) RecordHealthCheck(ctx context.Context, c HealthCheck) error {
+	return recordHealthCheck(ctx, s.db, c)
+}
+
+func recordHealthCheck(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, c HealthCheck) error {
 	if !ValidHealthResult(c.Result) {
 		return fmt.Errorf("store: record health check: %q is not a health result", c.Result)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO health_checks
+	_, err := db.ExecContext(ctx, `INSERT INTO health_checks
 		(sweep_id, path, size, mtime_ns, checked_at, result, reason, schema_version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(sweep_id, path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns,

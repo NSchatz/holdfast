@@ -148,7 +148,7 @@ func TestHealthSweep_IsReportOnly_NoFileMovedRenamedOrDeleted(t *testing.T) {
 	st := openLedger(t, filepath.Join(t.TempDir(), "jobs.db"))
 	defer func() { _ = st.Close() }()
 	var sources []string
-	s := New(time.Hour, 2, st, func(stop func() bool, offer func(string) bool) []string {
+	s := New(time.Hour, 2, st, func(stop func() bool, offer func(string) bool) Missed {
 		_ = filepath.WalkDir(lib, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || stop() {
 				return nil
@@ -159,7 +159,7 @@ func TestHealthSweep_IsReportOnly_NoFileMovedRenamedOrDeleted(t *testing.T) {
 			}
 			return nil
 		})
-		return nil
+		return Missed{}
 	}, FFmpeg{Bin: bin}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

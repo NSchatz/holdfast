@@ -24,7 +24,7 @@
     off: "no sweep is configured",
     idle: "no sweep is due",
     running: "a sweep is running",
-    waiting: "a sweep is due or under way, and no new decode may start now",
+    waiting: "a sweep is due or under way, and no new decode may start now, or what is left is on storage that is away",
   };
 </script>
 

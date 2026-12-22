@@ -105,7 +105,7 @@ describe("health view", () => {
 
   it("health view: shows the sweep under way, what it waits on, and that it has not finished", async () => {
     const { container } = await shown(running);
-    expect(fact(container, "State")).toBe("waiting: a sweep is due or under way, and no new decode may start now");
+    expect(fact(container, "State")).toBe("waiting: a sweep is due or under way, and no new decode may start now, or what is left is on storage that is away");
     expect(fact(container, "Waiting on")).toBe("paused");
     expect(fact(container, "Next due")).toBe("no time set");
     const current = screen.getByTestId("health-current");

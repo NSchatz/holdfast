@@ -1369,9 +1369,10 @@ type sink struct {
 	held     func(path string)
 
 	// looked, when non-nil, is told of every directory the enumeration has just listed or
-	// tried to. It is a REPORT, with no say in anything: the health sweep asks there and then
-	// whether the storage was there to be listed.
-	looked func(dir string)
+	// tried to, and why where it could not. It is a REPORT, with no say in what is offered:
+	// the health sweep asks there and then whether the storage was there to be listed. A
+	// listing that fails is tried once more for it, since a sweep has no next pass to rely on.
+	looked func(dir string, err error)
 
 	// decided, when non-nil, reports that this pass would not offer path if it were handed
 	// over now. The queue ordering asks it before it probes a file for its place in the
@@ -1411,9 +1412,9 @@ func (s sink) sawHeld(path string) {
 }
 
 // sawDir tells the sink of a directory the enumeration listed or tried to.
-func (s sink) sawDir(dir string) {
+func (s sink) sawDir(dir string, err error) {
 	if s.looked != nil {
-		s.looked(dir)
+		s.looked(dir, err)
 	}
 }
 
@@ -1499,10 +1500,13 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			got, ok := pass.take(dir)
 			if !ok {
 				ents, err := e.listDir(dir)
+				if err != nil && to.looked != nil {
+					ents, err = e.listDir(dir)
+				}
 				got = listed{entries: ents, err: err}
 				pass.selfListed++
 			}
-			to.sawDir(dir)
+			to.sawDir(dir, got.err)
 			if got.err != nil {
 				e.reportUnlistedDirectory(dir, got.err)
 				continue
@@ -1573,7 +1577,7 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 		}
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if d == nil || d.IsDir() {
-				to.sawDir(path)
+				to.sawDir(path, err)
 			}
 			if err != nil {
 				// WalkDir reports a directory it could not read by calling back a SECOND

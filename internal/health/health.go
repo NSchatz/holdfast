@@ -73,6 +73,16 @@ const maxReportedProblems = 20
 // an interval measured in hours and for a run window measured in minutes.
 const DefaultPoll = time.Minute
 
+// Missed is what one pass over the library could not read. The zero value is nothing.
+type Missed struct {
+	// Away is where storage was away. It keeps the sweep from finishing: what was on it is
+	// checked when it is back.
+	Away []string
+	// Unread is what could not be read on storage that is there. It does not hold the sweep:
+	// the last results for it are kept, and it is reported as unreadable.
+	Unread store.HealthUnread
+}
+
 // Sweeper runs the sweep. The zero value is not usable; set every field New sets.
 type Sweeper struct {
 	// Interval is the time from the end of one sweep to the start of the next.
@@ -85,9 +95,8 @@ type Sweeper struct {
 	// returns true or offer returns false. It is the engine's own enumeration in the
 	// daemon, so the sweep reads the set a scan would offer: the path filters, the
 	// retention area and the work-in-progress names are kept out exactly as they are there.
-	// It returns where the storage it should have read was away, which is what keeps the
-	// sweep from finishing; none when it read everything.
-	Sources func(stop func() bool, offer func(path string) bool) (away []string)
+	// It returns what it could not read.
+	Sources func(stop func() bool, offer func(path string) bool) Missed
 	// Away says where what holds a directory is not the storage it was when the daemon
 	// started, and why; why is "" when it is. nil is storage that never goes away.
 	Away func(dir string) (at, why string)
@@ -112,7 +121,7 @@ type Sweeper struct {
 
 // New builds a Sweeper with the production seams.
 func New(interval time.Duration, workers int, ledger store.HealthLedger,
-	sources func(stop func() bool, offer func(path string) bool) (away []string), dec Decoder, log *slog.Logger) *Sweeper {
+	sources func(stop func() bool, offer func(path string) bool) Missed, dec Decoder, log *slog.Logger) *Sweeper {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -262,22 +271,22 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 	}
 	for {
 		s.setLive(Live{State: StateRunning})
-		away, err := s.pass(ctx, sw.ID)
+		missed, err := s.pass(ctx, sw.ID)
 		if err != nil {
 			return err
 		}
-		if len(away) == 0 {
-			return s.finish(ctx, sw)
+		if len(missed.Away) == 0 {
+			return s.finish(ctx, sw, missed.Unread)
 		}
-		if !s.storageBack(ctx, sw.ID, away) {
+		if !s.storageBack(ctx, sw.ID, missed.Away) {
 			return ctx.Err()
 		}
 	}
 }
 
-// pass offers every source to the checks once, and returns where storage was away while it
-// did, from the enumeration and from the files it offered.
-func (s *Sweeper) pass(ctx context.Context, sweepID int64) (away []string, err error) {
+// pass offers every source to the checks once, and returns what could not be read: what the
+// enumeration says, and where storage was away for a file it offered.
+func (s *Sweeper) pass(ctx context.Context, sweepID int64) (missed Missed, err error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -316,7 +325,7 @@ func (s *Sweeper) pass(ctx context.Context, sweepID int64) (away []string, err e
 			}
 		}()
 	}
-	away = s.Sources(func() bool { return runCtx.Err() != nil }, func(p string) bool {
+	missed = s.Sources(func() bool { return runCtx.Err() != nil }, func(p string) bool {
 		select {
 		case paths <- p:
 			return true
@@ -328,12 +337,13 @@ func (s *Sweeper) pass(ctx context.Context, sweepID int64) (away []string, err e
 	wg.Wait()
 
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return Missed{}, ctx.Err()
 	}
 	if failed != nil {
-		return nil, failed
+		return Missed{}, failed
 	}
-	return append(away, lost...), nil
+	missed.Away = append(missed.Away, lost...)
+	return missed, nil
 }
 
 // storageBack waits until the storage at every one of these paths is what it was at the
@@ -345,7 +355,8 @@ func (s *Sweeper) storageBack(ctx context.Context, sweepID int64, away []string)
 		why := ""
 		for _, dir := range away {
 			if at, w := s.away(dir); w != "" {
-				why = "library storage is not what it was at the start: " + at + ": " + w
+				why = "library storage is not what it was at the start: " + at + ": " + w +
+					" (put it back as it was; if it is back already, or the change is meant, restart holdfast)"
 				break
 			}
 		}
@@ -361,7 +372,8 @@ func (s *Sweeper) storageBack(ctx context.Context, sweepID int64, away []string)
 			s.Log.Warn("health sweep not finished: library storage was away, so the last finished sweep stays the last full results; "+
 				"what was there has been checked, and the rest is checked when the storage is back",
 				"sweep", sweepID, "why", why,
-				"next", "put the storage back as it was at the start; if the change is meant, restart holdfast")
+				"next", "put the storage back as it was at the start; if it is back already, as another device say, "+
+					"or the change is meant, restart holdfast")
 		}
 		if !s.Wait(ctx, s.Poll) {
 			return false
@@ -390,8 +402,8 @@ func (s *Sweeper) storageLost(path string) error {
 }
 
 // finish marks the sweep finished and tells the reporters.
-func (s *Sweeper) finish(ctx context.Context, sw store.HealthSweep) error {
-	if err := s.Ledger.FinishHealthSweep(ctx, sw.ID, s.Now()); err != nil {
+func (s *Sweeper) finish(ctx context.Context, sw store.HealthSweep, unread store.HealthUnread) error {
+	if err := s.Ledger.FinishHealthSweep(ctx, sw.ID, s.Now(), unread); err != nil {
 		return err
 	}
 	done, ok, err := s.Ledger.LatestHealthSweep(ctx)
@@ -510,6 +522,8 @@ func (s *Sweeper) record(ctx context.Context, sweepID int64, path string, fp fin
 	result store.HealthResult, reason string) error {
 	if result != store.HealthOK {
 		if err := s.storageLost(path); err != nil {
+			s.Log.Warn("health sweep: a source did not pass while its storage was away; it is not recorded, and is checked again when the storage is back",
+				"file", path, "result", string(result), "reason", reason, "err", err)
 			return err
 		}
 	}

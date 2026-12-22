@@ -156,10 +156,38 @@ finishes. Until then no new sweep starts, so the storage that is present is not 
 and the notification for this sweep is not sent. Merging old results for the missing part
 into a finished sweep was considered and not chosen: its counts would cover two dates.
 
-A change that is meant, such as a mount added or emptied for good, holds the sweep until holdfast
-is restarted, as it holds the rows and records. A restart takes what is mounted then as the
-library: a sweep that runs after a restart with a root or mount still empty finishes over what is
-there, so mount the library before holdfast starts.
+**Putting the storage back is not always enough.** Storage that comes back as another device, as
+network mounts and renumbered disks can, is not the storage of the start, and neither is a change
+that is meant, such as a mount added or emptied for good. The sweep then waits until holdfast is
+restarted, as the rows and records do; the log line and `waiting` say so.
+
+What it does not see:
+
+- **A restart** takes what is mounted then as the library. A sweep after a restart with a root or
+  mount still empty finishes over what is there, so mount the library before holdfast starts.
+- **A nested mount that could not be read when holdfast started** is not covered, and a sweep
+  finishes without it. While it still cannot be read its last results are kept, as for
+  [any folder that cannot be read](#unread-folders); once it is repaired they are not, until a
+  restart lets a sweep read it.
+- **A file that is a link** to storage outside the library roots is judged by the folder the link
+  is in. If that other storage goes away the link leads nowhere, and the file counts as gone.
+
+<a id="unread-folders"></a>
+
+### A folder that cannot be read
+
+A folder can fail to list on storage that is there: its permissions changed, or a disk or network
+error. The listing is tried once more, and then the sweep goes on without the folder and
+finishes, because waiting would hold up the rest of the library for one folder.
+
+- **The last results of the files in it are kept.** They are copied into the sweep that finishes,
+  each with the time it was really checked, so `last_completed` counts them and the next sweep
+  does not delete them. This lasts for as long as the folder cannot be read.
+- **The folder itself is reported as `unreadable`**, with the reason, and counts as one. Where a
+  folder and those beneath it cannot be read, only the topmost is reported.
+
+The same goes for a folder that has results and that the sweep was not given to read. A folder that
+was deleted, excluded or taken out of the roots is not kept.
 
 Nothing in the encode pipeline reads either table. What a sweep records cannot hold a file back
 from an encode, license one or move a gate.

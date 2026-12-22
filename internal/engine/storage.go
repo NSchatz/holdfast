@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,6 +137,19 @@ func (g *storageGuard) point(dir string) (storagePoint, bool) {
 	defer g.mu.Unlock()
 	p, ok := g.points[dir]
 	return p, ok
+}
+
+// known is every root and mount there is a point for, in order.
+func (g *storageGuard) known() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Sorted(maps.Keys(g.points))
+}
+
+// unreadAtStart reports whether dir itself is one the startup walk did not cover, which an
+// excluded folder is not.
+func (g *storageGuard) unreadAtStart(dir string) bool {
+	return g.declined[dir] == storageUncovered && !g.excluded(dir)
 }
 
 // update changes the point at dir, making one where there is none.

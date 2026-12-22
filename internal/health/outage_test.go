@@ -1,7 +1,9 @@
 package health
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +40,7 @@ func newOutage(t *testing.T) *outage {
 	o.Sweeper = sweeper(st, dir, o.dec, clk)
 	o.Reporters = []Reporter{o.rep}
 	read := o.Sources
-	o.Sources = func(stop func() bool, offer func(string) bool) []string {
+	o.Sources = func(stop func() bool, offer func(string) bool) Missed {
 		o.walks++
 		return read(stop, offer)
 	}
@@ -118,7 +120,12 @@ func TestHealthSweep_AFileWhoseStorageIsAwayIsCheckedWhenItIsBack(t *testing.T) 
 					delete(o.dec.corrupt, second)
 				}
 			}
+			var logs bytes.Buffer
+			o.Log = slog.New(slog.NewTextHandler(&logs, nil))
 			o.finishesWithEveryFileOK(t)
+			if said := strings.Contains(logs.String(), "Input/output error") && strings.Contains(logs.String(), second); said != tc.fails {
+				t.Errorf("a decode that failed on missing storage: %v; the log names it and the reason: %v\n%s", tc.fails, said, &logs)
+			}
 			decoded := map[string]int{}
 			for _, p := range o.dec.got() {
 				decoded[p]++
@@ -135,10 +142,10 @@ func TestHealthSweep_AFileWhoseStorageIsAwayIsCheckedWhenItIsBack(t *testing.T) 
 func TestHealthSweep_WaitsForStorageWithoutWalkingTheLibrary(t *testing.T) {
 	o := newOutage(t)
 	read := o.Sources
-	o.Sources = func(stop func() bool, offer func(string) bool) []string {
+	o.Sources = func(stop func() bool, offer func(string) bool) Missed {
 		if o.away {
 			o.walks++
-			return []string{o.dir}
+			return Missed{Away: []string{o.dir}}
 		}
 		return read(stop, offer)
 	}
@@ -149,7 +156,8 @@ func TestHealthSweep_WaitsForStorageWithoutWalkingTheLibrary(t *testing.T) {
 		t.Errorf("the library was walked %d times over one outage, want once during it and once after", o.walks)
 	}
 	for _, live := range o.waits {
-		if !strings.Contains(live.Why, o.dir) || !strings.Contains(live.Why, "it is empty and was not before") {
+		if !strings.Contains(live.Why, o.dir) || !strings.Contains(live.Why, "it is empty and was not before") ||
+			!strings.Contains(live.Why, "restart holdfast") {
 			t.Errorf("a waiting sweep says %+v, want where the storage is away and why", live)
 		}
 	}
@@ -160,10 +168,10 @@ func TestHealthSweep_WaitsForStorageWithoutWalkingTheLibrary(t *testing.T) {
 func TestHealthSweep_StorageBackBeforeTheEndIsReadAgain(t *testing.T) {
 	o := newOutage(t)
 	read := o.Sources
-	o.Sources = func(stop func() bool, offer func(string) bool) []string {
+	o.Sources = func(stop func() bool, offer func(string) bool) Missed {
 		if o.walks == 0 {
 			o.walks++
-			return []string{o.dir}
+			return Missed{Away: []string{o.dir}}
 		}
 		return read(stop, offer)
 	}
