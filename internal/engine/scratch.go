@@ -195,49 +195,57 @@ func (e *Engine) scratchRoomFor(ctx context.Context, scratch, source string, sou
 // It is made durable BEFORE the re-read, so the re-read is answered by a file that
 // has been flushed rather than by the page cache alone.
 //
+// It returns the file it created, nil where it created none: dst is created and never
+// opened over, because a mount may have put another file at that path since it was chosen.
+//
 // Any failure returns an error and leaves the caller to remove the copy. Nothing is
 // renamed, the source is not touched, and the copy never had an ordinary media name
 // to be mistaken for one.
-func (e *Engine) copyBackBesideSource(work, dst string) error {
-	accepted, n, err := copyDigest(work, dst)
+func (e *Engine) copyBackBesideSource(work, dst string) (made os.FileInfo, err error) {
+	made, accepted, n, err := copyDigest(work, dst)
 	if err != nil {
-		return fmt.Errorf("copying the accepted encode from %s to %s: %w", work, dst, err)
+		return made, fmt.Errorf("copying the accepted encode from %s to %s: %w", work, dst, err)
 	}
 	if err := e.fsync(dst); err != nil {
-		return fmt.Errorf("could not make the accepted encode durable at %s: %w", dst, err)
+		return made, fmt.Errorf("could not make the accepted encode durable at %s: %w", dst, err)
 	}
 	if e.afterCopyBack != nil {
 		if err := e.afterCopyBack(dst); err != nil {
-			return fmt.Errorf("aborted after copying the accepted encode to %s: %w", dst, err)
+			return made, fmt.Errorf("aborted after copying the accepted encode to %s: %w", dst, err)
 		}
 	}
 	got, m, err := fileDigest(dst)
 	if err != nil {
-		return fmt.Errorf("could not re-read the accepted encode at %s to establish it is the file the gates passed: %w", dst, err)
+		return made, fmt.Errorf("could not re-read the accepted encode at %s to establish it is the file the gates passed: %w", dst, err)
 	}
 	if m != n || got != accepted {
-		return fmt.Errorf("the file at %s is NOT the file the acceptance gates passed - refusing the swap: "+
+		return made, fmt.Errorf("the file at %s is NOT the file the acceptance gates passed - refusing the swap: "+
 			"the gates accepted %d byte(s) sha256 %s (%s), and %d byte(s) sha256 %s were found beside the source",
 			dst, n, accepted, work, m, got)
 	}
-	return nil
+	return made, nil
 }
 
-// copyDigest copies src to dst and returns the digest and length of what it READ,
-// which is what the acceptance gates measured.
-func copyDigest(src, dst string) (string, int64, error) {
+// copyDigest copies src to a dst it creates, and returns the file it created and the digest
+// and length of what it READ, which is what the acceptance gates measured.
+func copyDigest(src, dst string) (made os.FileInfo, digest string, n int64, err error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return "", 0, err
+		return nil, "", 0, err
 	}
 	defer func() { _ = in.Close() }()
 
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", 0, err
+		return nil, "", 0, err
+	}
+	made, cerr := out.Stat()
+	if cerr != nil {
+		_ = out.Close()
+		return nil, "", 0, cerr
 	}
 	h := sha256.New()
-	n, cerr := io.Copy(io.MultiWriter(out, h), in)
+	n, cerr = io.Copy(io.MultiWriter(out, h), in)
 	// The Close error is the one that reports a write the filesystem deferred, so
 	// it is checked and never discarded: a copy that failed at close is a copy whose
 	// bytes are not all there, and this is the one function that must not let that
@@ -246,9 +254,9 @@ func copyDigest(src, dst string) (string, int64, error) {
 		cerr = closeErr
 	}
 	if cerr != nil {
-		return "", 0, cerr
+		return made, "", 0, cerr
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	return made, hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 // fileDigest reads a file back off disk and returns its digest and length.

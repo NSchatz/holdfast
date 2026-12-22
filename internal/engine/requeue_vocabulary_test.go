@@ -33,6 +33,10 @@ var mutableSkipGuards = map[string]bool{
 	// source and job_min_free_gb. The lever is freeing space, and the next pass re-checks it
 	// whatever a requeue does.
 	"SkipNoRoom": true,
+	// A condition of this host: the storage under the file changed while its job encoded. The
+	// lever is the storage or its declaration, and the next pass re-checks it whatever a
+	// requeue does.
+	"SkipStorageNotAccepted": true,
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every

@@ -264,7 +264,13 @@ func (h *Hub) beginUpload(r *http.Request, id string, epoch int64, digest string
 	if err != nil {
 		return nil, nil, cur, action, fmt.Errorf("creating the working file: %w", err)
 	}
-	u := &upload{lease: id}
+	made, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(cur.Temp)
+		return nil, nil, cur, action, fmt.Errorf("identifying the working file: %w", err)
+	}
+	u := &upload{lease: id, made: made}
 	h.mu.Lock()
 	h.uploads[cur.Temp] = u
 	h.mu.Unlock()
@@ -342,8 +348,19 @@ func (h *Hub) discard(u *upload, temp string) {
 	}
 }
 
-// keep ends an upload's hold on a working file it leaves in place.
-func (h *Hub) keep(u *upload, temp string) { h.disown(u, temp) }
+// keep ends an upload's hold on a working file it leaves in place, and tells the engine call
+// waiting on the lease which file that is.
+func (h *Hub) keep(u *upload, temp string) {
+	h.disown(u, temp)
+	h.mu.Lock()
+	w := h.waits[u.lease]
+	h.mu.Unlock()
+	if w != nil {
+		w.mu.Lock()
+		w.made = u.made
+		w.mu.Unlock()
+	}
+}
 
 // disown takes the upload out of the table and reports whether the file was still its own.
 func (h *Hub) disown(u *upload, temp string) bool {

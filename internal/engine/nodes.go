@@ -72,6 +72,9 @@ var errNodeInterrupted = errors.New("the node lease was ended because the server
 // the id of the lease to take back. Everything but reached is touched only by the job's own
 // goroutine.
 type nodeJob struct {
+	// made is the working file a node's upload created for this job, nil until one did.
+	made os.FileInfo
+
 	// ticket is the poll this job may be leased to; nil on an adoption.
 	ticket *node.Ticket
 	// adopt is the id of the recovered lease this job takes back; "" on a feeder's job.
@@ -559,6 +562,7 @@ func (e *Engine) encodeOnNode(ctx context.Context, nj *nodeJob, worker, key stri
 			res, err = e.Nodes.Encode(ctx, nj.ticket, lj, progress)
 		}
 		if err == nil {
+			nj.made = res.Made
 			return true, e.acceptNodeOutput(ctx, nj, worker, in, lj, res)
 		}
 		if ctx.Err() != nil {

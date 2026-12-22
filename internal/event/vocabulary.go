@@ -125,6 +125,16 @@ const (
 	// its log line, which is at warn because the operator has something to do.
 	SkipNoRoom = "no-room"
 
+	// SkipStorageNotAccepted is the storage check repeated just before the swap, and ahead of
+	// every failure recorded on the way there: while this job ran, the source's directory
+	// stopped being the storage it was when the job started
+	// (docs/filesystem.md#after-the-start). The encode is not used and the source is untouched. A file refused BEFORE its job starts records no row at all.
+	//
+	// It is a MUTABLE guard, like no-room: the storage is a condition of the host, so the row
+	// is cleared at the next claim, which the same check stands in front of. The path, what was
+	// found there and the declaration that would allow it are in its log line.
+	SkipStorageNotAccepted = "storage-not-accepted"
+
 	// SkipUndeterminedSourceHeight is the SOURCE-HEIGHT guard: this file's configuration
 	// cannot decide it without knowing how tall the source is, and the probe could not
 	// establish that. Two configurations need it - a root carrying at least one rule whose
@@ -240,8 +250,8 @@ const (
 //
 // It is NOT SkipGuards and the two must not be confused. SkipGuards is the smaller set
 // `requeue --guard` accepts, and it deliberately omits the MUTABLE guards (hardlinked,
-// undo-retention-failed, no-room, operator-excluded) because a requeue has nothing to re-open for
-// a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
+// undo-retention-failed, no-room, storage-not-accepted, operator-excluded) because a requeue has
+// nothing to re-open for a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
 // operation, so a consumer that has to account for every skip this engine can record -
 // the /metrics label set is the standing one - reads THIS list. One built on SkipGuards
 // would silently have no bucket for the live mutable guards (hardware-unavailable among them).
@@ -267,6 +277,7 @@ var SkipVocabulary = []string{
 	SkipSourceDamaged,
 	SkipUndoRetentionFailed,
 	SkipNoRoom,
+	SkipStorageNotAccepted,
 	SkipUndeterminedSourceHeight,
 	SkipDownscaleUnacknowledged,
 	SkipUnknownFieldOrder,

@@ -657,9 +657,20 @@ func TestWalk_IsDeterministic(t *testing.T) {
 	roots := []string{"/srv/media", "/srv/other"}
 	first := check(build(), roots, "/var/state", "/srv/media/nas")
 	second := check(build(), roots, "/var/state", "/srv/media/nas")
-	if !reflect.DeepEqual(first, second) {
+	if !reflect.DeepEqual(decided(first), decided(second)) {
 		t.Fatalf("two identical starts disagreed:\n%+v\n%+v", first, second)
 	}
+}
+
+// decided is a result without the configuration it was asked with, which Storage keeps for
+// Admit: that is the check's input, and the funcs in it never compare equal.
+func decided(res Result) Result {
+	if res.Storage != nil {
+		s := *res.Storage
+		s.check = Check{}
+		res.Storage = &s
+	}
+	return res
 }
 
 // timeout bounds a walk that is supposed to TERMINATE. Ten seconds is far
@@ -808,7 +819,7 @@ func TestS0168AC4_ADirectoryNoExcludePatternReachesIsWalkedExactlyAsBefore(t *te
 	filtered, plain := build(), build()
 	got := pruningCheck(filtered, cfg)
 	want := Run(Check{Roots: cfg.LibraryRoots, StateDir: "/var/state", IsMediaFile: mediaByExt, Platform: plain})
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(decided(got), decided(want)) {
 		t.Fatalf("a directory no exclude pattern reaches was walked differently:\n  with the filters: %+v\n"+
 			"  without:          %+v", got, want)
 	}

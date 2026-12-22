@@ -56,7 +56,8 @@ const TempSuffix = ".holdfast-part"
 
 // mutableGuardSkips are the skip reasons that are a CONDITION rather than a verdict about
 // the file: a seed that will finish, a retention area that will become writable, a
-// filesystem that will be cleared, a withholding an operator will lift. Each parks its file behind a skipped row, and each is
+// filesystem that will be cleared, storage that will be declared or put back, a withholding an
+// operator will lift. Each parks its file behind a skipped row, and each is
 // re-evaluated on every scan, so a row carrying one is cleared the moment its guard stops
 // firing and the file re-enters the pipeline on THAT scan.
 //
@@ -73,7 +74,7 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom}
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -272,6 +273,10 @@ type Engine struct {
 	// sweep, the health sweep and the watch read it from goroutines of their own, so each
 	// loads it ONCE per operation and reads that one value to its end.
 	coverage atomic.Pointer[coverage]
+
+	// storageRefusals is what reportStorageRefused has already warned about: the refused
+	// directory, and why.
+	storageRefusals sync.Map
 
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
@@ -1738,6 +1743,19 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// THE STORAGE, at the door (storagedoor.go): the start accepted the storage it found, and
+	// this file may be on storage mounted since. Every route to a swap comes through here, and
+	// not all of them come from the covered scan. A refused file is left as a held-back one is:
+	// no claim, no row, nothing written, so it is asked again whenever it is next offered.
+	storage := e.coverage.Load()
+	storageAtDoor, refused := storage.admit(f)
+	if refused != nil {
+		e.reportStorageRefused(f, "start this file", refused)
+		noteStorageRefused(ctx)
+		return nil
+	}
+	e.storageAccepted(storage, f)
+
 	// THE PLAY HOLD, at the door: a file a media server is playing right now is not started.
 	// It is left exactly as a held-back file is - no claim, no row, nothing written - so it
 	// stays a candidate and the next scan offers it again.
@@ -1829,6 +1847,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// runs after the operator's own withholding, which outranks every verdict this build
 	// reaches, and before the profile decides anything at all.
 	if !heightKnown {
+		// Asked ahead of the claim this verdict takes, so a refusal is the door's: no row.
+		if refused := storage.stillAdmits(f, storageAtDoor); refused != nil {
+			e.reportStorageRefused(f, "read this file", refused)
+			noteStorageRefused(ctx)
+			return nil
+		}
 		e.recordUndeterminedHeight(ctx, worker, f, key, root, by, prof, ts, pre)
 		return nil
 	}
@@ -1933,7 +1957,48 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// included, so the plan, the argv and the row all read the encoder that ran.
 		ts = e.Cfg.WithEncoder(ts, v.encoder)
 	}
+
+	// THE STORAGE, AHEAD OF EVERY OTHER VERDICT below. A mount that lands while this job runs
+	// hides the source and the working file, so a guard or a gate then finds them missing or
+	// different and would blame the file for it. storageMoved asks first, and answers with the
+	// skip the check before the swap records: a condition of the host, under a mutable guard,
+	// that counts no failure. On the storage the door admitted it does nothing.
+	//
+	// The working file is removed only where it is this job's own (workingFile). Under a mount
+	// that path is somebody else's file, or nothing.
+	var own workingFile
+	defer func() { own.leave() }()
+	storageMoved := func(attempted, working string) bool {
+		refused := storage.stillAdmits(f, storageAtDoor)
+		if refused == nil {
+			return false
+		}
+		e.reportStorageRefused(f, attempted, refused)
+		if working != "" && own.remove(working) {
+			e.Log.Info("this job's working file is out of reach under the storage that took its place, so it is "+
+				"left there (docs/filesystem.md#after-the-start)", "file", f, "working_file", working)
+		}
+		e.finish(ctx, f, key, store.Skipped, e.because(SkipStorageNotAccepted, by, prof, ts, props))
+		return true
+	}
+	// record is the ONE way a verdict from here to the swap reaches the ledger, so none can
+	// blame the file for the storage. A site asks storageMoved itself, ahead of this, where it
+	// logs its verdict or removes a file first. gate is "" for a verdict that is no failure.
+	record := func(s store.Status, gate string, o *store.Outcome) {
+		if storageMoved("record a verdict on this file", "") {
+			return
+		}
+		if s == store.Failed {
+			e.fail(ctx, f, key, gate, o)
+			return
+		}
+		e.finish(ctx, f, key, s, o)
+	}
+	const swapping = "swap the accepted encode over this file"
 	if v.stopped() {
+		if storageMoved("read this file", "") {
+			return nil
+		}
 		logVerdict := e.Log.Info
 		if v.humanMustAct {
 			logVerdict = e.Log.Error
@@ -1951,10 +2016,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if v.failed {
 			// The one source-side verdict that FAILS rather than skips: the probe reported
 			// no video stream, so the gate that refused this job is the probe.
-			e.fail(ctx, f, key, GateProbe, out)
+			record(store.Failed, GateProbe, out)
 			return nil
 		}
-		e.finish(ctx, f, key, store.Skipped, out)
+		record(store.Skipped, "", out)
 		return nil
 	}
 
@@ -1977,7 +2042,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		e.Log.Error("FAIL (the deinterlace configured for this root would change the output's frame "+
 			"count, so nothing was encoded and the source is untouched)", "file", f,
 			"library_root", root.Clean, "err", err)
-		e.fail(ctx, f, key, GateEncode, withSourceDimensions(&store.Outcome{
+		record(store.Failed, GateEncode, withSourceDimensions(&store.Outcome{
 			Reason:  err.Error(),
 			Profile: ts.Profile,
 			// TRANSIENT, and deliberately: the verdict is a pure function of the
@@ -2057,7 +2122,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// never reach N and would walk the whole library (S0174 AC-6). Counted at the
 		// decision, before the write, so a write that fails can only stop the bound early.
 		reachedEncode(ctx)
-		e.finish(ctx, f, key, store.WouldTranscode, out)
+		record(store.WouldTranscode, "", out)
 		return nil
 	}
 
@@ -2075,12 +2140,15 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// nothing, so it drops nothing.
 	sourceStreams, enumerated := props.AllStreams()
 	if !enumerated {
+		if storageMoved("read this file", "") {
+			return nil
+		}
 		// AC-9's source half, and the fail-safe rule this whole pipeline keeps: an unknown
 		// shape is never read as the common one. Nothing is encoded and the source is
 		// untouched.
 		e.Log.Info("skip (ffprobe could not enumerate the source's streams - "+
 			"refusing to encode without knowing which streams the output must carry)", "file", f)
-		e.finish(ctx, f, key, store.Skipped, e.because(SkipUnreadableStreamList, by, prof, ts, props))
+		record(store.Skipped, "", e.because(SkipUnreadableStreamList, by, prof, ts, props))
 		return nil
 	}
 	plan := DeriveStreamPlan(sourceStreams, prof, codec)
@@ -2113,10 +2181,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// cleared; a stale temp at a path nothing holds back is cleared as before.
 		w, err := e.pickTempPath(ctx, dir, stem, outExt)
 		if err != nil {
+			if storageMoved("make a working file beside this file", "") {
+				return nil
+			}
 			e.Log.Warn("FAIL (no free temp path beside the source, source untouched)", "file", f, "err", err)
 			// Nothing has been encoded and no gate has run: this is the working area
 			// refusing, which no member of the gate vocabulary names, so it is the fallback.
-			e.fail(ctx, f, key, GateOther, withSourceDimensions(
+			record(store.Failed, GateOther, withSourceDimensions(
 				&store.Outcome{Reason: err.Error(), Profile: ts.Profile, Decision: by}, props))
 			return nil
 		}
@@ -2143,11 +2214,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				// recorded against the file, and the source is untouched.
 				return ctx.Err()
 			}
+			if storageMoved("make a working file beside this file", "") {
+				return nil
+			}
 			e.Log.Warn("skip (not enough room beside the source, source untouched; checked again on the next scan)",
 				"file", f, "reason", SkipNoRoom, "err", err)
 			// A node that was offered this job is told why it got none: 503 `no_room`.
 			e.refuseNoRoom(ctx)
-			e.finish(ctx, f, key, store.Skipped, e.because(SkipNoRoom, by, prof, ts, props))
+			record(store.Skipped, "", e.because(SkipNoRoom, by, prof, ts, props))
 			return nil
 		}
 		// Held until this job exits, by EVERY way out of this function: swapped, skipped,
@@ -2162,7 +2236,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if err != nil {
 			e.Log.Warn("FAIL (could not record which process owns the working file, source untouched)",
 				"file", f, "working_file", work, "err", err)
-			e.fail(ctx, f, key, GateOther, withSourceDimensions(
+			record(store.Failed, GateOther, withSourceDimensions(
 				&store.Outcome{Reason: err.Error(), Profile: ts.Profile, Decision: by}, props))
 			return nil
 		}
@@ -2187,14 +2261,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			e.Log.Warn("skip (not enough room in the scratch directory, source untouched; checked again on the next scan)",
 				"file", f, "reason", SkipNoRoom, "err", err)
 			e.refuseNoRoom(ctx)
-			e.finish(ctx, f, key, store.Skipped, e.because(SkipNoRoom, by, prof, ts, props))
+			record(store.Skipped, "", e.because(SkipNoRoom, by, prof, ts, props))
 			return nil
 		}
 		defer release()
 		w, err := e.pickScratchPath(scratch, f, outExt)
 		if err != nil {
 			e.Log.Warn("FAIL (no free working path in the scratch directory, source untouched)", "file", f, "err", err)
-			e.fail(ctx, f, key, GateOther, withSourceDimensions(
+			record(store.Failed, GateOther, withSourceDimensions(
 				&store.Outcome{Reason: err.Error(), Profile: ts.Profile, Decision: by}, props))
 			return nil
 		}
@@ -2243,9 +2317,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if storageMoved("read this file's dynamic HDR", "") {
+				return nil
+			}
 			e.Log.Info("skip (the dynamic HDR this source carries could not be prepared, so it is not encoded "+
 				"without it; the source is untouched)", "file", f, "reason", reason, "err", err)
-			e.finish(ctx, f, key, store.Skipped, e.because(reason, by, prof, ts, props, read...))
+			record(store.Skipped, "", e.because(reason, by, prof, ts, props, read...))
 			return nil
 		}
 		dynamic = prep
@@ -2346,10 +2423,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			_ = os.Remove(tmp)
 			return ctx.Err()
 		}
+		if storageMoved("encode this file", "") {
+			return nil
+		}
 		e.Log.Warn("FAIL (encode error, source untouched)", "file", f, "err", err)
 		_ = os.Remove(tmp)
 		out.Reason = err.Error()
-		e.fail(ctx, f, key, GateEncode, out)
+		record(store.Failed, GateEncode, out)
 		return nil
 	}
 
@@ -2359,11 +2439,25 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		e.Log.Info("hardware decode", "file", f, "decode", job.Video.Decode,
 			"decode_device", job.Video.DecodeDevice, "encoder", job.Video.Encoder.Key)
 	}
+	// Nothing is written beside a source whose storage has moved, and the working file is known
+	// by the directory it is about to be made in.
+	own.in(filepath.Dir(work))
+	if storageMoved("encode this file", "") {
+		return nil
+	}
 	encStart := time.Now()
 	// THE SEAM (docs/design/nodes.md#seam). A job a node feeder carried here is leased to its
 	// node where its plan is leasable, and the node's output arrives in `work`; every other
 	// job - all of them with nodes off - is encoded here by Engine.encode, as it always was.
 	err = e.encodeAt(ctx, worker, key, fi, f, work, props, job)
+	if nj := nodeJobFrom(ctx); nj != nil {
+		own.file = nj.made
+	}
+	// Asked before the fallback, which would remove the working file and encode again.
+	interrupted := func() bool { return ctx.Err() != nil || errors.Is(err, errNodeInterrupted) }
+	if err != nil && !interrupted() && storageMoved("encode this file", tmp) {
+		return nil
+	}
 	// A HARDWARE ENCODE THAT FAILED, under a root whose hw_fallback is software, is encoded
 	// once more with the software encoder of the same codec, from a plan derived for that
 	// encoder (docs/design/hardware.md#fallback). Nothing about the source has moved - the
@@ -2388,6 +2482,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			err = derr
 		} else {
 			job = again
+			// What a refused node output left is gone: this file is the server's own.
+			own.file = nil
 			err = e.encodeAt(ctx, worker, key, fi, f, work, props, job)
 		}
 	}
@@ -2400,6 +2496,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			// The lease was ended by the server's own shutdown: the same interruption.
 			_ = os.Remove(tmp)
 			return context.Canceled
+		}
+		if storageMoved("encode this file", tmp) {
+			return nil
 		}
 		// An encode the memory watchdog aborted leaves through this same branch, and says so
 		// in its own one record with the figures it was aborted on. Its class is transient
@@ -2418,7 +2517,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			out.FailureClass = store.FailureTransient
 			_ = os.Remove(tmp)
 			out.Reason = err.Error()
-			e.fail(ctx, f, key, GateEncode, out)
+			record(store.Failed, GateEncode, out)
 			e.reportNodePark(ctx, f, key)
 			return nil
 		} else {
@@ -2426,7 +2525,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		}
 		_ = os.Remove(tmp)
 		out.Reason = err.Error() // the failure error - previously computed and dropped
-		e.fail(ctx, f, key, GateEncode, out)
+		record(store.Failed, GateEncode, out)
 		return nil
 	}
 	encodeDur := time.Since(encStart)
@@ -2508,6 +2607,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			_ = os.Remove(tmp)
 			return ctx.Err()
 		}
+		if storageMoved("verify this file's encode", tmp) {
+			return nil
+		}
 		e.Log.Warn("FAIL (verify rejected, source untouched)", "file", f,
 			"reason", reason.Error(), "failure_class", class.Class())
 		_ = os.Remove(tmp)
@@ -2516,7 +2618,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// check made it.
 		out.FailureClass = class
 		out.Reason = failureReason(class, reason.Error())
-		e.fail(ctx, f, key, gate, out)
+		record(store.Failed, gate, out)
 		return nil
 	}
 
@@ -2542,10 +2644,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		unlockTarget := e.lockSwapTarget(final)
 		defer unlockTarget()
 		if _, err := os.Lstat(final); err == nil {
+			if storageMoved(swapping, tmp) {
+				return nil
+			}
 			e.Log.Warn("FAIL (target appeared during encode - refusing to clobber)", "file", f, "target", final)
 			_ = os.Remove(tmp)
 			out.Reason = "target appeared during encode - refused to clobber " + final
-			e.fail(ctx, f, key, GateSwap, out)
+			record(store.Failed, GateSwap, out)
 			return nil
 		}
 	}
@@ -2569,11 +2674,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// it, so a carry taken first would have no file to carry onto. The copy is bytes only, so
 	// the two compose in this order and in no other.
 	if scratch != "" {
+		// Asked before the copy, which would otherwise be written onto whatever is there now.
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
 		t, err := e.pickTempPath(ctx, dir, stem, outExt)
 		if err != nil {
+			if storageMoved(swapping, "") {
+				return nil
+			}
 			e.Log.Warn("FAIL (no free temp path beside the source for the accepted encode, source untouched)", "file", f, "err", err)
 			out.Reason = err.Error()
-			e.fail(ctx, f, key, GateSwap, out)
+			record(store.Failed, GateSwap, out)
 			return nil
 		}
 		defer releaseWorkingPath(t)
@@ -2581,22 +2693,38 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		// scratch_dir, so it is owned the same way, recorded before its first byte.
 		owned, err := e.ownTemp(t, f)
 		if err != nil {
+			if storageMoved(swapping, "") {
+				return nil
+			}
 			e.Log.Warn("FAIL (could not record which process owns the copy beside the source, source untouched)",
 				"file", f, "copy", t, "err", err)
 			out.Reason = err.Error()
-			e.fail(ctx, f, key, GateSwap, out)
+			record(store.Failed, GateSwap, out)
 			return nil
 		}
 		defer owned.release()
-		if err := e.copyBackBesideSource(work, t); err != nil {
+		own.in(dir)
+		made, err := e.copyBackBesideSource(work, t)
+		own.file = made
+		if err != nil {
 			// Nothing is renamed and the source is untouched. The copy is removed:
 			// it is at a temp name, never at an ordinary media name, so no reader
 			// and no later run can mistake it for anybody's media.
-			_ = os.Remove(t)
+			// Where none was made, the file at that path is somebody else's and stays.
+			copied := t
+			if made == nil {
+				copied = ""
+			}
+			if storageMoved(swapping, copied) {
+				return nil
+			}
+			if made != nil {
+				_ = os.Remove(t)
+			}
 			e.Log.Warn("FAIL (the accepted encode could not be established beside the source, source untouched)",
 				"file", f, "scratch_working_file", work, "copy", t, "err", err)
 			out.Reason = err.Error()
-			e.fail(ctx, f, key, GateSwap, out)
+			record(store.Failed, GateSwap, out)
 			return nil
 		}
 		tmp = t
@@ -2636,10 +2764,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// inside this window moves neither size nor mtime, is not detected, and the replacement
 	// is published with the attributes read a moment earlier.
 	if step, merr := e.carrySourceMetadata(f, tmp); merr != nil {
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
 		e.Log.Warn("FAIL (could not "+step+", source untouched)", "file", f, "temp", tmp, "err", merr)
 		_ = os.Remove(tmp)
 		out.Reason = "could not " + step + ": " + merr.Error()
-		e.fail(ctx, f, key, GateSwap, out)
+		record(store.Failed, GateSwap, out)
 		return nil
 	}
 
@@ -2655,10 +2786,24 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// window the re-fingerprint promises is microseconds wide. It neither reads nor depends
 	// on the source, so hoisting it is free.
 	if err := e.fsync(tmp); err != nil {
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
 		e.Log.Warn("FAIL (could not fsync the encode before the swap, source untouched)", "file", f, "err", err)
 		_ = os.Remove(tmp)
 		out.Reason = "fsync temp before swap: " + err.Error()
-		e.fail(ctx, f, key, GateSwap, out)
+		record(store.Failed, GateSwap, out)
+		return nil
+	}
+
+	// THE STORAGE AGAIN, against the coverage the door read: the encode ran for hours, and
+	// everything below links and renames in the source's own directory. It must still be the
+	// directory the door admitted. It runs before the retention, so a refusal leaves no undo
+	// link behind, and so outside the re-fingerprint's window below.
+	//
+	// A refusal is a SKIP under a mutable guard, not a failure, for the reason no-room is one:
+	// it is a condition of the host, and a failure would count toward max_failures.
+	if storageMoved(swapping, tmp) {
 		return nil
 	}
 
@@ -2676,10 +2821,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		u := e.undo()
 		r, rerr := u.retain(ctx, f, key)
 		if rerr != nil {
+			if storageMoved(swapping, tmp) {
+				// retain may have made its area on the storage that took this one's place. This
+				// removes it only while it is empty.
+				_ = os.Remove(filepath.Join(dir, UndoDirName))
+				return nil
+			}
 			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
 				"file", f, "err", rerr)
 			_ = os.Remove(tmp)
-			e.finish(ctx, f, key, store.Skipped, e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 			return nil
 		}
 		retained = r
@@ -2688,7 +2839,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				u.discard(retained)
 				_ = os.Remove(tmp)
 				out.Reason = "aborted after retaining the original: " + herr.Error()
-				e.fail(ctx, f, key, GateSwap, out)
+				record(store.Failed, GateSwap, out)
 				return nil
 			}
 		}
@@ -2727,11 +2878,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	out.GuardResidualWindow = residualWindowFor(guardClass)
 
 	if cur := probe.Fingerprint(f); cur != key {
-		e.Log.Warn("FAIL (source changed during encode - refusing to overwrite the newer content)", "file", f, "entry", key, "now", cur)
 		abandon()
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		e.Log.Warn("FAIL (source changed during encode - refusing to overwrite the newer content)", "file", f, "entry", key, "now", cur)
 		_ = os.Remove(tmp)
 		out.Reason = "source changed during encode (fingerprint " + key + " -> " + cur + ") - refused to overwrite newer content"
-		e.fail(ctx, f, key, GateSwap, out)
+		record(store.Failed, GateSwap, out)
 		return nil
 	}
 
@@ -2745,12 +2899,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	srcRec, srcErr := probe.StatAttributes(f)
 	replRec, replErr := probe.StatAttributes(tmp)
 	if srcErr != nil || replErr != nil {
+		if storageMoved(swapping, tmp) {
+			abandon()
+			return nil
+		}
 		e.Log.Warn("FAIL (could not record the pre-swap attributes, source untouched - refusing a swap whose outcome could not be established)",
 			"file", f, "source_err", srcErr, "replacement_err", replErr)
 		_ = os.Remove(tmp)
 		out.Reason = "could not record the pre-swap attributes of both files - refused the swap: " +
 			errText(srcErr) + " / " + errText(replErr)
-		e.fail(ctx, f, key, GateSwap, out)
+		record(store.Failed, GateSwap, out)
 		return nil
 	}
 

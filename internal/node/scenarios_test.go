@@ -96,8 +96,12 @@ func TestNodeFixture_ALeaseRunsFromAcquireToComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode returned %v, want the completed lease", err)
 	}
+	if now, err := os.Lstat(job.Temp); err != nil || !os.SameFile(res.Made, now) {
+		t.Errorf("Encode returned %v as the file the upload made (%v), want the working file", res.Made, err)
+	}
 	want := Result{LeaseID: a.LeaseID, Node: "node-a", Epoch: 1, OutputDigest: digestOf(output),
 		OutputBytes: 600, SourceDigest: srcDigest, EncodeSeconds: 12.5}
+	res.Made = nil
 	if res != want {
 		t.Errorf("Encode returned %+v, want %+v", res, want)
 	}
