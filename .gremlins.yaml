@@ -185,10 +185,12 @@ holdfast-slices:
       - TestUndoLive_ASwapDoesNotPublishOverARecordsPath
       - TestUndoLive_ARecordThatAppearsDuringTheEncodeStopsTheSwap
       - TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord
-      - TestUndoLive_AWorkerNeverPublishesToAPathWhoseRecordIsBeingWritten
+      - TestUndoLive_AWorkerNeverPublishesToAPathAnOriginalIsLeaving
       - TestUndoLive_AnUnreadableLedgerSwapsNothing
       # undo.go: a restore's own row outlasts every other row for the file.
       - TestRestoreRow_OutlastsTheRowOfAHandCopy
+      - TestRestoreRow_OutlastsTheJobThatSwapped
+      - TestRestoreRow_StaysWhereTheMoveMayHaveHappened
       - TestRestoreRow_IsThereBeforeTheFile
       - TestRestoreRow_ReplacesEveryRowAScanWouldTakeBack
       - TestRestoreRow_NothingMovesWhereItCannotBeWritten
@@ -202,6 +204,13 @@ holdfast-slices:
       - TestAfterSwap_ACancelledJobStillRecordsItsSwap
       - TestAfterSwap_ACancelledJobStillRecordsAFailedSwap
       - TestAfterSwap_EachWriteHasTheWholeBound
+      - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
+      - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
+      - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename
+      - TestSwapRecord_IntoAnotherContainerItPrecedesTheRemoval
+      - TestSwapRecord_NothingIsRemovedForARecordThatWasNotWritten
+      - TestSwapRecord_OnlyTheOriginalIsRemoved
+      - TestSwapRecord_AnUndoneSwapWinsNoSpace
       # storage.go: what a missing file means while its storage is away.
       - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
       - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows
@@ -234,6 +243,19 @@ holdfast-slices:
       - TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway
       - TestStorage_AHealthSweepKnowsWhatItDidNotRead
       - TestStorage_AReplacedFileGivesUpItsOldRow
+      - TestStorage_AStartOverABareMountpointKeepsRowsAndRecords
+      - TestStorage_APlainDeletionThatLeavesAnEmptyFolderEndsByItself
+      - TestStorage_RowsKeptForAnEmptyFolderAreNotCountedOnEveryPass
+      - TestStorage_WhatCountsAsAFileInAFolder
+      - TestStorage_AFileAmongMuchLitterIsFound
+      - TestStorage_AFolderThatIsEmptyOnEitherSideOfTheLookProvesNothing
+      - TestStorage_AFolderAboveTheLibraryRootIsNoEvidence
+      - TestStorage_AFolderThatCannotBeListedProvesNothing
+      - TestStorage_TheFreeSpaceFloorReportsOnlyWhatItReleased
+      - TestStorage_AFolderThatCannotBeReadIsReportedAsThat
+      - TestStorage_AFilmWithADotCountsWithoutAStartupWalk
+      - TestStorage_APipeNamedLikeALeftoverHoldsNothingUp
+      - TestStorage_AFilmNamedLikeAMacsLeftoverEndsItsOwnWait
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free

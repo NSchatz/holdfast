@@ -876,7 +876,9 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"removed", p.Removed, "reclaimed_carried_bytes", p.ReclaimedCarried)
 		return
 	}
-	if p.Removed == 0 && p.Kept == 0 {
+	// Rows kept only because their absence proves nothing were reported once, where that was
+	// decided (storageGuard.confirmGone), and are not said again on every pass.
+	if p.Removed == 0 && p.Kept == storageAway {
 		return
 	}
 	e.Log.Info("ledger retention enforced (an irreversible delete of audit history)",
@@ -887,7 +889,7 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"the encoder, and deleting one would hand that file back to it on the next scan",
 			"kept_rows", p.Kept, "kept_file_still_in_the_library", stillInLibrary,
 			"kept_directory_this_run_did_not_list", notObserved,
-			"kept_storage_not_as_at_the_start", storageAway, "max_failures", e.Cfg.MaxFailures)
+			"kept_folder_empty_or_storage_changed", storageAway, "max_failures", e.Cfg.MaxFailures)
 	}
 }
 
@@ -907,7 +909,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //     failure is not an absence and is answered like an unlisted directory: keep.
 //   - On the same storage. A mount that is away leaves a directory that lists, empty, so both
 //     of the above hold for every file on it. The storage is checked at the moment of deciding,
-//     not only when the directory was listed (storageGuard.confirmGone).
+//     not only when the directory was listed (storageGuard.confirmGone), and so is whether the
+//     directory holds anything: a start made while the mount is away knows of no mount there.
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by
@@ -3024,8 +3027,30 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
 	if err := e.rename(tmp, final); err != nil {
-		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, abandon)
+		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil
+	}
+
+	// The swap has happened, so the retention becomes a promise this tool has to keep:
+	// record it, with the fingerprint of what the swap left behind so a restore can
+	// refuse to overwrite anything else. Never BEFORE the rename: the record would describe a
+	// swap that may never happen, and a ledger that claims a file was replaced when it was not
+	// is worse than one that is a moment behind. And ahead of everything else, because until it
+	// is written a process that is killed leaves an original nothing can restore or release:
+	//
+	//   - in place, the rename took the original's own name, so the record is the very next thing.
+	//     A power loss can still undo the rename and keep the record, which then names the file
+	//     at its path; that file is taken again (recordInTheWay);
+	//   - into another container, the original keeps its name until the removal below, so the
+	//     record comes right before that, once the rename is known to be durable.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
+	if final == f {
+		// The original's name is gone either way, so there is nothing to hold back where the
+		// record cannot be written: recordRetained has said so.
+		_ = e.recordRetained(ctx, f, final, retained, fi.Size())
 	}
 
 	// Durability after the swap (TRANSCODE-17). fsync the parent directory so the
@@ -3050,6 +3075,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			abandon()
 			return fmt.Errorf("fsync parent dir after rename of %s: %w", final, dirErr)
 		}
+		if err := e.recordRetained(ctx, f, final, retained, fi.Size()); err != nil {
+			// The original still has its own name, and is not removed for a promise nobody wrote
+			// down: both files stay, as above, and the next scan's collision guard says so. The
+			// link is then only a second name for the original, so it goes. The job FAILED, which
+			// an operator can read on its row and which spends a bounded run's count: a ledger
+			// that refuses this record refuses the next file's too.
+			abandon()
+			out.Reason = "the undo record of the original could not be written (" + err.Error() + "), so the original was not " +
+				"removed: it and its replacement, " + final + ", are both on disk"
+			afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
+			return fmt.Errorf("record the original of %s before removing it: %w", f, err)
+		}
 		// Test seam (TRANSCODE-16 fixture c): simulate a crash in the window between the
 		// rename and the delete. nil in production, so this is a no-op there.
 		if e.hookAfterRename != nil {
@@ -3061,7 +3098,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				return err
 			}
 		}
-		if err := os.Remove(f); err != nil {
+		// Looked at again, right before: the flush and the ledger write above can each take
+		// seconds, and what is at the path by now may be a newer file that nothing retained.
+		if !stillTheOriginal(f, key, retained) {
+			e.Log.Warn("transcoded ok, but the file at the source path is no longer the one that was encoded, so it is not removed",
+				"file", f, "replacement", final, "entry", key, "now", probe.Fingerprint(f))
+		} else if err := os.Remove(f); err != nil {
 			e.Log.Warn("transcoded ok but could not remove original", "file", f, "err", err)
 		}
 		// Persist the removal too. Unlike the rename this is best-effort: a lost removal
@@ -3081,6 +3123,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	if sidecars != nil {
 		out.SubtitleSidecars = store.RecordSidecars(e.publishSidecars(f, dir, sidecars, fi.Mode().Perm()&^0o111))
 	}
+	if undoneAlready(f, key, final) {
+		// A done row would report a file that is not there, and count its source as space won.
+		e.Log.Info("what the swap published is not there any more (restored or removed), so no done row is written", "file", f, "replacement", final)
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
+		return nil
+	}
 	// The sizes either side of the swap. fi was stat'd at entry (the pre-encode
 	// source), so SourceBytes is accurate even though f may already be gone (a
 	// container-changing swap removed it). BOTH are persisted, not just their
@@ -3088,24 +3140,6 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// (TRANSCODE-14) and what lets a UI show "before → after" instead of a bare delta.
 	newSize := probe.FileSize(final)
 	out.SourceBytes, out.OutputBytes = ptr(fi.Size()), ptr(newSize)
-
-	// The swap has happened, so the retention becomes a promise this tool has to keep:
-	// record it, with the fingerprint of what the swap left behind so a restore can
-	// refuse to overwrite anything else. Recorded AFTER the swap deliberately - before
-	// it the record would describe a swap that may never happen, and a ledger that
-	// claims a file was replaced when it was not is worse than one that is a moment
-	// behind. The window that opens here is covered without a record: the retained
-	// original carries this tool's own marker and the source's own fingerprint in its
-	// NAME, which is how the hardlink guard recognises it even if this write is lost.
-	//
-	// From here to the end every ledger write goes through afterSwap: the file on disk has
-	// changed, and a shutdown that dropped these writes would leave an original nothing can
-	// restore or release, and a swap no row reports.
-	if retained != "" {
-		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
-			e.reportUnrecorded(ctx, f, retained, err)
-		}
-	}
 
 	// The log line carries the comparison format, the scored stream and the chroma figure
 	// beside the score, because "recorded alongside the score" has to mean everywhere the

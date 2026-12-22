@@ -168,7 +168,7 @@ record; one missing from it costs only a retention decision that waits for the n
 
 Observed is necessary and not sufficient. The bare mountpoint of storage that has gone away lists
 successfully, and empty, so the retention pass also checks, at the moment it decides each row, that
-[the storage is still there](filesystem.md#storage-that-goes-away).
+[the storage is still there and the directory holds something](filesystem.md#storage-that-goes-away).
 
 The limit of that rule is a scan that begins while holdfast is already paused. It lists
 nothing, so it observes nothing, so no terminal ledger row is spent on its evidence and the

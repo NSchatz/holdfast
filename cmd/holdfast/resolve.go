@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/engine"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -128,10 +129,30 @@ func listParked(ctx context.Context, st store.Store, stdout, stderr io.Writer) i
 		fmt.Fprintf(stdout, "\n  id %d\n", in.ID)
 		fmt.Fprintf(stdout, "    source      %s\n", in.SourcePath)
 		fmt.Fprintf(stdout, "    replacement %s\n", in.ReplacementPath)
+		if p, ok := unrecordedOriginal(ctx, st, in); ok {
+			fmt.Fprintf(stdout, "    original    %s\n", p)
+		}
 		fmt.Fprintf(stdout, "    recorded    %s\n", in.SwapError)
 	}
 	fmt.Fprintln(stdout, "\nrun `holdfast resolve --config <file> --id <n>` to see what is at each path now.")
 	return 0
+}
+
+// unrecordedOriginal is the link the undo window holds to a parked job's original, where one is on
+// disk and no live undo record names it. One a record names is `holdfast restore`'s to report.
+func unrecordedOriginal(ctx context.Context, st store.Store, in store.SwapIncident) (string, bool) {
+	p, ok := engine.RetainedLink(in.SourcePath, in.SourceFingerprint)
+	if !ok {
+		return "", false
+	}
+	// A ledger that cannot answer does not hide the file: the operator is told of it either way.
+	live, _ := st.LiveRetentionsAt(ctx, in.SourcePath)
+	for _, r := range live {
+		if filepath.Clean(r.RetainedPath) == p {
+			return "", false
+		}
+	}
+	return p, true
 }
 
 // observation is what is at ONE recorded path right now: its current attributes, or the
@@ -194,6 +215,16 @@ func resolveOne(ctx context.Context, st store.Store, id int64, determination, re
 	fmt.Fprintf(stdout, "  replacement path   %s\n", in.ReplacementPath)
 	fmt.Fprintf(stdout, "    recorded before the swap  %s\n", in.ReplacementAttrs)
 	fmt.Fprintf(stdout, "    now                       %s\n", obsRepl.Text)
+	if p, ok := unrecordedOriginal(ctx, st, in); ok {
+		// Said ahead of the determination and changed by none: whether this is the last copy of
+		// the original is the very thing the operator is about to establish.
+		fmt.Fprintf(stdout, "  original           %s\n", p)
+		fmt.Fprintf(stdout, "    now                       %s\n", observe(p).Text)
+		fmt.Fprintln(stdout, "    the undo window's link to the original. If the swap was applied it may be the only copy left.")
+		fmt.Fprintln(stdout, "    holdfast has no undo record for it: `holdfast restore` cannot put it back and nothing removes it.")
+		fmt.Fprintln(stdout, "    This command leaves it alone too. Move it over the source path to go back, or remove it by hand.")
+		fmt.Fprintln(stdout, "    Put back, it is a file like any other: a later run encodes it again unless exclude_paths keeps it out.")
+	}
 
 	if determination == "" {
 		fmt.Fprintln(stdout, "\nno determination given - nothing was changed.")

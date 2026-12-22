@@ -76,15 +76,19 @@ func TestAfterSwap_ACancelledJobStillRecordsAFailedSwap(t *testing.T) {
 		name, fsType string
 		rename       func(string, string) error
 		want         store.Status
+		records      int
 	}{
-		{"the source is untouched", "ext4", failingRename(errSwap), store.Failed},
-		{"applied despite the error", "ext4", applyingRename(errSwap), store.AppliedDespiteError},
-		{"nobody can say", "nfs", failingRename(errSwap), store.Indeterminate},
+		{"the source is untouched", "ext4", failingRename(errSwap), store.Failed, 0},
+		{"applied despite the error", "ext4", applyingRename(errSwap), store.AppliedDespiteError, 1},
+		{"nobody can say", "nfs", failingRename(errSwap), store.Indeterminate, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, src, _ := cancelledSwap(t, "movie.mkv", tc.rename, tc.fsType)
 			if row, ok := ledgerRowFor(t, ts, src); !ok || row.Status != tc.want {
 				t.Errorf("the ledger says %q (found %v), want %q", row.Status, ok, tc.want)
+			}
+			if got := retainedRows(t, ts); len(got) != tc.records {
+				t.Errorf("the ledger holds %d undo record(s), want %d: %+v", len(got), tc.records, got)
 			}
 		})
 	}
@@ -163,7 +167,7 @@ func TestAfterSwap_EachWriteHasTheWholeBound(t *testing.T) {
 	}{
 		{"swapped", "ext4", os.Rename, []string{"Retain", "Claim", "Finish", "Delete"}},
 		{"failed", "ext4", failingRename(errSwap), []string{"Finish"}},
-		{"applied despite the error", "ext4", applyingRename(errSwap), []string{"RecordSwapIncident"}},
+		{"applied despite the error", "ext4", applyingRename(errSwap), []string{"Retain", "RecordSwapIncident"}},
 		{"nobody can say", "nfs", failingRename(errSwap), []string{"RecordSwapIncident"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
