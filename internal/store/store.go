@@ -1007,7 +1007,8 @@ type Store interface {
 
 	// Delete removes the row for path+fingerprint, a no-op if absent. After a successful
 	// transcode the pre-swap row is deleted, so the table does not accumulate one dangling
-	// row per transcoded file.
+	// row per transcoded file. A row a restore wrote is left alone, here and in Finish: the
+	// operator's act outranks whatever the job that swapped the file still has to write.
 	Delete(ctx context.Context, path, fingerprint string) error
 
 	// Get returns the current status and fail_count for path+fingerprint, and

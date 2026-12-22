@@ -466,6 +466,7 @@ func TestStorage_StorageThatComesBackIsEvidenceAgain(t *testing.T) {
 }
 
 // What must not change: storage that is present, and files, or a whole folder, deleted from it.
+// A folder that is left with nothing in it is another matter: a bare mountpoint looks the same.
 func TestStorage_AnOrdinaryDeletionIsStillADeletion(t *testing.T) {
 	for _, removed := range []bool{false, true} {
 		t.Run("folder removed "+strconv.FormatBool(removed), func(t *testing.T) {
@@ -473,20 +474,19 @@ func TestStorage_AnOrdinaryDeletionIsStillADeletion(t *testing.T) {
 			r := f.retain(t, f.dir, "film.dat")
 			mustRemove(t, fileIn(f.root, 0))
 			moveOut(t, f.dir)
-			want := 0
 			if removed {
 				mustRemove(t, f.dir)
-				want = 3 // a directory that no pass can list was never evidence for the prune
 			}
 			f.pass(t)
 			if got := f.rows(t, f.root); got != 2 {
 				t.Errorf("%d rows in the root, want the 2 whose files are there", got)
 			}
-			if got := f.rows(t, f.dir); got != want {
-				t.Errorf("%d rows for the emptied folder, want %d", got, want)
+			// Neither a folder that no pass can list nor an empty one is evidence for the prune.
+			if got := f.rows(t, f.dir); got != 3 {
+				t.Errorf("%d rows for the emptied folder, want 3", got)
 			}
-			if f.hasRecord(t, r) {
-				t.Error("the undo record of an original the owner deleted with its folder was kept")
+			if got := f.hasRecord(t, r); got == removed {
+				t.Errorf("the undo record was kept: %v, want %v", got, !removed)
 			}
 			if strings.Contains(f.logs.String(), awayText) {
 				t.Errorf("an ordinary deletion was reported as missing storage:\n%s", f.logs)
@@ -495,15 +495,19 @@ func TestStorage_AnOrdinaryDeletionIsStillADeletion(t *testing.T) {
 	}
 }
 
-// A root that was empty from the start has not become empty.
+// A root that was empty from the start has not become empty, and proves no more for it: the drive
+// may have been away when holdfast started.
 func TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty(t *testing.T) {
 	f := newStorageFixture(t, 0)
 	for i := range 3 {
 		seedRow(t, f.ts, fileIn(f.root, i), store.Skipped, &store.Outcome{Reason: SkipLowBitrate})
 	}
 	f.pass(t)
-	if got := f.rows(t, f.root); got != 1 {
-		t.Errorf("%d rows, want the 1 history_retention_rows keeps", got)
+	if got := f.rows(t, f.root); got != 3 {
+		t.Errorf("%d of 3 rows left:\n%s", got, f.logs)
+	}
+	if strings.Contains(f.logs.String(), awayText) {
+		t.Errorf("a root that was empty all along was reported as changed:\n%s", f.logs)
 	}
 }
 
@@ -946,9 +950,10 @@ func TestStorage_AFolderMadeAgainIsAnOrdinaryFolder(t *testing.T) {
 		t.Errorf("the mount table was asked %d times about one folder over three passes, want 1", f.asked)
 	}
 	moveOut(t, f.dir)
+	mustWrite(t, filepath.Join(f.dir, "other.dat"))
 	f.pass(t)
 	if got := f.rows(t, f.dir); got != 0 {
-		t.Errorf("%d rows left for files deleted with their folder, want 0:\n%s", got, f.logs)
+		t.Errorf("%d rows left for files deleted from the folder, want 0:\n%s", got, f.logs)
 	}
 }
 

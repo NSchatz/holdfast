@@ -121,6 +121,8 @@ func TestRetention_ACompletedScanBringsTheLedgerWithinTheRetentionWithNoOperator
 		seedRow(t, ts, filepath.Join(root, "gone"+strconv.Itoa(i)+".mkv"), store.Skipped, &store.Outcome{Reason: SkipLowBitrate})
 	}
 
+	mustWrite(t, filepath.Join(root, "kept.nfo")) // an empty folder would prove nothing
+
 	// The ONLY thing called is RunOneshot. No API, no operator, no separate command.
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)
@@ -530,12 +532,10 @@ func TestRetention_RowsUnderADirectoryThisRunDidNotListAreNeverPruned(t *testing
 		t.Fatalf("the retention pass removed %d of 10 rows under a directory it never listed", 10-got)
 	}
 
-	// The mount comes back, empty - now the run HAS looked, and the same absence is
-	// evidence. Without this half the test above would pass against a prune that had
+	// The mount comes back, holding something else - now the run HAS looked, and the same
+	// absence is evidence. Without this half the test above would pass against a prune that had
 	// simply stopped working.
-	if err := os.MkdirAll(mount, 0o755); err != nil {
-		t.Fatalf("restore the subtree: %v", err)
-	}
+	mustWrite(t, filepath.Join(mount, "other.nfo"))
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot with the subtree present: %v", err)
 	}

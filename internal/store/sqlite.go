@@ -201,19 +201,6 @@ func openReadOnlyDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// New wraps an already-open *sql.DB (test seam - e.g. an in-memory database) and
-// migrates the schema up to date. The caller is responsible for any connection-limit
-// pragmas it wants (Open sets MaxOpenConns(1); New leaves db as given).
-func New(db *sql.DB) (*SQLite, error) {
-	s := &SQLite{db: db}
-	applied, err := migrate(context.Background(), db)
-	if err != nil {
-		return nil, err
-	}
-	s.applied = applied
-	return s, nil
-}
-
 // closeWait bounds what Close waits for: the handle's one connection, if a call still holds
 // it, and a new one, if the pool has none.
 const closeWait = 5 * time.Second
@@ -781,6 +768,12 @@ func (s *SQLite) Finish(ctx context.Context, path, fingerprint string, st Status
 	return nil
 }
 
+// exceptRestored keeps a write off a row a restore wrote (RecordRestored). The job that swapped a
+// file is still finishing when `holdfast restore`, another process, can already put the original
+// back: the row the job then finishes or prunes by path and fingerprint is no longer its own. It
+// is in the statement because no look ahead of it can see the other process in time.
+const exceptRestored = ` AND NOT (status = '` + string(Skipped) + `' AND COALESCE(reason, '') = '` + GuardRestoredOriginal + `')`
+
 // finishQuery and finishArgs are shared by Finish and by RecordSwapIncident's
 // transaction, so the "every Finish fully defines the row's proof" rule cannot hold on
 // one path and quietly lapse on the other.
@@ -826,7 +819,7 @@ func finishQuery(st Status, o *Outcome, maxFailures int) string {
 	default:
 		q += `, fail_count = fail_count + 1`
 	}
-	return q + ` WHERE path = ? AND fingerprint = ?`
+	return q + ` WHERE path = ? AND fingerprint = ?` + exceptRestored
 }
 
 // finishArgs binds the values finishQuery's placeholders expect, in that order.
@@ -1180,10 +1173,10 @@ func nullablePixels(n sql.NullInt64) *int {
 	return &v
 }
 
-// Delete removes the row for path+fingerprint (a no-op if absent).
+// Delete is documented on the Store interface.
 func (s *SQLite) Delete(ctx context.Context, path, fingerprint string) error {
 	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM jobs WHERE path = ? AND fingerprint = ?`, path, fingerprint); err != nil {
+		`DELETE FROM jobs WHERE path = ? AND fingerprint = ?`+exceptRestored, path, fingerprint); err != nil {
 		return fmt.Errorf("store: delete: %w", err)
 	}
 	return nil

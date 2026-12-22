@@ -861,6 +861,14 @@ func assertPollNotStranded(t *testing.T, r *nodeRig, lease <-chan answer) {
 	}
 }
 
+// full reads whether the gate queue is full, which waitRoom blocks on: every slot held and
+// as many jobs again waiting for one.
+func (g *nodeGate) full() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.held >= g.slots && g.waiting >= g.slots
+}
+
 // TestNodes_TheNodeGateBoundsTheServersOwnWork: node_gate_slots. A slot is held by one job
 // at a time, the queue is full only when every slot is held AND as many jobs again wait, and
 // a feeder asks for no demand while it is.

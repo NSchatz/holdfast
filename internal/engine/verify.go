@@ -363,7 +363,7 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 		return vmafProof{Skipped: VmafSkippedRemuxOnly}, "", "", nil
 	}
 	if prof.VmafGate() {
-		return e.vmafGateCropped(ctx, tmp, in, prof, job.Picture.Deinterlace, job.Picture.Crop.Rect, job.Picture.Downscale)
+		return e.vmafGate(ctx, tmp, in, prof, job.Picture.Deinterlace, job.Picture.Crop.Rect, job.Picture.Downscale)
 	}
 	return none, "", "", nil
 }
@@ -866,21 +866,17 @@ func (e *Engine) chapterParity(ctx context.Context, in, out string) error {
 // output's own, for the same reason: on a downscaling job those are two different heights,
 // and libvmaf's UHD model exists because a 4K comparison is not an HD one. On every other job
 // they are the same number and this resolves exactly what it always did.
+//
+// # Scoring a cropped output
+//
+// cut is the rectangle of the source the encode kept, and the zero Rect where it kept the
+// whole frame. Where it is set, the REFERENCE is put through the same crop, after the same
+// deinterlace, in the order the encode ran them (referenceChain): the encode removed bars the
+// source carried, so a score against the uncropped source would compare two pictures of
+// different sizes - or, scaled to meet, two different pictures - and measure the crop rather
+// than the encode. A crop is not a resampling: it keeps the source's own pixels, so cropping
+// the reference loses nothing the encode did not also lose (docs/design/crop.md#reference).
 func (e *Engine) vmafGate(ctx context.Context, distorted, reference string, prof config.Profile,
-	film deinterlace.Filter, shrink downscale.Scale) (vmafProof, string, store.FailureClass, error) {
-	return e.vmafGateCropped(ctx, distorted, reference, prof, film, crop.Rect{}, shrink)
-}
-
-// vmafGateCropped is vmafGate for a job that may also crop: cut is the rectangle of the
-// source the encode kept, and the zero Rect where it kept the whole frame. Where it is set,
-// the REFERENCE is put through the same crop, after the same deinterlace, in the order the
-// encode ran them (referenceChain): the encode removed bars the source carried, so a score
-// against the uncropped source would compare two pictures of different sizes - or, scaled to
-// meet, two different pictures - and measure the crop rather than the encode. A crop is not a
-// resampling: it keeps the source's own pixels, so cropping the reference loses nothing the
-// encode did not also lose (docs/design/crop.md#reference). Where it is not set this is
-// vmafGate exactly.
-func (e *Engine) vmafGateCropped(ctx context.Context, distorted, reference string, prof config.Profile,
 	film deinterlace.Filter, cut crop.Rect, shrink downscale.Scale) (vmafProof, string, store.FailureClass, error) {
 	// The height the comparison is made at: the output's own on every job that scaled
 	// nothing, which is the one probe this line has always taken, and the SOURCE's where the
