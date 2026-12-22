@@ -313,7 +313,7 @@ RUN set -eu; \
 # HTML, the same bytes for every target architecture, so the arm64 image needs no QEMU
 # here either. Nothing of this stage reaches the runtime image but those files, embedded
 # in the Go binary: no Node, no pnpm and no node_modules ship.
-FROM --platform=$BUILDPLATFORM node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS ui
+FROM --platform=$BUILDPLATFORM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS ui
 
 # The same question the build stage asks of its Go image, for the same reason: the digest
 # is what Docker pulls and the tag beside it is a label nothing enforces, so ask the image
