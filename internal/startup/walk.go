@@ -162,7 +162,7 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		}
 		return
 	}
-	r.coveredSet[dir] = true
+	r.covered[dir] = info
 	r.res.Coverage = append(r.res.Coverage, dir)
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
@@ -402,7 +402,7 @@ func (r *checkRun) isMountPoint(child string, ci, parent Info) bool {
 // listed has already refused the run.
 func (r *checkRun) reportEmptyRoots(rootInfo []*Info) {
 	for i, root := range r.roots {
-		if rootInfo[i] == nil || r.declined[root] || !r.coveredSet[root] {
+		if _, covered := r.covered[root]; rootInfo[i] == nil || r.declined[root] || !covered {
 			continue
 		}
 		idx, ok := r.recordIndex(root)

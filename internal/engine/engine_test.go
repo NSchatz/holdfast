@@ -2932,7 +2932,7 @@ func pathFilterEngine(t *testing.T, root string, coverage, exclude, include []st
 		t.Fatalf("the fixture configuration is invalid, so the case would prove nothing: %v", err)
 	}
 	e := New(cfg, probe.New(ffmpeg, ffprobe), nil, nil, discardLogger())
-	e.Coverage = coverage
+	e.SetCoverage(coverage, nil)
 	return e
 }
 

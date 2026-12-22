@@ -269,7 +269,7 @@ func planEngine(ctx context.Context, cfg *config.Config, res startup.Result, std
 	// stdout carries the document and nothing else whatever the caller wired up.
 	log := logging.To(stderr, cfg.LogLevel)
 	eng := engine.New(*cfg, prober, nil, nil, log)
-	eng.SetCoverage(res.Coverage, res.Entries)
+	eng.SetWalk(res)
 	// The dynamic-HDR tools as `run` names them, so a file whose tool is missing is reported
 	// as the skip a run would record.
 	eng.DoviTool = envOr(dynhdr.EnvDoviTool, dynhdr.DefaultDoviTool)

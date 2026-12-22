@@ -135,9 +135,9 @@ type PlanOptions struct {
 // Plan enumerates the covered library exactly as a scan does and runs every source-side
 // guard over what it found, WRITING NOTHING.
 //
-// SetCoverage must have been called with a startup walk's coverage set first, exactly as a
-// daemon does before its first scan: that walk is the one traversal this costs, and the
-// enumeration reads its listings rather than making a second set of its own.
+// SetWalk must have been called with a startup walk's result first, exactly as a daemon does
+// before its first scan: that walk is the one traversal this costs, and the enumeration
+// reads its listings rather than making a second set of its own.
 //
 // A path the pipeline declines outright is DECLINED with its reason, and a covered file it
 // cannot read or probe is UNACCOUNTED FOR with its reason. Both are published and neither is

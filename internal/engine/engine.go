@@ -262,16 +262,16 @@ type Engine struct {
 	// it to be non-blocking and concurrency-safe.
 	Observer Observer
 
-	// Coverage, when non-nil, is the set of directories the STARTUP WALK traversed
-	// successfully (FILESYSTEM-1), and it BOUNDS this run: a subtree the walk declined to
-	// re-enter, could not read, or failed to traverse contributes no file and no swap can
-	// happen under it. It is also what makes the scan terminate over a bind-mount loop,
-	// which a plain recursive walk would follow for ever. nil walks the roots directly,
-	// which is what an Engine built without the startup check gets.
+	// coverage is what the STARTUP WALK covered (FILESYSTEM-1), and it BOUNDS a scan: a
+	// subtree the walk declined to re-enter, could not read, or failed to traverse offers no
+	// file. It is also what makes the scan terminate over a bind-mount loop, which a plain
+	// recursive walk would follow for ever. nil walks the roots directly, which is what an
+	// Engine built without the startup check gets; a snapshot of no directories offers nothing.
 	//
-	// Set it with SetCoverage to carry the walk's own listings across with it; assigning the
-	// field alone leaves the scan to list those directories itself.
-	Coverage []string
+	// The snapshot is immutable and replaced whole (SetWalk, SetCoverage). The scan, the temp
+	// sweep, the health sweep and the watch read it from goroutines of their own, so each
+	// loads it ONCE per operation and reads that one value to its end.
+	coverage atomic.Pointer[coverage]
 
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
@@ -954,10 +954,10 @@ func (e *Engine) cleanStaleTemps(ctx context.Context) { e.sweepStaleTemps(ctx, e
 // enumeration wants the same entries next, and neither must ask the filesystem twice.
 func (e *Engine) sweepStaleTemps(ctx context.Context, pass *listings) {
 	n := 0
-	if e.Coverage != nil {
+	if cov := e.coverage.Load(); cov != nil {
 		// Bounded by the startup walk exactly as the scan is: a directory the
 		// walk did not traverse is one this run touches in no way at all.
-		for _, dir := range e.Coverage {
+		for _, dir := range cov.dirs {
 			if ctx.Err() != nil {
 				break
 			}
@@ -1434,9 +1434,9 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 	// ever spent in a directory this run listed (rowIsSpent).
 	var filtered int
 	observed := map[string]bool{}
-	if e.Coverage != nil {
+	if cov := e.coverage.Load(); cov != nil {
 	covered:
-		for _, dir := range e.Coverage {
+		for _, dir := range cov.dirs {
 			// Asked BEFORE the listing, so a cancelled or paused scan stops here with this
 			// directory unlisted - and therefore unobserved - rather than paying for a
 			// listing whose files it has already decided not to hand out.
@@ -1514,7 +1514,7 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			// Entry information that was never collected is never evidence: where
 			// none was carried in, this scan listed for itself and says so.
 			e.Log.Info("this scan listed covered directories itself; the startup walk's own listings serve the first scan after that walk and no later one",
-				"directories_this_scan_listed", pass.selfListed, "directories_covered", len(e.Coverage))
+				"directories_this_scan_listed", pass.selfListed, "directories_covered", len(cov.dirs))
 		}
 		return observed
 	}
