@@ -278,7 +278,10 @@ already left behind keeps its own promise:
 - **A link this tool holds is still discounted** by the hardlink guard, so a retention
   left behind by an interrupted run does not turn into a `hardlinked` skip the moment
   the key changes - which would park that file for good, since what would clear the skip
-  is the extra link going away and the extra link is this tool's own.
+  is the extra link going away and the extra link is this tool's own. Right before such a file is
+  swapped, the leftover link is removed: with the window off the swap records nothing, and the
+  link would be left holding an original that nothing restores or releases. If it cannot be
+  removed the file is not swapped, and the next scan tries again.
 - **A stale `undo-retention-failed` skip is cleared** on the next scan. With the window
   off no retention is attempted, so a retention failure is no longer a reason to skip
   anything.

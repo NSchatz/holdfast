@@ -2936,20 +2936,34 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		retained = r
 		if e.hookAfterRetain != nil {
 			if herr := e.hookAfterRetain(retained); herr != nil {
-				u.discard(retained)
+				u.discard(ctx, retained)
 				_ = os.Remove(tmp)
 				out.Reason = "aborted after retaining the original: " + herr.Error()
 				record(store.Failed, GateSwap, out)
 				return nil
 			}
 		}
+	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		// No verdict on the file, so none is recorded: the job goes back to the queue.
+		e.Log.Warn("the undo window is off, and a link an earlier run took of this original could not be removed: swapping now "+
+			"would leave the original there with nothing to restore or release it, so nothing is swapped (offered again on "+
+			"the next scan)", "file", f, "err", err)
+		_ = os.Remove(tmp)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.advance(ctx, f, key, store.Pending)
+		return nil
 	}
 	// abandon undoes the retention on every path below that decides NOT to swap. Such a link
 	// is not a loss - it names bytes the source still has - but it would raise the source's
 	// link count for nothing and orphan a name in the retention area.
 	abandon := func() {
 		if retained != "" {
-			e.undo().discard(retained)
+			e.undo().discard(ctx, retained)
 		}
 	}
 

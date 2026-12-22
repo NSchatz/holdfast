@@ -267,11 +267,42 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	return "", errRetentionExists
 }
 
+// removeLeftover removes the link an interrupted run left of src, for a swap with the window OFF.
+// That swap retains nothing and records nothing, so after it the leftover would be the original's
+// only name, and no record would ever lead there: space nothing gives back, for an original nobody
+// asked to keep. While src is still at its path the link is only a second name for it, so
+// removing it loses nothing. A link a live record names is that record's, and refuses the swap.
+func (u *UndoWindow) removeLeftover(ctx context.Context, src, fingerprint string) error {
+	for _, p := range retainedNames(src, fingerprint) {
+		if !sameRegularFile(src, p) {
+			continue
+		}
+		recorded, err := u.recordNames(ctx, p)
+		if err != nil {
+			return err
+		}
+		if recorded {
+			return fmt.Errorf("%w (%s)", errEarlierRetentionRecorded, p)
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		pruneUndoDir(filepath.Dir(p))
+	}
+	return nil
+}
+
+// retainedNames is every name the undo window may hold src's original under: this build's, and an
+// earlier build's.
+func retainedNames(src, fingerprint string) []string {
+	return []string{retainedPathFor(src, fingerprint), legacyRetainedPathFor(src, fingerprint)}
+}
+
 // RetainedLink is the link the undo window took of the file at source, whose fingerprint was key,
 // where one is on disk: under this build's name, or an earlier build's. For a swap that ended
 // without an undo record, the name is the only thing that leads to it.
 func RetainedLink(source, key string) (path string, ok bool) {
-	for _, p := range []string{retainedPathFor(source, key), legacyRetainedPathFor(source, key)} {
+	for _, p := range retainedNames(source, key) {
 		if _, err := os.Lstat(p); err == nil {
 			return p, true
 		}
@@ -376,8 +407,23 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 // never a loss (the source is intact and the link points at the same data), and the
 // release sweep has no record to act on, so the worst case is one orphan file that
 // this same function removes on the next attempt via retain's EEXIST-same-file path.
-func (u *UndoWindow) discard(path string) {
+//
+// The link may be one an interrupted run took AND recorded, which retain reused. The record then
+// still promises that original, and where the swap was given up because the source changed, the
+// link is the last copy of it. So a link a live record names stays, as it was before this job,
+// and so does one the ledger cannot speak for.
+func (u *UndoWindow) discard(ctx context.Context, path string) {
 	if path == "" {
+		return
+	}
+	// Asked even for a cancelled job: the answer decides what is deleted.
+	recorded, err := u.recordNames(context.WithoutCancel(ctx), path)
+	if err != nil {
+		u.Log.Warn("could not establish whether an undo record names this link to the original, so it is left where it is",
+			"retained", path, "err", err)
+		return
+	}
+	if recorded {
 		return
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -608,12 +654,12 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 			u.Log.Info("undo retention: released an original held past its undo window",
 				"path", r.SourcePath, "reason", why.String(), "bytes_returned", bytes)
 		}
-		if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
+		if err := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); err != nil {
 			u.Log.Warn("released the retained original but could not drop its record", "path", r.SourcePath, "err", err)
 		}
 	case releasedMissing:
 		rep.Unrestorable++
-		if err := u.Store.DropRetained(ctx, r.SourcePath); err != nil {
+		if err := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); err != nil {
 			u.Log.Warn("could not drop the record of a retained original that is no longer on disk", "path", r.SourcePath, "err", err)
 		}
 	case releasedUnrooted:
@@ -814,7 +860,7 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		// AC13: report it, drop the record, return nothing. A record promising a
 		// restore it cannot perform is worse than no record: it is the ledger lying
 		// about what is recoverable.
-		if derr := u.Store.DropRetained(ctx, r.SourcePath); derr != nil {
+		if derr := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); derr != nil {
 			u.Log.Warn("could not drop the record of a retained original that is no longer on disk",
 				"path", r.SourcePath, "err", derr)
 		}

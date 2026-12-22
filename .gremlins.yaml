@@ -202,6 +202,11 @@ holdfast-slices:
       - TestAfterSwap_ACancelledJobStillRecordsItsSwap
       - TestAfterSwap_ACancelledJobStillRecordsAFailedSwap
       - TestAfterSwap_EachWriteHasTheWholeBound
+      - TestUndoLeftover_IsRemovedBeforeASwapThatRecordsNothing
+      - TestUndoLeftover_NothingIsSwappedWhereItCannotBeRemoved
+      - TestUndoLeftover_ADryRunLeavesIt
+      - TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames
+      - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename
