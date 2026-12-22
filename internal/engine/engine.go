@@ -1576,7 +1576,7 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			break
 		}
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if d == nil || d.IsDir() {
+			if d != nil && d.IsDir() {
 				to.sawDir(path, err)
 			}
 			if err != nil {

@@ -235,6 +235,21 @@ func TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway(t *testing.T) {
 			t.Errorf("unread %v, want %s and why", missed.Unread.Dirs, f.dir)
 		}
 	})
+	t.Run("with no startup walk", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root: a mode-000 directory still opens")
+		}
+		root, _ := pathFilterFixture(t)
+		e, dir := pathFilterEngine(t, root, nil, nil, nil), filepath.Join(root, "movies")
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		missed := e.HealthSources(func() bool { return false }, func(string) bool { return true })
+		if missed.Away != nil || missed.Unread.Dirs[dir] == "" {
+			t.Errorf("missed %+v, want %s unread and nothing away", missed, dir)
+		}
+	})
 	t.Run("nobody may read it or what is in it", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("running as root: a mode-000 directory still opens")
