@@ -178,6 +178,15 @@ notes the space is also held while any process still has the file open, which no
 can observe from here - so a returned figure is what became available, at best,
 immediately.)
 
+**A release and a swap can want the same original.** An interrupted run can leave a source whose
+undo link is still there, with a record whose window closes later. A job that then swaps that file
+uses the link again and gives the record a new window, just before its rename. The release claims a
+record in the ledger just before it removes the file. Whichever is first wins, also between two
+processes on one ledger: the release leaves a record that was given a new window, and the job skips
+a file whose original is being released (`undo-retention-failed`) until the next scan. A claim left
+by a process that died is finished by the first pass ten minutes later, and until then the record
+still leads to the original.
+
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A
 ledger that promises a restore it cannot perform is worse than one that says nothing.

@@ -215,6 +215,11 @@ holdfast-slices:
       - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
       - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
       - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
+      - TestReleaseClaim_ASweepLeavesAnOriginalAJobTookAgain
+      - TestReleaseClaim_AJobLeavesAnOriginalASweepHasClaimed
+      - TestReleaseClaim_ADeadSweepsClaimIsFinished
+      - TestReleaseClaim_IsGivenBackWhereTheFileStays
+      - TestReleaseClaim_NothingHappensWithoutTheLedger
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

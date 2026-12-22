@@ -1229,6 +1229,14 @@ type Store interface {
 	// thing that can restore or release THAT one. A record that is not the one meant is left.
 	DropRetained(ctx context.Context, sourcePath, retainedPath string) error
 
+	// SetRetentionExpiry changes the expiry of the live record r, and DropRetentionAsRead deletes
+	// it, each only while the record is still exactly the one the caller read: the same swap, the
+	// same retained path and the same expiry, not restored. False says it is not, and nothing was
+	// changed. They are what a release sweep and a job that takes the same retained original again
+	// settle it with, one process against another: whichever writes first, the other sees it.
+	SetRetentionExpiry(ctx context.Context, r Retained, expiresAt int64) (bool, error)
+	DropRetentionAsRead(ctx context.Context, r Retained) (bool, error)
+
 	// SearchPath returns the rows in statuses whose PATH contains term, newest transition
 	// first and capped at limit, together with how many matched over the WHOLE ledger.
 	//

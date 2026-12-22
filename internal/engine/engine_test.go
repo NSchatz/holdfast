@@ -161,6 +161,7 @@ func nTemp(t *testing.T, dir string) int {
 type testStore struct {
 	*store.SQLite
 	root string
+	path string // the ledger file, for a second process on it
 }
 
 // findPath walks root for the first file whose path contains sub. Returns "" if
@@ -277,12 +278,13 @@ func boolPtr(b bool) *bool { return &b }
 func newTestStore(t *testing.T, root string) *testStore {
 	t.Helper()
 	dbDir := t.TempDir() // sibling temp dir, never scanned as a library root
-	st, err := store.Open(filepath.Join(dbDir, "jobs.db"))
+	path := filepath.Join(dbDir, "jobs.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &testStore{SQLite: st, root: root}
+	return &testStore{SQLite: st, root: root, path: path}
 }
 
 // run builds an engine over root with the given encoder and config mutation, then

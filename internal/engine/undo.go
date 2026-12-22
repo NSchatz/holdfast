@@ -230,6 +230,61 @@ func (u *UndoWindow) Enabled() bool { return u.Cfg.UndoEnabled() }
 // each retry needs another sibling to empty the area in the same instant, and a retention
 // that still cannot be taken is the ordinary skip.
 func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (string, error) {
+	for attempt := 1; ; attempt++ {
+		dst, err := u.takeLink(ctx, src, fingerprint)
+		if err != nil {
+			return "", err
+		}
+		if err := u.renewRecordOf(ctx, dst); err != nil {
+			return "", err
+		}
+		// No sweep removes the link from here on, but one may have finished just before.
+		if sameFile(src, dst) {
+			return dst, nil
+		}
+		if attempt == retainAttempts {
+			return "", fmt.Errorf("link the original: %s was released each time it was taken", dst)
+		}
+	}
+}
+
+// renewRecordOf keeps every release sweep, in this process or another, away from the link at dst,
+// which a swap is about to make the original's only name. A record an interrupted run left may
+// name it, and may have expired: a sweep that read that record would delete the link after the
+// rename. Giving the record a new window first settles it in the ledger. A sweep removes a link
+// only once it has claimed the record it read (claimRelease), so either that record is no longer
+// the one it read, or the claim came first and this swap waits.
+func (u *UndoWindow) renewRecordOf(ctx context.Context, dst string) error {
+	if u.Store == nil {
+		return errors.New("there is no ledger to ask whether a release is under way")
+	}
+	rows, err := u.Store.ListRetained(ctx)
+	if err != nil {
+		return fmt.Errorf("could not establish whether %s is being released: %w", dst, err)
+	}
+	for _, r := range rows {
+		if filepath.Base(r.RetainedPath) != filepath.Base(dst) || !sameFile(r.RetainedPath, dst) {
+			continue
+		}
+		renewed := false
+		if r.ExpiresAt >= 0 {
+			if renewed, err = u.Store.SetRetentionExpiry(ctx, r, max(r.ExpiresAt, u.clock().Add(u.Cfg.UndoWindow()).Unix())); err != nil {
+				return err
+			}
+		}
+		if !renewed {
+			return fmt.Errorf("%w (%s)", errReleaseUnderWay, dst)
+		}
+	}
+	return nil
+}
+
+// errReleaseUnderWay is a retained original a release sweep has claimed: its link is about to go,
+// so no swap may count on it. The file is taken on a later scan, once the sweep is done.
+var errReleaseUnderWay = errors.New("a release of this retained original is under way")
+
+// takeLink is retain without the record: the link alone.
+func (u *UndoWindow) takeLink(ctx context.Context, src, fingerprint string) (string, error) {
 	dst := retainedPathFor(src, fingerprint)
 	area := filepath.Dir(dst)
 	var err error
@@ -658,6 +713,14 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 		if r.ExpiresAt > nowUnix {
 			continue
 		}
+		if r.ExpiresAt < 0 {
+			// Claimed by a sweep. One that is still at it finishes by itself; one that died is
+			// finished here, on the decision it had made.
+			if nowUnix+r.ExpiresAt >= int64(releaseClaimFor.Seconds()) {
+				u.settle(ctx, r, releaseWindowClosed, &rep)
+			}
+			continue
+		}
 		why := releaseWindowClosed
 		if hold != nil {
 			if why = hold.decide(r); why == releaseNotYet {
@@ -686,12 +749,39 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 	return rep
 }
 
+// releaseClaimFor is how long a sweep's claim on a record is taken for a live one's. A claim is
+// held for one removal and one ledger write.
+const releaseClaimFor = 10 * time.Minute
+
+// claimRelease marks the record r, still exactly as this sweep read it, as being released, ahead of
+// removing its file, and updates r to match. The mark is a negative expiry: the time of the claim,
+// so that a claim whose process died can be told from one in progress. The record stays live, and
+// leads to the file until the file is gone. False says the record is no longer the one that was
+// read, because a swap renewed it, a restore used it or another sweep has it: its file is not this
+// sweep's to remove.
+func (u *UndoWindow) claimRelease(ctx context.Context, r *store.Retained) (bool, error) {
+	mark := -u.clock().Unix()
+	ok, err := u.Store.SetRetentionExpiry(ctx, *r, mark)
+	if ok {
+		r.ExpiresAt = mark
+	}
+	return ok, err
+}
+
+// dropReleased drops the record r of an original that is gone, unless the record has changed since.
+// The file is gone either way, so a shutdown does not stop the write.
+func (u *UndoWindow) dropReleased(ctx context.Context, r store.Retained) error {
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { _, err = u.Store.DropRetentionAsRead(ctx, r) })
+	return err
+}
+
 // settle releases one retention whose time has come, for the reason why, and records what that
 // did in rep: a released original's record is dropped, as is the record of one no longer on disk
 // under a configured root whose storage is present; every other outcome keeps the record for the
 // next pass. It reports what the release did.
 func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseReason, rep *ReleaseReport) releaseKind {
-	bytes, kind := u.releaseOne(r)
+	bytes, kind := u.releaseOne(ctx, &r)
 	switch kind {
 	case releasedFreed, releasedShared:
 		rep.Released++
@@ -701,12 +791,12 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 			u.Log.Info("undo retention: released an original held past its undo window",
 				"path", r.SourcePath, "reason", why.String(), "bytes_returned", bytes)
 		}
-		if err := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); err != nil {
+		if err := u.dropReleased(ctx, r); err != nil {
 			u.Log.Warn("released the retained original but could not drop its record", "path", r.SourcePath, "err", err)
 		}
 	case releasedMissing:
 		rep.Unrestorable++
-		if err := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); err != nil {
+		if err := u.dropReleased(ctx, r); err != nil {
 			u.Log.Warn("could not drop the record of a retained original that is no longer on disk", "path", r.SourcePath, "err", err)
 		}
 	case releasedUnrooted:
@@ -718,6 +808,10 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 	case releasedStorageAway:
 		// Kept, deliberately: see ReleaseReport.StorageAway.
 		rep.StorageAway++
+	case releasedElsewhere:
+		// Not this sweep's any more: whoever changed the record looks after it.
+		u.Log.Info("undo window: a retained original was renewed, restored or taken by another release since this pass "+
+			"listed it, so it is left", "path", r.SourcePath, "retained", r.RetainedPath)
 	case releasedFailed:
 		// Left in place deliberately: the record still describes a real retained
 		// original, so the next pass tries again rather than forgetting a file the
@@ -735,6 +829,7 @@ const (
 	releasedMissing                        // there was nothing there to release
 	releasedUnrooted                       // not there, and under no configured root; the record stays
 	releasedStorageAway                    // not there, and neither is its storage; the record stays
+	releasedElsewhere                      // the record is not the one this sweep read; nothing was touched
 	releasedFailed                         // the name could not be removed; the record stays
 )
 
@@ -747,7 +842,10 @@ const (
 // space while any process still has the file open; that is not observable from here,
 // so a returned figure is an upper bound on space available immediately, and the tool
 // never claims otherwise.)
-func (u *UndoWindow) releaseOne(r store.Retained) (int64, releaseKind) {
+//
+// r is the record as the sweep listed it, which may be a while ago. The removal is preceded by a
+// claim on that very record (claimRelease), and a claim that fails removes nothing.
+func (u *UndoWindow) releaseOne(ctx context.Context, r *store.Retained) (int64, releaseKind) {
 	fi, err := os.Stat(r.RetainedPath)
 	if err != nil {
 		// Only an answer that the file is NOT THERE licenses dropping the record. A stat
@@ -761,7 +859,7 @@ func (u *UndoWindow) releaseOne(r store.Retained) (int64, releaseKind) {
 		if !u.underARoot(r.RetainedPath) {
 			return 0, releasedUnrooted
 		}
-		if u.storage != nil && !u.storage.confirmGone(u.Log, areaParent(r), func() bool { return isGone(r.RetainedPath) }) {
+		if u.storage != nil && !u.storage.confirmGone(u.Log, areaParent(*r), func() bool { return isGone(r.RetainedPath) }) {
 			return 0, releasedStorageAway
 		}
 		u.Log.Warn("the retained original is no longer on disk - nothing to release",
@@ -770,7 +868,23 @@ func (u *UndoWindow) releaseOne(r store.Retained) (int64, releaseKind) {
 	}
 	links := probe.NLink(r.RetainedPath)
 	size := fi.Size()
+	was := max(r.ExpiresAt, r.RetainedAt) // for a claim a dead sweep left, any time already past
+	claimed, err := u.claimRelease(ctx, r)
+	if err != nil {
+		u.Log.Warn("could not claim the retained original for its release (will retry next pass)",
+			"path", r.SourcePath, "retained", r.RetainedPath, "err", err)
+		return 0, releasedFailed
+	}
+	if !claimed {
+		return 0, releasedElsewhere
+	}
 	if err := os.Remove(r.RetainedPath); err != nil {
+		// Still there, so the claim is given back. Where that fails too, it runs out.
+		afterSwap(ctx, func(ctx context.Context) {
+			if _, uerr := u.Store.SetRetentionExpiry(ctx, *r, was); uerr != nil {
+				u.Log.Warn("could not give back the claim on a retained original", "path", r.SourcePath, "err", uerr)
+			}
+		})
 		u.Log.Warn("could not release the retained original (will retry next pass)",
 			"path", r.SourcePath, "retained", r.RetainedPath, "err", err)
 		return 0, releasedFailed
@@ -907,7 +1021,7 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		// AC13: report it, drop the record, return nothing. A record promising a
 		// restore it cannot perform is worse than no record: it is the ledger lying
 		// about what is recoverable.
-		if derr := u.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath); derr != nil {
+		if derr := u.dropReleased(ctx, r); derr != nil {
 			u.Log.Warn("could not drop the record of a retained original that is no longer on disk",
 				"path", r.SourcePath, "err", derr)
 		}

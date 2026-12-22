@@ -63,7 +63,7 @@ func (e *Engine) heldArgs(f string, rec *store.Retained) []any {
 			utc(rec.RetainedAt+int64(e.Cfg.UndoRetainCeiling().Seconds())) + " at the latest"
 	}
 	return []any{"file", f, "record", rec.SourcePath, "swapped", rec.SwappedPath, "retained", rec.RetainedPath,
-		"window_closes", utc(rec.ExpiresAt), "next", next}
+		"window_closes", utc(max(rec.ExpiresAt, rec.RetainedAt)), "next", next}
 }
 
 func utc(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }
