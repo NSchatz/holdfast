@@ -76,8 +76,8 @@ func TestJudge_OnlyAProcessNothingMovesInIsStuck(t *testing.T) {
 	}
 }
 
-// child runs script under sh and a watch, waits, and returns the stall, Wait's error and the time it took.
-func child(t *testing.T, script string, o Options) (*StallError, error, time.Duration) {
+// child runs script under sh and a watch, waits, and returns the stall, the time it took and Wait's error.
+func child(t *testing.T, script string, o Options) (*StallError, time.Duration, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -96,7 +96,7 @@ func child(t *testing.T, script string, o Options) (*StallError, error, time.Dur
 	if ctx.Err() != nil {
 		t.Fatal("the child was still running at the test's own deadline")
 	}
-	return stall, err, time.Since(began)
+	return stall, time.Since(began), err
 }
 
 func fast() Options {
@@ -113,7 +113,7 @@ func TestWatch_EndsAStuckProcessAndWhatItStarted(t *testing.T) {
 			pidfile + "; wait",
 	} {
 		t.Run(name, func(t *testing.T) {
-			stall, err, took := child(t, script, fast())
+			stall, took, err := child(t, script, fast())
 			if stall == nil || stall.Quiet < 600*time.Millisecond {
 				t.Fatalf("stall %v (Wait: %v), want one of at least the limit", stall, err)
 			}
@@ -154,7 +154,7 @@ func TestWatch_LeavesALiveProcessAlone(t *testing.T) {
 			ProcRoot: t.TempDir()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if stall, err, _ := child(t, tc.script, tc.o); stall != nil || err != nil {
+			if stall, _, err := child(t, tc.script, tc.o); stall != nil || err != nil {
 				t.Errorf("stall %v, Wait %v; want the process left to finish", stall, err)
 			}
 		})
