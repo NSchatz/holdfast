@@ -99,7 +99,7 @@ type deadlineStore struct {
 	left    map[string]time.Duration
 }
 
-const slowly = 1500 * time.Millisecond
+const slowly = 600 * time.Millisecond
 
 func (s *deadlineStore) note(ctx context.Context, write string) {
 	if !s.renamed.Load() {
@@ -167,6 +167,7 @@ func TestAfterSwap_EachWriteHasTheWholeBound(t *testing.T) {
 		{"nobody can say", "nfs", failingRename(errSwap), []string{"RecordSwapIncident"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ffmpeg, ffprobe := tools(t)
 			d := t.TempDir()
 			src := filepath.Join(d, "movie.mkv")
