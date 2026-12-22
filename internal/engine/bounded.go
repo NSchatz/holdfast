@@ -56,8 +56,8 @@ type Bound struct {
 	// no file bound.
 	File string
 
-	// Limit is how many files may reach a terminal outcome in this run. Zero or less is
-	// no count bound.
+	// Limit is how many files may reach a terminal outcome in this run, where a file sent back
+	// to the queue without one counts too (backToQueue). Zero or less is no count bound.
 	Limit int
 
 	// LimitEncodes is how many files may REACH AN ENCODE in this run (S0174): the job
