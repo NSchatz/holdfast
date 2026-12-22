@@ -35,6 +35,31 @@ func (m *mountable) mount(path, fsType string) {
 	m.mounts[path] = fsType
 }
 
+// hide mounts a filesystem over dir as a real mount does: what was there is out of sight,
+// the source and the working file included, and dir is another, empty directory. The returned
+// call unmounts it.
+func (m *mountable) hide(t *testing.T, dir, fsType string) (under string, unmount func()) {
+	t.Helper()
+	under = filepath.Join(t.TempDir(), "under")
+	if err := os.Rename(dir, under); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.mount(dir, fsType)
+	return under, func() {
+		t.Helper()
+		m.unmount(dir)
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(under, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (m *mountable) unmount(path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -312,5 +337,193 @@ func TestStorageDoor_StorageSwappedMidEncodeRefusesBeforeTheUndoLink(t *testing.
 				t.Error("the skip parked the file")
 			}
 		})
+	}
+}
+
+// skippedForStorage is the row of a job whose storage went away under it: it holds nothing
+// out and counts nothing, even where one failure would park the file.
+func skippedForStorage(t *testing.T, ts *testStore, src string) {
+	t.Helper()
+	row, ok := ledgerRowFor(t, ts, src)
+	if !ok || row.Status != store.Skipped || row.Outcome.Reason != SkipStorageNotAccepted || row.FailCount != 0 {
+		t.Fatalf("row = %s %q, %d failure(s) (found %v), want skipped %s with none", row.Status, row.Outcome.Reason,
+			row.FailCount, ok, SkipStorageNotAccepted)
+	}
+}
+
+// A mount hides the source and the working file with it, so the encoder or a gate finds them
+// gone before the check ahead of the swap is reached. That is the mount's doing, and the file
+// is offered again once the storage is back, under a max_failures of one.
+func TestStorageDoor_AMountThatHidesTheFolderIsNotTheFilesFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// at arranges for hide to run at one point of the job.
+		at func(eng *Engine, rec *realEncode, hide func(working string))
+		// finished is whether the encode was complete when the mount landed.
+		finished bool
+	}{
+		{"before the source is read", func(eng *Engine, _ *realEncode, hide func(string)) {
+			eng.onClaim = func(string, string) { hide("") }
+		}, false},
+		{"before the encode opens the source", func(_ *Engine, rec *realEncode, hide func(string)) {
+			rec.before = func(_, out string) { hide(out) }
+		}, false},
+		{"after the encode", func(_ *Engine, rec *realEncode, hide func(string)) {
+			rec.after = func(_, out string) { hide(out) }
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) { c.MaxFailures = 1 })
+			dir := filepath.Join(root, "tv")
+			src := rec.source(t, filepath.Join(dir, "film.mkv"))
+			sum := sha256f(t, src)
+			var under, theirs string
+			var unmount func()
+			tc.at(eng, rec, func(working string) {
+				under, unmount = p.hide(t, dir, "nfs4")
+				if working != "" {
+					// Another holdfast's file, on the storage that was mounted.
+					theirs = working
+					if err := os.WriteFile(theirs, []byte("not this job's"), 0o600); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			logs := captureLogs(eng)
+
+			if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+				t.Fatal(err)
+			}
+
+			if unmount == nil {
+				t.Fatal("the fixture needs the mount to have landed")
+			}
+			skippedForStorage(t, ts, src)
+			refusal(t, logs, src, dir, dir)
+			if strings.Contains(logs.String(), "FAIL (") {
+				t.Errorf("the log blames the file:\n%s", logs.String())
+			}
+			if theirs != "" {
+				if got, err := os.ReadFile(theirs); err != nil || string(got) != "not this job's" {
+					t.Errorf("a file on the storage that was mounted was removed or changed: %q, %v", got, err)
+				}
+			}
+			if sha256f(t, filepath.Join(under, "film.mkv")) != sum {
+				t.Fatal("the source changed")
+			}
+
+			unmount()
+			left := listDir(t, dir)
+			if want := map[bool]int{true: 2, false: 1}[tc.finished]; len(left) != want {
+				t.Fatalf("the folder holds %v, want %d file(s)", left, want)
+			}
+			eng.onClaim, rec.before, rec.after = nil, nil, nil
+			if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+				t.Fatal(err)
+			}
+			if !ledgerHas(t, ts, store.Done, "film.mkv") || codecOf(t, eng.Probe.FFprobe, src) != "hevc" {
+				t.Fatal("the file was not processed once its storage was back")
+			}
+			// The finished encode the mount hid is kept, as any finished encode with no record
+			// is (strayReplacementHold): never swapped, never deleted.
+			if after := listDir(t, dir); len(after) != len(left) {
+				t.Errorf("the folder holds %v, and held %v before", after, left)
+			}
+		})
+	}
+}
+
+// A hardware encode that fails because its storage went away is not tried again in software,
+// into whatever is mounted there now.
+func TestStorageDoor_AMountMidEncodeStartsNoSoftwareFallback(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) {
+		c.Encoder, c.HWFallback, c.MaxFailures = "vaapi", config.HWFallbackSoftware, 1
+	})
+	eng.Hardware = Hardware{"vaapi": usable(true, true)}
+	dir := filepath.Join(root, "tv")
+	src := rec.source(t, filepath.Join(dir, "film.mkv"))
+	runs := 0
+	rec.before = func(string, string) {
+		if runs++; runs == 1 {
+			p.hide(t, dir, "nfs4")
+		}
+	}
+	if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 {
+		t.Errorf("the encoder ran %d times, want once", runs)
+	}
+	skippedForStorage(t, ts, src)
+}
+
+// The control for both: with the storage unchanged, an encode the gates refuse and an encode
+// that fails are the failures they always were.
+func TestStorageDoor_AFailureOnUnchangedStorageIsStillAFailure(t *testing.T) {
+	for name, breakIt := range map[string]func(t *testing.T, rec *realEncode){
+		"a gate refuses the encode": func(t *testing.T, rec *realEncode) {
+			rec.after = func(_, out string) {
+				if err := os.WriteFile(out, []byte("not a video"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+		"the encode fails": func(t *testing.T, rec *realEncode) {
+			rec.enc.FFmpeg = filepath.Join(t.TempDir(), "no-such-ffmpeg")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, ts, rec, _, root := storageRig(t, []string{"tv"}, func(c *config.Config) { c.MaxFailures = 1 })
+			src := rec.source(t, filepath.Join(root, "tv", "film.mkv"))
+			breakIt(t, rec)
+			logs := captureLogs(eng)
+			submit(t, eng, src)
+			row, ok := ledgerRowFor(t, ts, src)
+			if !ok || row.Status != store.Failed || row.FailCount != 1 {
+				t.Errorf("row = %s, %d failure(s) (found %v), want failed with one", row.Status, row.FailCount, ok)
+			}
+			if !strings.Contains(logs.String(), "FAIL (") {
+				t.Errorf("the failure was not logged as one:\n%s", logs.String())
+			}
+			if got := listDir(t, filepath.Dir(src)); len(got) != 1 {
+				t.Errorf("the folder holds %v, want the source alone", got)
+			}
+		})
+	}
+}
+
+// The same trouble another day is a warning again: a file admitted in between ended the first.
+func TestStorageDoor_AMountThatComesBackIsAWarningAgain(t *testing.T) {
+	eng, _, rec, p, root := storageRig(t, []string{"tv"}, nil)
+	nas := filepath.Join(root, "nas")
+	first := rec.source(t, filepath.Join(nas, "films", "first.mkv"))
+	second := rec.source(t, filepath.Join(nas, "films", "second.mkv"))
+	for _, src := range []string{first, second} {
+		p.mount(nas, "nfs4")
+		logs := captureLogs(eng)
+		submit(t, eng, src)
+		refusal(t, logs, src, nas, nas)
+		p.unmount(nas)
+		submit(t, eng, first)
+	}
+}
+
+// A file refused for its storage was not turned away by its row, whatever that row says, and
+// `requeue` would change nothing.
+func TestStorageDoor_ARefusedSubmissionIsNotBlamedOnItsRow(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, nil)
+	src := rec.source(t, filepath.Join(root, "tv", "film.mkv"))
+	submit(t, eng, src)
+	if !ledgerHas(t, ts, store.Done, "film.mkv") {
+		t.Fatal("the fixture needs a terminal row")
+	}
+	if !submit(t, eng, src).Results()[0].HeldByTerminalRow() {
+		t.Fatal("the fixture needs the row to hold the file out")
+	}
+	p.mount(filepath.Dir(src), "nfs4")
+	logs := captureLogs(eng)
+	r := submit(t, eng, src).Results()[0]
+	if !r.StorageRefused || r.HeldByTerminalRow() || strings.Contains(logs.String(), "requeue") {
+		t.Errorf("the refusal is reported as the row's: %+v\n%s", r, logs.String())
 	}
 }

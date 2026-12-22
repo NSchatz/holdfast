@@ -178,6 +178,7 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		e := entries[i]
 		child := filepath.Join(dir, e.Name)
 
+		target := ""
 		if e.IsLink {
 			// A symbolic link is met only because this is a DIRECTORY
 			// TRAVERSAL: a startup that read the mount table alone would never
@@ -186,8 +187,8 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 			// applied to the root as well as to the target, so under a
 			// symlinked root an interior link onto another directory of that
 			// same library is descended.
-			target, terr := r.resolvedForm(child)
-			if terr != nil {
+			var terr error
+			if target, terr = r.resolvedForm(child); terr != nil {
 				r.notice(NoticeUnresolvable, child, fmt.Sprintf(
 					"not descended: the resolved target could not be established: %v", terr))
 				continue
@@ -259,6 +260,9 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		}
 		entries[i].ResolvesToDir = true
 		r.considerDirectory(child, ci, info)
+		if _, covered := r.covered[child]; covered && e.IsLink {
+			r.linked[target] = child
+		}
 	}
 }
 

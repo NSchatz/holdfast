@@ -125,10 +125,10 @@ const (
 	// its log line, which is at warn because the operator has something to do.
 	SkipNoRoom = "no-room"
 
-	// SkipStorageNotAccepted is the storage check repeated just before the swap: while this
-	// job encoded, the source's directory stopped being the storage it was when the job
-	// started (docs/filesystem.md#after-the-start). The encode is discarded and the source is
-	// untouched. A file refused BEFORE its job starts records no row at all.
+	// SkipStorageNotAccepted is the storage check repeated just before the swap, and ahead of
+	// every failure recorded on the way there: while this job ran, the source's directory
+	// stopped being the storage it was when the job started
+	// (docs/filesystem.md#after-the-start). The encode is not used and the source is untouched. A file refused BEFORE its job starts records no row at all.
 	//
 	// It is a MUTABLE guard, like no-room: the storage is a condition of the host, so the row
 	// is cleared at the next claim, which the same check stands in front of. The path, what was

@@ -207,16 +207,20 @@ a scan of a directory that has since become a mount point. So the storage is **c
 for every file**, on every one of those routes, when its job is about to start and once more
 just before the original is retained and replaced. An encode can run for hours in between.
 
-- **A directory the start covered** must still be the one it listed: the same directory, on
-  the same device. If other storage is mounted over it, or a mount that was there has gone,
-  its files are left alone until the storage is back or holdfast restarts. That holds even
-  where the new storage is local, or a declaration covers it.
+- **A directory the start covered** must still be the one it listed. What is compared is the
+  device number, the filesystem's id and the directory's inode number, and whether the
+  directory is a mount point. Where they show other storage mounted over it, or a mount that
+  was there gone, its files are left alone until the storage is back or holdfast restarts.
+  That holds even where the new storage is local, or a declaration covers it, and whether the
+  directory is named by its own path or by a link the start reached it through.
 - **A directory made since the start** meets the startup checks above, one folder at a time
   from the nearest directory the start covered. A plain new folder is processed, and so is
   one deleted and made again on the same storage. A mount that is not local needs its
   `allow_non_local` entry. A bind mount or link to a folder the start already covered is
-  declined, and so is a folder `exclude_paths` reaches.
-- **Between the two checks** the directory must not have changed at all.
+  declined, and so are a folder `exclude_paths` reaches and one the start could not list.
+- **Between the two checks** the directory must not have changed at all. If it has, a guard,
+  an encode or a gate that failed meanwhile is not held against the file: a mount hides the
+  source and the working file, so each finds them missing.
 
 A refused file is left byte for byte as it was. The log says at `warn` which path was refused,
 what was found there and, where one would help, the exact `declaration` to add to
@@ -224,15 +228,27 @@ what was found there and, where one would help, the exact `declaration` to add t
 `info`. A declaration is read at the next start.
 
 A file refused before its job starts gets no ledger row. One refused after its encode is
-recorded as skipped, `storage-not-accepted`, its encode is discarded, and it counts no
+recorded as skipped, `storage-not-accepted`, its encode is not used, and it counts no
 failure. Neither holds the file out: it is checked afresh whenever it is offered again.
 
-Three limits:
+A mount can hide the job's working file, `<name>.__transcoding__.<ext>.holdfast-part`, which
+holdfast then cannot remove. It is there again once the mount is gone. An unfinished one is
+cleared by the next attempt or the next sweep. **A finished one is kept**: holdfast never
+deletes a finished encode it has no record of, so the next attempt encodes the file again
+under a numbered name and leaves the first where it is. Delete it by hand to get the space
+back.
+
+The limits:
 
 - A mount that lands between the last check and the rename is not seen. A few file operations
   separate the two.
 - A network filesystem may get a new device number when it is mounted again. holdfast then
   sees different storage, and leaves the files there alone until it restarts.
+- An automount can be refused until a restart. Looking at an automount point does not mount
+  it, so the start may record the empty trigger and later meet the real mount. One that
+  expires when idle may also come back under a new device number.
+- Other storage that has the same device number, filesystem id and inode numbers as what it
+  replaced is not seen as changed.
 - Two mounts made after the start that show the same new folder are not recognised as one.
 
 ## What the startup check costs

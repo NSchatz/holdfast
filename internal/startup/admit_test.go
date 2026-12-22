@@ -14,6 +14,9 @@ import (
 //	/srv/media/skip        excluded
 //	/srv/media/b-link      a link to /srv/media/hidden, which is excluded under that name
 //	/srv/media/bound       a bind mount of /srv/spare, on the same filesystem
+//	/srv/media/store       a declared NFS mount the walk covers as c-link, a link to it
+//	/srv/media/d-link      a link to /srv/media/zfs/films, on another declared mount
+//	/srv/media/unlisted    a folder the walk could not list
 func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	t.Helper()
 	f := newFS()
@@ -27,21 +30,31 @@ func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	f.symlink("/srv/media/b-link", "/srv/media/hidden")
 	f.mkdir("/srv/spare")
 	f.bind("/srv/media/bound", "/srv/spare")
+	f.mount("/srv/media/store", "nfs4")
+	f.mkdir("/srv/media/store/films")
+	f.symlink("/srv/media/c-link", "/srv/media/store")
+	f.mount("/srv/media/zfs", "nfs4")
+	f.mkdir("/srv/media/zfs/films")
+	f.symlink("/srv/media/d-link", "/srv/media/zfs/films")
+	f.mkdir("/srv/media/unlisted").failRead("/srv/media/unlisted", fs.ErrPermission)
 	f.mkdir("/outside/films")
 	res := Run(Check{
-		Roots:        []string{"/srv/media"},
-		StateDir:     "/var/lib/holdfast",
-		Declarations: []string{"/srv/media/nas", "/srv/media/later"},
-		IsMediaFile:  mediaByExt,
-		Excluded:     func(dir string) bool { return dir == "/srv/media/skip" || dir == "/srv/media/hidden" },
-		Platform:     f,
-		Fresh:        func() Platform { return f },
+		Roots:    []string{"/srv/media"},
+		StateDir: "/var/lib/holdfast",
+		Declarations: []string{"/srv/media/nas", "/srv/media/later", "/srv/media/store", "/srv/media/zfs",
+			"/srv/media/d-link"},
+		IsMediaFile: mediaByExt,
+		Excluded:    func(dir string) bool { return dir == "/srv/media/skip" || dir == "/srv/media/hidden" },
+		Platform:    f,
+		Fresh:       func() Platform { return f },
 	})
 	if !res.Start {
 		t.Fatalf("the fixture did not start: %+v", res.Causes)
 	}
-	if _, ok := res.Storage.Directory("/srv/media/a-link/sub"); !ok {
-		t.Fatalf("the fixture needs the linked folder covered under the link's name: %v", res.Coverage)
+	for _, dir := range []string{"/srv/media/a-link/sub", "/srv/media/c-link/films", "/srv/media/d-link"} {
+		if _, ok := res.Storage.Directory(dir); !ok {
+			t.Fatalf("the fixture needs %s covered under the link's name: %v", dir, res.Coverage)
+		}
 	}
 	return f, res.Storage
 }
@@ -141,6 +154,55 @@ func TestAdmit(t *testing.T) {
 			},
 			dir: "/srv/media/tv/show", refusedAt: "/srv/media/tv/show", why: "beneath no configured library root"},
 
+		"a declared mount covered under a link's name that went away, by its own name": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/store")
+				f.remake("/srv/media/store")
+				f.remake("/srv/media/store/films")
+			},
+			dir: "/srv/media/store", refusedAt: "/srv/media/store", why: "no longer the storage"},
+		"a declared mount covered under a link's name that went away, by the link's": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/store")
+				f.remake("/srv/media/store")
+				f.remake("/srv/media/store/films")
+			},
+			dir: "/srv/media/c-link", refusedAt: "/srv/media/c-link", why: "no longer the storage"},
+		"a folder inside that mount, by its own name": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/store")
+				f.remake("/srv/media/store")
+				f.remake("/srv/media/store/films")
+			},
+			dir: "/srv/media/store/films", refusedAt: "/srv/media/store", why: "no longer the storage"},
+		"a folder inside that mount, by the link's": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/store")
+				f.remake("/srv/media/store")
+				f.remake("/srv/media/store/films")
+			},
+			dir: "/srv/media/c-link/films", refusedAt: "/srv/media/c-link", why: "no longer the storage"},
+		"a linked folder that became a local mount, by its own name": {
+			change: func(f *fakeFS) { f.mount("/srv/media/real", "ext4") },
+			dir:    "/srv/media/real", refusedAt: "/srv/media/real", why: "no longer the storage"},
+		"a linked folder that became a local mount, by the link's": {
+			change: func(f *fakeFS) { f.mount("/srv/media/real", "ext4") },
+			dir:    "/srv/media/a-link", refusedAt: "/srv/media/a-link", why: "no longer the storage"},
+		"a linked folder another folder was bound over, by its own name": {
+			change: func(f *fakeFS) { f.mkdir("/srv/other"); f.bind("/srv/media/real", "/srv/other") },
+			dir:    "/srv/media/real", refusedAt: "/srv/media/real", why: "no longer the storage"},
+		"a linked folder another folder was bound over, by the link's": {
+			change: func(f *fakeFS) { f.mkdir("/srv/other"); f.bind("/srv/media/real", "/srv/other") },
+			dir:    "/srv/media/a-link", refusedAt: "/srv/media/a-link", why: "no longer the storage"},
+		"a folder inside a linked folder that became a local mount": {
+			change: func(f *fakeFS) { f.mount("/srv/media/real/sub", "ext4") },
+			dir:    "/srv/media/real/sub", refusedAt: "/srv/media/real/sub", why: "no longer the storage"},
+		"a link to other storage replaced by a plain folder": {
+			change: func(f *fakeFS) { f.remake("/srv/media/d-link") },
+			dir:    "/srv/media/d-link", refusedAt: "/srv/media/d-link", why: "no longer the storage"},
+		"a folder the start could not list": {
+			dir: "/srv/media/unlisted", refusedAt: "/srv/media/unlisted", why: "the listing failed"},
+
 		"an excluded folder": {dir: "/srv/media/skip", refusedAt: "/srv/media/skip", why: "exclude_paths"},
 		"a folder excluded under its own name and covered under a link's": {
 			dir: "/srv/media/hidden", refusedAt: "/srv/media/hidden", why: "exclude_paths"},
@@ -231,5 +293,25 @@ func TestAdmit_TakesAFreshViewEachTime(t *testing.T) {
 	c.Fresh = nil
 	if _, refused := Run(c).Storage.Admit("/srv/media"); refused == nil {
 		t.Fatal("a check with no fresh view admitted a path")
+	}
+}
+
+// A root the start declined is one another path already led to. A restart declines it again,
+// so the refusal names the path to submit by, and that path is admitted.
+func TestAdmit_ADeclinedRootNamesThePathItWasWalkedUnder(t *testing.T) {
+	f := newFS()
+	f.mkdir("/media/tv/show")
+	f.bind("/tv", "/media/tv")
+	s := Run(Check{Roots: []string{"/media", "/tv"}, StateDir: "/var/lib/holdfast", IsMediaFile: mediaByExt,
+		Platform: f, Fresh: func() Platform { return f }}).Storage
+	_, refused := s.Admit("/tv/show")
+	if refused == nil {
+		t.Fatal("admitted: the fixture needs the root declined")
+	}
+	if refused.Path != "/tv" || !strings.Contains(refused.Next, "under /media/tv") || strings.Contains(refused.Next, "restart") {
+		t.Errorf("refusal = %+v, want /tv refused and the file sent to /media/tv, with no restart", refused)
+	}
+	if _, refused := s.Admit("/media/tv/show"); refused != nil {
+		t.Errorf("the path it names is refused: %v", refused)
 	}
 }

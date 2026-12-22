@@ -80,13 +80,24 @@ func (s *Storage) Admit(dir string) (Info, *Refusal) {
 // nothing above a root to anchor on, so it is refused whatever is there now; its storage is
 // classified to say which declaration a restart would need.
 func (s *Storage) refuseRoot(r *checkRun, root string) *Refusal {
-	was, covered := s.covered[root]
-	if !covered {
-		return &Refusal{Path: root, Detail: "the startup check read nothing beneath this library root", Next: nextRestart}
-	}
 	live, err := r.c.Platform.Inspect(root)
 	if err != nil {
 		return uninspectable(root, err)
+	}
+	was, covered := s.covered[root]
+	if !covered {
+		// A root the start declined is one another path already led to, and a restart would
+		// decline it again. The remedy is the path the walk went by.
+		if prev, entered := s.entered[live.Region]; entered && stillExposes(r, prev.path, live.Region) {
+			if prev.pruned {
+				return &Refusal{Path: root, Detail: prev.describeExcluded("this library root"),
+					Next: "nothing, if that is meant: its files stay out for as long as the exclude_paths pattern does"}
+			}
+			return &Refusal{Path: root,
+				Detail: "this library root exposes storage the startup check walked under " + prev.path,
+				Next:   "submit the file by its path under " + prev.path}
+		}
+		return &Refusal{Path: root, Detail: "the startup check read nothing beneath this library root", Next: nextRestart}
 	}
 	r.classifyPath(KindLibraryRoot, root)
 	if refused := s.undeclared(r); refused != nil {
@@ -111,12 +122,16 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 			Next:   "add the library root that holds the target to library_roots"}
 	}
 
+	next := "submit the file under the path a scan reaches it by, or restart holdfast if the layout has changed"
 	if prev, entered := s.entered[live.Region]; entered && stillExposes(r, prev.path, live.Region) {
 		// The walk may know this very directory under the name of a link to it, while a
 		// submission arrives resolved. It is one directory with one real path, which the
 		// start checked, so it is admitted. A bind mount of it is not: that is a second real
-		// path to the same files, and the region rule in meet declines it.
-		if !r.excluded(child) && live == prev.info && child == target {
+		// path to the same files, and the region rule in meet declines it. Nor is one the start
+		// could not list: a scan takes nothing from it either.
+		if prev.err != nil {
+			next = "let holdfast list " + prev.path + ", then restart it"
+		} else if !r.excluded(child) && live == prev.info && child == target {
 			if known, kerr := r.resolvedForm(prev.path); kerr == nil && known == target {
 				return live, nil
 			}
@@ -133,17 +148,38 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 		return live, refused
 	}
 	if !descend {
-		return live, &Refusal{Path: child, Detail: why,
-			Next: "submit the file under the path a scan reaches it by, or restart holdfast if the layout has changed"}
+		return live, &Refusal{Path: child, Detail: why, Next: next}
 	}
 	// A directory the walk covered that is not what it was. One deleted and made again is a
 	// plain new folder. One on other storage, one that is a mount point now, and one that was
 	// a mount point then - so this may be the bare directory beneath it - are not.
-	if was, covered := s.covered[child]; covered && (live.DevID != was.DevID || live.Region.FS != was.Region.FS ||
-		s.wasMount(target) || r.isMountPoint(child, live, parent)) {
+	was, covered := s.recorded(child, target)
+	if covered && (live.DevID != was.DevID || r.isMountPoint(child, live, parent)) || s.wasMount(target) {
 		return live, changed(child, was, live)
 	}
 	return live, nil
+}
+
+// recorded returns what the walk recorded of a directory, under the name asked about, under
+// its resolved path, or under the name of a link the walk reached it through.
+func (s *Storage) recorded(child, target string) (Info, bool) {
+	for _, name := range []string{child, target} {
+		if was, ok := s.covered[name]; ok {
+			return was, true
+		}
+	}
+	for at, below := target, ""; ; {
+		if link, ok := s.linked[at]; ok {
+			if was, ok := s.covered[filepath.Join(link, below)]; ok {
+				return was, true
+			}
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			return Info{}, false
+		}
+		at, below = up, filepath.Join(filepath.Base(at), below)
+	}
 }
 
 // stillExposes reports whether the path the walk entered a region by still leads to it. A
@@ -185,9 +221,13 @@ func (s *Storage) wasMount(target string) bool {
 }
 
 func changed(path string, was, live Info) *Refusal {
+	then := "a mount point"
+	if was != (Info{}) {
+		then = was.describe()
+	}
 	return &Refusal{Path: path,
 		Detail: fmt.Sprintf("it is no longer the storage the startup check accepted (it was %s, and is %s)",
-			was.describe(), live.describe()),
+			then, live.describe()),
 		Next: nextRestart}
 }
 

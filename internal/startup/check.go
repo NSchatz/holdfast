@@ -355,6 +355,7 @@ func newCheckRun(c Check) *checkRun {
 		byPath:      map[string]int{},
 		entered:     map[Region]regionEntry{},
 		covered:     map[string]Info{},
+		linked:      map[string]string{},
 		regionMedia: map[Region]bool{},
 		regionKids:  map[Region][]Region{},
 		declined:    map[string]bool{},
@@ -382,6 +383,7 @@ type checkRun struct {
 	// walk state
 	entered     map[Region]regionEntry // region -> what the walk observed entering it
 	covered     map[string]Info        // directory traversed successfully -> what it was then
+	linked      map[string]string      // where a link the walk covered a directory through led -> the link
 	regionMedia map[Region]bool        // this region's own directory holds a media file
 	regionKids  map[Region][]Region    // regions of the subdirectories of a region
 	declined    map[string]bool        // configured roots the region rule declined

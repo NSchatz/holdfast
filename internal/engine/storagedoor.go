@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/NSchatz/holdfast/internal/startup"
@@ -53,4 +54,25 @@ func (e *Engine) reportStorageRefused(f, attempted string, r *startup.Refusal) {
 	}
 	say("skip (this file's storage is not storage the startup check accepted, so it is left untouched)",
 		append(args, "next", r.Next)...)
+}
+
+// storageAccepted forgets what was said about the directories above an admitted file, so the
+// same trouble another day is a warning again.
+func (e *Engine) storageAccepted(f string) {
+	for dir := filepath.Dir(f); ; dir = filepath.Dir(dir) {
+		e.storageRefusals.Delete(dir)
+		if dir == filepath.Dir(dir) {
+			return
+		}
+	}
+}
+
+// storageRefusedKey carries a *bool a caller of ProcessFile wants set when the file is
+// refused at the door for its storage, which leaves no row to read that from.
+type storageRefusedKey struct{}
+
+func noteStorageRefused(ctx context.Context) {
+	if refused, _ := ctx.Value(storageRefusedKey{}).(*bool); refused != nil {
+		*refused = true
+	}
 }
