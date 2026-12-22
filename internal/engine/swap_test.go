@@ -1605,6 +1605,7 @@ func TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt(t *testing.T) {
 	eng.held.Store(&holdBacks{paths: map[string]string{resolvedForm(first): "a recorded replacement path"}})
 
 	got, err := eng.pickTempPath(ctx, d, "movie", "mkv")
+	defer releaseWorkingPath(got)
 	if err != nil {
 		t.Fatalf("pickTempPath: %v", err)
 	}
@@ -1622,6 +1623,7 @@ func TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt(t *testing.T) {
 	// it is 43 bytes of prose - so the record-free hold-back does not fire either.
 	eng.held.Store(&holdBacks{paths: map[string]string{}})
 	got, err = eng.pickTempPath(ctx, d, "movie", "mkv")
+	defer releaseWorkingPath(got)
 	if err != nil {
 		t.Fatalf("pickTempPath: %v", err)
 	}

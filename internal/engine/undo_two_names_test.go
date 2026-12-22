@@ -733,7 +733,9 @@ func TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths(t *testing.T) {
 		if !exists(offered) {
 			t.Fatal("the fixture's swap did not change the container")
 		}
-		r.waits(t, offered, r.replace(t, offered), h)
+		sum := r.replace(t, offered)
+		r.process(t, offered)
+		r.waits(t, offered, sum, h)
 	})
 	t.Run("a new film that would publish where the original belongs", func(t *testing.T) {
 		r, linked, real := twoNames(t)
@@ -742,7 +744,9 @@ func TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths(t *testing.T) {
 		h := r.swap(t, linked)
 		mustRemove(t, real)
 		offered := r.rec.source(t, filepath.Join(filepath.Dir(real), "film.avi"))
-		r.waits(t, offered, sha256f(t, offered), h)
+		sum := sha256f(t, offered)
+		r.process(t, offered)
+		r.waits(t, offered, sum, h)
 	})
 }
 
