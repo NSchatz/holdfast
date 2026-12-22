@@ -241,3 +241,4 @@ holdfast-slices:
       - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
 # ci timing: a comment, nothing else. round 1
 # ci timing: a comment, nothing else. round 2
+# ci timing: a comment, nothing else. round 3
