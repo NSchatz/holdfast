@@ -892,7 +892,9 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"removed", p.Removed, "reclaimed_carried_bytes", p.ReclaimedCarried)
 		return
 	}
-	if p.Removed == 0 && p.Kept == 0 {
+	// Rows kept only because their absence proves nothing were reported once, where that was
+	// decided (storageGuard.confirmGone), and are not said again on every pass.
+	if p.Removed == 0 && p.Kept == storageAway {
 		return
 	}
 	e.Log.Info("ledger retention enforced (an irreversible delete of audit history)",
@@ -903,7 +905,7 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"the encoder, and deleting one would hand that file back to it on the next scan",
 			"kept_rows", p.Kept, "kept_file_still_in_the_library", stillInLibrary,
 			"kept_directory_this_run_did_not_list", notObserved,
-			"kept_storage_not_as_at_the_start", storageAway, "max_failures", e.Cfg.MaxFailures)
+			"kept_folder_empty_or_storage_changed", storageAway, "max_failures", e.Cfg.MaxFailures)
 	}
 }
 
@@ -923,7 +925,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //     failure is not an absence and is answered like an unlisted directory: keep.
 //   - On the same storage. A mount that is away leaves a directory that lists, empty, so both
 //     of the above hold for every file on it. The storage is checked at the moment of deciding,
-//     not only when the directory was listed (storageGuard.confirmGone).
+//     not only when the directory was listed (storageGuard.confirmGone), and so is whether the
+//     directory holds anything: a start made while the mount is away knows of no mount there.
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by
@@ -1424,15 +1427,16 @@ func (s sink) sawHeld(path string) {
 // halted reports whether this sink has asked the enumeration to stop.
 func (s sink) halted() bool { return s.stopped != nil && s.stopped() }
 
-// collect is a sink that gathers every path into files and never stops the enumeration. It is
-// how a caller that wants the whole list - the read-only plan pass - drives the same
-// enumeration the scan streams.
-func collect(files *[]string) sink {
-	return sink{offer: func(p string) bool { *files = append(*files, p); return true }}
-}
-
-// enumerate returns every source this run may act on, in hand-out order, and the set of
-// directories it LISTED SUCCESSFULLY to find them.
+// enumerateStream is the enumeration as a pass runs it, over the listings that pass
+// holds: the startup walk's where this is the first scan after that walk, the
+// sweep's where the sweep already listed for this one, and its own otherwise. It
+// RELEASES each directory's entries as it consumes them, so the entry
+// information a walk collected does not outlive the scan that used it.
+//
+// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
+// directory's listing plus the observed map, and neither grows with the number of FILES in
+// the library. See docs/enumeration.md for the order it hands them out in and for what
+// a later declared queue order may build on it.
 //
 // With a Coverage set (FILESYSTEM-1) it lists exactly the directories the startup walk
 // traversed successfully and nothing else: no recursion of its own, so a directory the walk
@@ -1445,37 +1449,12 @@ func collect(files *[]string) sink {
 // the RECORD-based one: a parked job's two recorded paths, and any recorded replacement path
 // whose disposition still excludes it.
 //
-// The observed set is the SAME evidence in its other form: a directory is in it only when a
-// listing of that directory returned and that listing is the one this scan drew its sources
-// from. A missing, unreadable or declined directory is absent, which the retention pass
-// reads as "no evidence" rather than "the files are gone". A covered directory that listed
-// EMPTY is in it: holdfast looked and found nothing, which is not the same as never looking.
-func (e *Engine) enumerate() ([]string, map[string]bool) { return e.enumerateIn(e.passListings()) }
-
-// enumerateIn is the enumeration as a pass runs it, collected into a slice. It is what a
-// caller that wants the whole answer at once drives - the read-only plan pass, and the cases
-// that assert what a given tree enumerates - and it is the SAME traversal the scan streams,
-// in the same hand-out order, so a plan and the scan it predicts cannot disagree about
-// either the set or the sequence.
-//
-// The scan itself does NOT come through here: it calls enumerateStream directly, so nothing
-// on the path a daemon takes ever holds the library's paths at once.
-func (e *Engine) enumerateIn(pass *listings) ([]string, map[string]bool) {
-	var files []string
-	observed := e.enumerateOrdered(pass, collect(&files))
-	return files, observed
-}
-
-// enumerateStream is the enumeration as a pass runs it, over the listings that pass
-// holds: the startup walk's where this is the first scan after that walk, the
-// sweep's where the sweep already listed for this one, and its own otherwise. It
-// RELEASES each directory's entries as it consumes them, so the entry
-// information a walk collected does not outlive the scan that used it.
-//
-// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
-// directory's listing plus the observed map, and neither grows with the number of FILES in
-// the library. See docs/enumeration.md for the order it hands them out in and for what
-// a later declared queue order may build on it.
+// The observed set it returns is the SAME evidence in its other form: a directory is in it
+// only when a listing of that directory returned and that listing is the one this scan drew
+// its sources from. A missing, unreadable or declined directory is absent, which the
+// retention pass reads as "no evidence" rather than "the files are gone". A covered directory
+// that listed EMPTY is in it: holdfast looked and found nothing, which is not the same as
+// never looking.
 func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 	// filtered counts the files the configured path filters kept out of this scan, among
 	// the entries of the directories it listed. It counts FILES and never directories: a
@@ -2201,8 +2180,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// is settled again right before the swap, which is where it counts; found out only there, a
 	// directory nobody can write to costs a full encode on every pass.
 	cannotUndo := func(why error) {
-		e.Log.Info("skip (the original could not be retained, so the swap could not be undone - nothing was encoded)",
-			"file", f, "err", why)
+		e.sayNotRetained(f, key, "nothing was encoded", why)
 		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 	}
 
@@ -3034,8 +3012,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				record(store.Failed, GateSwap, out)
 				return nil
 			}
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
-				"file", f, "err", rerr)
+			e.sayNotRetained(f, key, "source untouched", rerr)
 			_ = os.Remove(tmp)
 			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 			return nil

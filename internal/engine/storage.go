@@ -21,8 +21,11 @@ package engine
 // Storage is told apart by device, filesystem id and inode. A FUSE or network filesystem, or a
 // device number used again, can repeat all three, and then nothing here sees the difference.
 //
-// An ORDINARY directory that is empty or gone, on storage that is present, stays evidence. Only
-// a root and a mount carry the emptiness rule.
+// A start knows nothing of a drive that was away when it happened: a bare mountpoint beneath a
+// root is then an ordinary folder, and a bare root is a root that is empty. So whatever is known
+// of the storage, a folder with nothing in it proves nothing (emptyAbove): the nearest folder
+// that is still there above a missing file has to hold something. An ordinary folder deleted from
+// among others stays evidence.
 
 import (
 	"errors"
@@ -32,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/NSchatz/holdfast/internal/startup"
@@ -48,6 +52,7 @@ const (
 	storageDangling     = "it is a link that leads nowhere: the storage it led to is away, or the folder was deleted"
 	storageUncovered    = "it is excluded, or the startup walk could not read it or declined it"
 	storageUnchecked    = "this run was started for one file, and did not check this library root"
+	folderEmpty         = "the folder is empty: its files were deleted, or a drive that belongs there is not mounted"
 )
 
 // errStorageMoved is a directory that changed while it was being looked at.
@@ -69,6 +74,7 @@ type storagePoint struct {
 // call, so a mount that has stopped answering blocks only the pass that asked about it.
 type storageGuard struct {
 	// Set once, before the first question.
+	exts     []string         // the video extensions, for a source whose name begins with a dot
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
 	declined map[string]string // what the walk did not cover, and why
@@ -77,6 +83,7 @@ type storageGuard struct {
 	points map[string]storagePoint // by cleaned path
 	away   map[string]string       // what has been reported, and why
 	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
+	empty  map[string]string       // folders reported as no evidence by emptyAbove, and why
 
 	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
 	// test cannot mount, so it substitutes one.
@@ -93,7 +100,7 @@ func (e *Engine) recordStorage(res startup.Result) {
 	}
 	e.storageOnce.Do(func() {
 		g := &e.storage
-		g.walk, g.excluded = res.Storage, e.Cfg.DirectoryExcluded()
+		g.walk, g.excluded, g.exts = res.Storage, e.Cfg.DirectoryExcluded(), e.Cfg.VideoExts
 		g.declined, g.points = map[string]string{}, map[string]storagePoint{}
 		for _, dir := range res.Uncovered {
 			g.declined[dir] = storageUncovered
@@ -115,7 +122,7 @@ func (e *Engine) recordStorage(res startup.Result) {
 func (e *Engine) storageGuard() *storageGuard {
 	e.storageOnce.Do(func() {
 		g := &e.storage
-		g.excluded, g.points = e.Cfg.DirectoryExcluded(), map[string]storagePoint{}
+		g.excluded, g.exts, g.points = e.Cfg.DirectoryExcluded(), e.Cfg.VideoExts, map[string]storagePoint{}
 		for _, root := range e.Cfg.LibraryRoots {
 			was, empty, why := lookIn(g.platform(), root)
 			g.points[filepath.Clean(root)] = storagePoint{was: was, hadEntries: why == "" && !empty}
@@ -299,20 +306,143 @@ func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 }
 
 // confirmGone reports whether a file under dir is gone from storage that is present. The caller
-// has already looked and not found it; gone looks again, between two checks of the storage. So
-// a mount that was away for the caller's look and is back by the first check is caught, and so
-// is one that goes away after that check and is still away at the second. One that goes away
-// AND comes back between the two checks is not: nothing here can see that.
+// has already looked and not found it; gone looks again, between two checks of the storage and of
+// the nearest folder that is there. So a mount that was away for the caller's look and is back by
+// the first check is caught, and so is one that goes away after that check and is still away at
+// the second. One that goes away AND comes back between the two checks is not: nothing here can
+// see that.
 func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() bool) bool {
 	present := func() bool {
-		at, why := g.check(dir)
-		if why == "" {
-			return true
+		if at, why := g.check(dir); why != "" {
+			g.report(log, at, why)
+			return false
 		}
-		g.report(log, at, why)
-		return false
+		if at, why := g.emptyAbove(dir); why != "" {
+			g.reportEmpty(log, at, why)
+			return false
+		}
+		return true
 	}
 	return present() && gone() && present()
+}
+
+// emptyAbove finds the nearest folder at or above dir that is there, and reports it, and why it
+// is no evidence, where nothing in it shows that it is more than a bare mountpoint. why is ""
+// where something does. It remembers no storage, so it holds for a start made while a drive was
+// away. It looks no higher than the nearest root or mount, which check has just found present.
+func (g *storageGuard) emptyAbove(dir string) (at, why string) {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		held, err := g.holdsSomething(d)
+		_, point := g.point(d)
+		switch {
+		case notThere(err) && (point || d == filepath.Dir(d)):
+			return d, storageMissing
+		case notThere(err):
+		case err != nil:
+			return d, storageUnlisted + err.Error()
+		case !held:
+			return d, folderEmpty
+		}
+		g.mu.Lock()
+		delete(g.empty, d) // reported again if it empties again
+		g.mu.Unlock()
+		if err == nil {
+			return "", ""
+		}
+	}
+}
+
+// holdsSomething reports whether dir lists anything that counts (countsAsContent).
+func (g *storageGuard) holdsSomething(dir string) (bool, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	for {
+		names, err := f.Readdirnames(64)
+		if slices.ContainsFunc(names, func(name string) bool { return g.countsAsContent(dir, name) }) {
+			return true, nil
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
+// litter is what systems and file managers leave in a folder nobody put anything in, in lower
+// case. Names that begin with a dot are litter without being listed.
+var litter = map[string]bool{
+	"lost+found": true, "thumbs.db": true, "desktop.ini": true, "$recycle.bin": true,
+	"system volume information": true, "@eadir": true, "#recycle": true, "@recycle": true, "#snapshot": true,
+	"aquota.user": true, "aquota.group": true,
+}
+
+// countsAsContent reports whether an entry shows that somebody's files are in its folder. What
+// holdfast, an operating system or a file manager leaves by itself does not: any of it can be in
+// a bare mountpoint, and on a drive that was just formatted. Leaving out too much keeps a record
+// too long, leaving out too little loses one.
+//
+// A film always counts, whatever its name begins with: a record can make the file at its path
+// wait, and that file has to be able to end it. A scan takes "._film.mkv" for a film by its name,
+// and so may a record; but that is also what a Mac calls the file it keeps beside film.mkv, and
+// leaves behind. Only what is in it tells those two apart.
+func (g *storageGuard) countsAsContent(dir, name string) bool {
+	switch {
+	case isTempName(name), IsRetainedReplacementName(name), litter[strings.ToLower(name)]:
+		return false
+	case strings.HasPrefix(name, "._"):
+		return IsSourceName(name, g.exts) && !maybeAppleDouble(filepath.Join(dir, name))
+	case strings.HasPrefix(name, "."):
+		return IsSourceName(name, g.exts)
+	}
+	return true
+}
+
+// maybeAppleDouble reports whether path is a Mac's companion file, by the number one begins with,
+// or could not be told from one. Only a regular file is opened: a pipe would hold the pass up.
+func maybeAppleDouble(path string) bool {
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = f.Close() }()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err != nil || magic == [4]byte{0x00, 0x05, 0x16, 0x07}
+}
+
+// reportEmpty says that nothing is concluded from a folder, once until it holds something, and
+// again where the reason changes. Of an empty folder it cannot tell a deletion from a drive that
+// is away, so it claims neither, and asks for nothing where it was a deletion. A folder that
+// cannot be read needs somebody to act, so that is a warning.
+func (g *storageGuard) reportEmpty(log *slog.Logger, at, why string) {
+	g.mu.Lock()
+	known := g.empty[at] == why
+	if g.empty == nil {
+		g.empty = map[string]string{}
+	}
+	g.empty[at] = why
+	g.mu.Unlock()
+	if known {
+		return
+	}
+	if why != folderEmpty {
+		log.Warn("a folder could not be read, so the ledger rows and undo records of files missing from it are kept",
+			"folder", at, "why", why,
+			"next", "let holdfast list the folder, and mount the drive if one belongs there: this ends on the first pass that can read it")
+		return
+	}
+	log.Info("the ledger rows and undo records of files missing from a folder are kept, because nothing there shows whether they were deleted",
+		"folder", at, "why", why,
+		"next", "if a drive belongs there, mount it; if the files were deleted, there is nothing to do: "+
+			"this ends when the folder holds a file again, or is deleted from a folder that holds something")
 }
 
 // report says that a path is no evidence, once until it clears (beginPass), and once more where

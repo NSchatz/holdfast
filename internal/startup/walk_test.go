@@ -18,12 +18,12 @@ import (
 // lists the directories the walk traversed SUCCESSFULLY, with no recursion of
 // its own, and takes the media files by name. It is the observable form of "no
 // source is enumerated from a directory this run's startup walk did not
-// traverse" (AC2f1), and the engine's own enumerate() is proved to do the same
+// traverse" (AC2f1), and the engine's own enumeration is proved to do the same
 // thing in internal/engine.
 func enumerated(f *fakeFS, res Result) []string {
 	var out []string
 	for _, dir := range res.Coverage {
-		ents, err := f.ReadDir(dir)
+		_, ents, err := f.ReadDir(dir)
 		if err != nil {
 			continue
 		}
@@ -687,7 +687,7 @@ type recordingFS struct {
 	listed []string
 }
 
-func (r *recordingFS) ReadDir(p string) ([]Entry, error) {
+func (r *recordingFS) ReadDir(p string) (Info, []Entry, error) {
 	r.listed = append(r.listed, cleanPath(p))
 	return r.fakeFS.ReadDir(p)
 }
