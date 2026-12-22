@@ -45,15 +45,22 @@ const NoticeMountInfoUnavailable NoticeKind = "mount-information-unavailable"
 // AC-7): walking it would offer the very files the filter keeps out under their
 // other name.
 func (r *checkRun) walkRoot(root string, info Info) {
+	if r.meetRoot(root, info) {
+		r.descend(root, info, Info{}, true)
+	}
+}
+
+// meetRoot is that rule: it reports whether the root may be descended, and says why where it
+// may not.
+func (r *checkRun) meetRoot(root string, info Info) bool {
 	prev, entered := r.entered[info.Region]
 	if !entered {
-		r.descend(root, info, true)
-		return
+		return true
 	}
 	if prev.pruned {
 		r.declined[root] = true
 		r.notice(NoticeRegionExcluded, root, prev.describeExcluded("this configured library root"))
-		return
+		return false
 	}
 	if prev.err != nil {
 		// The report says what the walk saw, and never that sources under this
@@ -61,11 +68,12 @@ func (r *checkRun) walkRoot(root string, info Info) {
 		// from anywhere (AC2f1 reports the path WITH THE REASON).
 		r.notice(prev.noticeKind(), root, prev.describeAsRoot(root))
 		r.refuse(unlistableCause(root, prev.err, prev.denied))
-		return
+		return false
 	}
 	r.declined[root] = true
 	r.notice(NoticeRegionWalked, root, fmt.Sprintf(
 		"this configured library root exposes storage this run already walked under %s; every source under it is enumerated exactly once, from there", prev.path))
+	return false
 }
 
 // regionEntry is what the walk observed when it ENTERED one region: the path it
@@ -140,10 +148,12 @@ func unlistableCause(root string, err error, denied bool) Cause {
 // walked). The region is marked ON ENTRY and never on a listing that completes,
 // so a directory whose listing fails partway has still had its region entered
 // and no failure can cost termination.
-func (r *checkRun) descend(dir string, info Info, isRoot bool) {
+//
+// parent is what holds dir, and zero for a root.
+func (r *checkRun) descend(dir string, info, parent Info, isRoot bool) {
 	r.entered[info.Region] = regionEntry{path: dir, info: info}
 
-	entries, err := r.c.Platform.ReadDir(dir)
+	at, entries, err := r.c.Platform.ReadDir(dir)
 	if err != nil {
 		// A listing that fails PARTWAY is not a successful traversal: the
 		// directory is reported, nothing is enumerated from it, and whatever it
@@ -163,6 +173,12 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 			r.refuse(unlistableCause(dir, err, denied))
 		}
 		return
+	}
+	if at != info {
+		if !r.meetOpened(dir, at, parent, isRoot) {
+			return
+		}
+		info = at
 	}
 	r.covered[dir] = info
 	r.res.Coverage = append(r.res.Coverage, dir)
@@ -266,10 +282,32 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 	}
 }
 
+// meetOpened takes the decisions about dir again, of what opening it reached, because it was
+// met as something else. That is an idle automount, whose path describes only its trigger until
+// the open mounts it, or storage that arrived in between. What is recorded, classified and held
+// to later has to be what was listed. The first look's region stays marked, which costs
+// nothing and keeps the walk terminating.
+//
+// The mount table is read afresh, because the one read before the mount names the trigger.
+func (r *checkRun) meetOpened(dir string, at, parent Info, isRoot bool) bool {
+	if r.c.Fresh != nil {
+		r.c.Platform = r.c.Fresh()
+	}
+	if isRoot {
+		if r.classifyPath(KindLibraryRoot, dir).Denied || !r.meetRoot(dir, at) {
+			return false
+		}
+	} else if !r.meet(dir, at, parent) {
+		return false
+	}
+	r.entered[at.Region] = regionEntry{path: dir, info: at}
+	return true
+}
+
 // considerDirectory descends a directory the walk met, unless meet declines it.
 func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 	if r.meet(child, ci, parent) {
-		r.descend(child, ci, false)
+		r.descend(child, ci, parent, false)
 	}
 }
 
@@ -419,14 +457,15 @@ func (r *checkRun) isMountPoint(child string, ci, parent Info) bool {
 // listed has already refused the run.
 func (r *checkRun) reportEmptyRoots(rootInfo []*Info) {
 	for i, root := range r.roots {
-		if _, covered := r.covered[root]; rootInfo[i] == nil || r.declined[root] || !covered {
+		info, covered := r.covered[root]
+		if rootInfo[i] == nil || r.declined[root] || !covered {
 			continue
 		}
 		idx, ok := r.recordIndex(root)
 		if !ok || !r.res.Records[idx].Class.IsLocal() {
 			continue
 		}
-		if r.regionHasMedia(rootInfo[i].Region) {
+		if r.regionHasMedia(info.Region) {
 			continue
 		}
 		r.notice(NoticeEmptyRoot, root, "present, and holds no media file this run would enumerate")

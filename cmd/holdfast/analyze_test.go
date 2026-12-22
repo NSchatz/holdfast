@@ -855,15 +855,15 @@ type censusPlatform struct {
 	ghostIn    string
 }
 
-func (p censusPlatform) ReadDir(path string) ([]startup.Entry, error) {
+func (p censusPlatform) ReadDir(path string) (startup.Info, []startup.Entry, error) {
 	if path == p.unlistable {
-		return nil, fs.ErrPermission
+		return startup.Info{}, nil, fs.ErrPermission
 	}
-	ents, err := p.Platform.ReadDir(path)
+	info, ents, err := p.Platform.ReadDir(path)
 	if err == nil && path == p.ghostIn {
 		ents = append(ents, startup.Entry{Name: "vanished.mkv"})
 	}
-	return ents, err
+	return info, ents, err
 }
 
 // TestAnalyze_ReportsWhatItCouldNotRead is AC6: the census completes over what it did
