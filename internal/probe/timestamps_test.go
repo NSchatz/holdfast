@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -305,5 +306,66 @@ func TestVideoTimestamps_ReadsWhatFFmpegWrote(t *testing.T) {
 	cancel()
 	if _, err := p.VideoTimestamps(cancelled, vfr); !errors.Is(err, ErrTimestampsUnanswered) {
 		t.Errorf("a cancelled run: %v, want unanswered", err)
+	}
+}
+
+// failingOnce fails one read part-way through and then ends as if it had been read whole.
+type failingOnce struct{ reads int }
+
+func (f *failingOnce) Read(p []byte) (int, error) {
+	f.reads++
+	switch f.reads {
+	case 1:
+		return copy(p, "packet|pts=0"), nil
+	case 2:
+		return 0, os.ErrDeadlineExceeded
+	}
+	return 0, io.EOF
+}
+
+// TestReadErrors_ALostReadIsKept: a listing whose middle could not be read is reported as such
+// however it ends afterwards, and one read to its end is not.
+func TestReadErrors_ALostReadIsKept(t *testing.T) {
+	r := &readErrors{r: &failingOnce{}}
+	for range 3 {
+		_, _ = r.Read(make([]byte, 64))
+	}
+	if !errors.Is(r.first, os.ErrDeadlineExceeded) {
+		t.Errorf("first = %v, want the failed read", r.first)
+	}
+	whole := &readErrors{r: strings.NewReader("x")}
+	if _, err := io.Copy(io.Discard, whole); err != nil || whole.first != nil {
+		t.Errorf("a listing read to its end: %v, %v", err, whole.first)
+	}
+}
+
+// TestVideoTimestampsShared_ASecondReaderIsToldHowTheRunEnded: the second reader is handed
+// everything ffprobe printed, and ran is nil only for a run that exited 0 on its own.
+func TestVideoTimestampsShared_ASecondReaderIsToldHowTheRunEnded(t *testing.T) {
+	const listing = "packet|pts=0|dts=0|flags=K__\nstream|time_base=1/1000\n"
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, then string
+		ran, ok    bool
+	}{
+		{"clean", "exit 0", false, true},
+		{"failed", "echo broken >&2; exit 1", true, false},
+		{"killed", "kill -KILL $$", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\nfor a; do :; done\necho \"$a\" >&2\nprintf '"+
+				strings.ReplaceAll(listing, "\n", "\\n")+"'\n"+tc.then+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out, msgs strings.Builder
+			ts, ran, err := New("", fake).VideoTimestampsShared(context.Background(), "/a.mkv", &out, &msgs)
+			if out.String() != listing || !strings.HasPrefix(msgs.String(), "file:/a.mkv\n") {
+				t.Errorf("handed on %q and %q", out.String(), msgs.String())
+			}
+			if (ran != nil) != tc.ran || (err == nil) != tc.ok || (len(ts.Packets) == 1) != tc.ok {
+				t.Errorf("ran %v, err %v, %d packets; want ran set %v, answered %v", ran, err, len(ts.Packets), tc.ran, tc.ok)
+			}
+		})
 	}
 }

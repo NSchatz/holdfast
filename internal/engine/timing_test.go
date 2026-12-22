@@ -372,7 +372,7 @@ func TestTiming_AContainerThatStoresNoPresentationTimeIsReadByItsDecodeTimes(t *
 				if got := timesOf(t, ffprobe, out); !decodeTimed(got) {
 					t.Fatalf("fixture drifted: libx264 into %s carries presentation timestamps (%+v)", to, got)
 				}
-				class, err := eng.timingParity(ctx, src, out)
+				class, err := eng.timingParity(ctx, src, eng.outputListing(out, false))
 				if bin == ffmpeg && err != nil {
 					t.Fatalf("the gate refused holdfast's own encode (%s): %v", class, err)
 				}
@@ -476,7 +476,7 @@ func TestTiming_ASourceWhoseFirstPacketsADecoderCannotShowIsNotRefused(t *testin
 			if row.Status != store.Done {
 				t.Fatalf("row %s %q, want done", row.Status, row.Outcome.Reason)
 			}
-			if _, err := eng.timingParity(context.Background(), kept, src); err != nil {
+			if _, err := eng.timingParity(context.Background(), kept, eng.outputListing(src, false)); err != nil {
 				t.Fatalf("the replacement's timing is not what a player shows of the source: %v", err)
 			}
 		})
@@ -864,7 +864,7 @@ func TestTiming_AListingThatCannotBeComparedIsRefusedAndClassified(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng := New(baseCfg(root), probe.New(ffmpeg, tc.ffprobe), nil, newTestStore(t, root), discardLogger())
-			class, err := eng.timingParity(ctx, tc.in, tc.out)
+			class, err := eng.timingParity(ctx, tc.in, eng.outputListing(tc.out, false))
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "The source is kept") {
 				t.Fatalf("timingParity = %v, want a refusal containing %q", err, tc.want)
 			}

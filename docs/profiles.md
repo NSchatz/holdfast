@@ -409,9 +409,9 @@ error keeps the source. A remux is not held to it.
 
 It is on with no key set, as chapter parity and output fidelity are, and at its defaults it moves
 no profile digest. A larger sample checks more keyframes for a few more short decodes each; `0`
-and `false` turn either half off, and with both off the gate does nothing. It costs a read of the
-output for the packet listing, one remux, one more decode of the whole video (the segments), and
-the cold starts' short decodes. Both are library root knobs with a top-level default
+and `false` turn either half off, and with both off the gate does nothing. It costs one remux,
+one more decode of the whole video (the segments), and the cold starts' short decodes; the packet
+listing it reads is the timing check's. Both are library root knobs with a top-level default
 (`HOLDFAST_PLAYABILITY_COLD_STARTS`, `HOLDFAST_PLAYABILITY_SEGMENTS`); an encode profile and a
 rule do not carry them. `playability_cold_starts` is a whole number, 0 or more, and
 `playability_segments` true or false; anything else refuses to start, naming the key.

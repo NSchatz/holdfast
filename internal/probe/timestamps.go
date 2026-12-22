@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Timestamps is the packet listing of a file's first moving-picture video stream (`V:0`: the
@@ -54,24 +55,79 @@ var ErrTimestampsUnanswered = errors.New("ffprobe did not answer")
 // that carries no timestamp is not an error: N/A is what the file stores, and the gate decides
 // what it means.
 func (p *Prober) VideoTimestamps(ctx context.Context, f string) (Timestamps, error) {
+	ts, _, err := p.listVideo(ctx, f, nil, nil)
+	return ts, err
+}
+
+// VideoTimestampsShared is VideoTimestamps for a caller with a second reader of the same
+// listing, so one ffprobe over the file answers both. listing is handed everything ffprobe
+// prints, as it streams and whatever this reader makes of it: a line this reader refuses does
+// not end what listing is handed. messages is handed what ffprobe prints as errors.
+//
+// ran is how the run ended, for the second reader to classify in its own terms: nil only where
+// ffprobe exited 0 and its whole listing was read and handed on. Any other value means listing
+// was handed part of a listing at most, and says so whatever that part looks like. Neither
+// writer may return an error.
+//
+// ffprobe opens the file by its file: URL, so an error it prints names the file as the
+// playability gate's own listing names it (playability.Checker.ReadStream).
+func (p *Prober) VideoTimestampsShared(ctx context.Context, f string, listing, messages io.Writer) (ts Timestamps, ran, err error) {
+	return p.listVideo(ctx, "file:"+f, listing, messages)
+}
+
+// listingWaitDelay bounds how long a killed ffprobe's pipes may stay open (exec.Cmd.WaitDelay),
+// so a child it left behind cannot hold a cancelled listing.
+const listingWaitDelay = 2 * time.Second
+
+// listVideo runs the one packet listing. listing and messages may be nil.
+func (p *Prober) listVideo(ctx context.Context, input string, listing, messages io.Writer) (_ Timestamps, ran, err error) {
+	unanswered := func(err error) (Timestamps, error, error) {
+		return Timestamps{}, err, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, err)
+	}
 	cmd := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "V:0",
-		"-show_entries", "packet=pts,dts,flags:stream=time_base", "-of", "compact=p=1:nk=0", "--", f)
-	out, err := cmd.StdoutPipe()
+		"-show_entries", "packet=pts,dts,flags:stream=time_base", "-of", "compact=p=1:nk=0", "--", input)
+	cmd.Stderr, cmd.WaitDelay = messages, listingWaitDelay
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return Timestamps{}, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, err)
+		return unanswered(err)
 	}
 	if err := cmd.Start(); err != nil {
-		return Timestamps{}, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, err)
+		return unanswered(err)
+	}
+	read := &readErrors{r: stdout}
+	var out io.Reader = read
+	if listing != nil {
+		out = io.TeeReader(read, listing)
 	}
 	ts, parseErr := parseTimestamps(out)
 	// The rest of the listing is drained before the wait, so a refusal part-way through
-	// never leaves ffprobe blocked on a full pipe.
+	// never leaves ffprobe blocked on a full pipe, and a second reader is handed all of it.
 	_, _ = io.Copy(io.Discard, out)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil || waitErr != nil {
-		return Timestamps{}, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, errors.Join(ctx.Err(), waitErr))
+		// The second reader's own classification asks ctx itself; waitErr alone is how ffprobe
+		// ended, and a cancelled run that still exited 0 is not a complete one.
+		if ran = waitErr; ran == nil {
+			ran = ctx.Err()
+		}
+		return Timestamps{}, ran, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, errors.Join(ctx.Err(), waitErr))
 	}
-	return ts, parseErr
+	return ts, read.first, parseErr
+}
+
+// readErrors keeps the first error a read of r returned that is not its end: a listing read
+// past one may be missing what that read lost, however r ends afterwards.
+type readErrors struct {
+	r     io.Reader
+	first error
+}
+
+func (e *readErrors) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF && e.first == nil {
+		e.first = err
+	}
+	return n, err
 }
 
 // parseTimestamps reads VideoTimestamps' listing: one `packet|pts=<n>|dts=<n>|flags=<f>` line
