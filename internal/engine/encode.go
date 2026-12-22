@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/NSchatz/holdfast/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 )
 
 // Encoder produces the re-encoded output file. It is an interface so tests can
@@ -193,6 +195,10 @@ type FFmpegEncoder struct {
 	// package's boundary, and pointing it at a directory with no entry for the process is how
 	// a test drives the "the sample could not be read" path. Production leaves it "".
 	procRoot string
+
+	// stall replaces the stall watch's timings. Unexported test seam: every invocation is
+	// watched (docs/encode-stall.md), and production leaves the defaults.
+	stall procwatch.Options
 
 	// newProgressPipe, when non-nil, replaces os.Pipe when opening the channel ffmpeg
 	// writes -progress reports to. Unexported test seam (the engine tests are in this
@@ -636,6 +642,7 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 
 	cmd := exec.CommandContext(ctx, e.FFmpeg, args...)
 	cmd.Dir = e.workDir
+	procwatch.Contain(cmd)
 	// exec.Cmd.CombinedOutput is exactly this: one buffer behind both streams, then
 	// Run (= Start + Wait). It is spelled out rather than called because the progress
 	// drain has to happen BETWEEN Start and Wait - the captured bytes, the returned
@@ -656,6 +663,14 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	}
 	reports.Started()
 
+	// The stall watch, like the memory watchdog below, never goes through ctx.
+	watched := e.stall
+	watched.Output = out
+	if e.workDir != "" && !filepath.IsAbs(out) {
+		watched.Output = filepath.Join(e.workDir, out)
+	}
+	stall := procwatch.Start(cmd.Process, watched)
+
 	drained := make(chan struct{})
 	if pr != nil {
 		// The child now holds the only writer, so closing ours is what lets the reader
@@ -663,7 +678,12 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 		_ = pw.Close()
 		go func() {
 			defer close(drained)
+			last := -1.0
 			scanProgressStream(pr, func(positionSec float64) {
+				if positionSec != last {
+					last = positionSec
+					stall.Moved()
+				}
 				sink(Progress{PositionSec: positionSec})
 			})
 		}()
@@ -682,10 +702,17 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	// The process has been waited for, so the watchdog has nothing left to sample; stopping
 	// it here means no sampler outlives the call.
 	abort := dog.stop()
+	stalled := stall.Stop()
 	// The encoder has exited, so its end of the progress pipe is closed and the drain
 	// has finished (or is about to); waiting for it keeps the reader from outliving the
-	// call and reporting progress for a job that is already terminal.
-	<-drained
+	// call and reporting progress for a job that is already terminal. Closing the pipe ends
+	// the drain where a process the encoder left behind still holds the other end.
+	select {
+	case <-drained:
+	case <-time.After(procwatch.PipeDelay):
+		_ = pr.Close()
+		<-drained
+	}
 	if pr != nil {
 		_ = pr.Close()
 	}
@@ -693,6 +720,9 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	// asked to stop: what it wrote is a truncated file, and verification never sees it.
 	if abort != nil {
 		return fmt.Errorf("ffmpeg encode: %w: %s", abort, truncate(outb.String(), 500))
+	}
+	if stalled != nil {
+		return fmt.Errorf("ffmpeg encode: %w: %s", stalled, truncate(outb.String(), 500))
 	}
 	if err != nil {
 		return fmt.Errorf("ffmpeg encode: %w: %s", err, truncate(outb.String(), 500))

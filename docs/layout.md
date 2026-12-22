@@ -46,6 +46,8 @@ Where each part of the repository lives and what it owns.
 - `internal/diskfree` - free space on a path's filesystem, the one answer the startup floor and the per-job space check share.
 - `internal/cpuquota`, `internal/memlimit` - the cgroup CPU quota and memory limit this process really has: they size
   the libvmaf and libx265 threads and set the resident memory at which an encode is aborted.
+- `internal/procwatch` - ends a child process in which nothing has moved for the limit, and bounds how long what it
+  leaves behind can hold its caller.
 - `internal/schedule` - host-fair run windows.
 - `internal/server` - the HTTP surface, with the webhook intake and the node lease routes. It serves the web UI
   at `/` to a request for HTML; the UI shows and drives only what the JSON API offers, which remains the full
