@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -300,35 +301,59 @@ func TestUndo_TheRetainedOriginalIsTheSourceInodeDuringTheSwap(t *testing.T) {
 func TestUndo_SkipsTheFileWhenTheOriginalCannotBeRetained(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 
-	block := map[string]func(t *testing.T, dir, src string){
-		"the retention area cannot be created": func(t *testing.T, dir, src string) {
-			// A regular file where the retention directory must go: MkdirAll fails.
-			if err := os.WriteFile(filepath.Join(dir, UndoDirName), []byte("not a directory"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+	block := map[string]func(dir, src string) error{
+		// A regular file where the retention directory must go: MkdirAll fails.
+		"the retention area cannot be created": func(dir, src string) error {
+			return os.WriteFile(filepath.Join(dir, UndoDirName), []byte("not a directory"), 0o644)
 		},
-		"the retained name is occupied by different data": func(t *testing.T, dir, src string) {
+		"the retained name is occupied by different data": func(dir, src string) error {
 			want := retainedPathFor(src, probe.Fingerprint(src))
-			if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(want, []byte("somebody else's bytes"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			return errors.Join(os.MkdirAll(filepath.Dir(want), 0o755),
+				os.WriteFile(want, []byte("somebody else's bytes"), 0o644))
 		},
 	}
 
-	for name, blockIt := range block {
+	// Each is met at both moments: there from the start it is found before the encode, and there
+	// only since the encode it is found by the retention itself, with an encode to clean up.
+	type arm struct {
+		name   string
+		during bool
+	}
+	var arms []arm
+	for name := range block {
+		arms = append(arms, arm{name, false}, arm{name, true})
+	}
+	for _, a := range arms {
+		name, blockIt := a.name, block[a.name]
+		if a.during {
+			name += ", since the encode"
+		}
 		t.Run(name, func(t *testing.T) {
 			d := t.TempDir()
 			src := filepath.Join(d, "movie.mkv")
 			mkH264(t, ffmpeg, src, "8M")
 			before := sha256f(t, src)
-			blockIt(t, d, src)
+			if !a.during {
+				if err := blockIt(d, src); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var encodes atomic.Int64
+			enc := EncoderFunc(func(ctx context.Context, in, out string, props *probe.VideoProps) error {
+				encodes.Add(1)
+				err := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: undoCfg(d, 24), Probe: probe.New(ffmpeg, ffprobe)}.Encode(ctx, in, out, props)
+				if a.during {
+					err = errors.Join(err, blockIt(d, src))
+				}
+				return err
+			})
 
-			eng, ts := undoEngine(t, ffmpeg, ffprobe, d, 24, nil)
+			eng, ts := undoEngine(t, ffmpeg, ffprobe, d, 24, enc)
 			if err := eng.RunOneshot(context.Background()); err != nil {
 				t.Fatalf("RunOneshot: %v", err)
+			}
+			if got := encodes.Load(); (got == 1) != a.during || got > 1 {
+				t.Errorf("the file was encoded %d time(s); blocked during the encode: %v", got, a.during)
 			}
 
 			// No rename ran: the source is byte-for-byte what it was, and it is still
