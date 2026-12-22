@@ -41,6 +41,22 @@ lives at the command line where the operator already is.
 the same data, not by a copy. One inode, two names, no additional bytes - which is the
 only design a tool whose purpose is reclaiming disk could honestly offer.
 
+holdfast tells its link from another file by the inode number. Some SMB and FUSE mounts give two
+names of one file different numbers. holdfast tests that once on each file system, with a small file
+and a link to it beside the first source, before anything is encoded. Where the numbers differ it
+swaps nothing there while the window is on (`undo-retention-failed`), and one warning says so. Mount
+it so that hard links share a number (for SMB, the `serverino` option) and restart holdfast, or turn
+the window off.
+
+Linux lets a process link a file only if it owns the file or may write to it
+(`fs.protected_hardlinks`, on in most distributions). A film that belongs to another user, and that
+holdfast can read but not write, is skipped before it is encoded (`undo-retention-failed`), with one
+warning for each owner. Run holdfast as that user, give it write access to the files, or turn the
+window off.
+
+Storage without hard links, such as exFAT, needs `undo_window_hours: 0`. holdfast does not check for
+that: with the window on, each film there is encoded on every scan and never swapped.
+
 **But the space a swap reclaimed does not come back until the window closes.** That is
 the real cost of the setting, and it is worth doing the arithmetic before choosing a
 number: a first pass over a library holds **every original it replaced** for
@@ -143,17 +159,27 @@ earlier original back after its replacement was itself replaced, copy it by hand
 log names: `holdfast restore` refuses to overwrite the newer file.
 
 This is checked before the job starts, again before its encode, and once more just before the
-swap. A ledger that cannot answer means no swap. The one record that does not hold a file back is
+swap. The last two also find a record that knows the file by another name, through a link to its
+folder or in another case on storage that ignores case. That record always holds the file back. A ledger that cannot answer means no swap. The one record that does not hold a file back is
 one an interrupted run left for that very file, still linked to it: the swap finishes and brings
 the record up to date. With the window off that file waits as well, since no new record would be
 written.
 
+A record can also know the folder by a link that has been removed since. Where that record is of the
+very file at hand, by the name of its retained original, nobody can tell whether the two share one
+link. So a leftover link is kept and the file is not swapped, with the window on or off. This ends on the first scan after the record's window closes. A
+record under no configured library root has no such end: the file waits, and counts towards `--limit`
+on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
+
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
-(`applied-despite-error`) gets its record like any other. Four things still leave an original in
+(`applied-despite-error`) gets its record like any other. Five things still leave an original in
 `.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
+- a run that is killed between taking its link and the swap, where another program then replaces the
+  file before holdfast looks at it again. No log line names that link, since the run that took it is
+  gone. While the file stays as it was, the next run uses the link again;
 - a ledger that cannot be written. The log line `swapped, but could not record the retained
   original` names the file;
 - a swap nobody can vouch for (`indeterminate`). A record would release the original when its

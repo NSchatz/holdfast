@@ -300,7 +300,8 @@ server_addr: 0.0.0.0:8080   # compose publishes it on 127.0.0.1 only
 
 See **[docs/docker.md](docs/docker.md)** for volumes, permissions, timezone, GPU passthrough and the
 security posture - and **[docs/migration.md](docs/migration.md)** if you are coming from Tdarr or from the
-Bash transcoder.
+Bash transcoder. **Before you change to a newer image, copy the ledger**: an older build cannot open
+one a newer build has started on. **[docs/upgrading.md](docs/upgrading.md)** has the steps, and the way back.
 
 **From source:**
 
@@ -348,7 +349,9 @@ without encoding anything - a record of what THAT RUN decided, written into the 
 is a read that walks the configured coverage set, runs every skip guard and reports what a run would
 do - **claiming nothing and writing nothing**, not a job row, not a ledger row, not a byte anywhere. So
 `dry_run is a full daemon pass` and `plan is a read`: neither is an alias for the other, and a caller
-invoking one never gets the other's observable effect.
+invoking one never gets the other's observable effect. `plan` does not read which paths you withheld
+or which files the ledger has already settled, so it can count a file that a run, and a dry run, leave
+alone.
 
 ```
 holdfast plan --config config.yaml            # eligible files, eligible bytes, and which guard skipped the rest
@@ -448,7 +451,8 @@ load, from the CPU quota the process really has: `max(1, floor(quota / cores_per
 from the same quota, and the perceptual gate's threads are divided across the gates that may score
 at once ([docs/design/quality-gate.md](docs/design/quality-gate.md#gate-threading)). An encode
 that grows toward the container's memory limit fails fast instead of sitting at the limit
-([docs/encode-memory.md](docs/encode-memory.md)). How these meet a container's `cpus:` limit:
+([docs/encode-memory.md](docs/encode-memory.md)), and one whose ffmpeg has done nothing at all for 30
+minutes is ended and its job fails ([docs/encode-stall.md](docs/encode-stall.md)). How these meet a container's `cpus:` limit:
 **[docs/docker.md](docs/docker.md#workers-cpus-and-max-load)**.
 
 `serve` scans once at start and on demand; `scan_interval_sec` (default `0`) adds a rescan every

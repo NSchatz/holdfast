@@ -964,6 +964,12 @@ type Store interface {
 	// counts what it changed rather than what it asked for.
 	Reopen(ctx context.Context, path, fingerprint string, clearFailures bool) (bool, error)
 
+	// RefusesClaim reports whether Claim, with the same arguments, would refuse because of the row
+	// at path+fingerprint. It is a read. It is for a file that has a row under another name of
+	// its folder: that row holds the file as if it were claimed under that name.
+	RefusesClaim(ctx context.Context, path, fingerprint string, maxFailures int,
+		current DecisionInputs, supersede ...string) (bool, error)
+
 	// TerminalHolds reports which fingerprints recorded AT THIS PATH would turn a Claim
 	// away because their row is terminal and its recorded decision inputs still match what
 	// current resolves for the path. It is the read-only half of the question Claim answers, taken with the
@@ -1310,6 +1316,11 @@ type Store interface {
 	// path is eligible again on the next scan, exactly as it was before it was withheld:
 	// the engine's guard clears its own stale row when the withholding is gone.
 	UnexcludePath(ctx context.Context, path string) (bool, error)
+
+	// HeldPaths returns every path the ledger holds a file by until somebody acts, whatever the
+	// configuration says: withheld, restored, parked at maxFailures, or parked by a swap nobody can
+	// vouch for. It reads the whole ledger, so it is for once per pass.
+	HeldPaths(ctx context.Context, maxFailures int) ([]string, error)
 
 	// ExcludedPaths returns every withholding in force, oldest first. It is what the
 	// operator's own surface renders: a withholding nobody can see is a file that silently

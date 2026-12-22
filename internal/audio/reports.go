@@ -4,6 +4,9 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
+
+	"github.com/NSchatz/holdfast/internal/procwatch"
 )
 
 // Reports are the channels an encode's second-pass loudness reports come back on: one pipe
@@ -64,11 +67,19 @@ func (rep *Reports) Started() {
 }
 
 // Collect waits for every channel to close - the child has exited - and returns what came
-// back on each, by k.
+// back on each, by k. A channel a process the child left behind still holds open is closed
+// after procwatch.PipeDelay, with what had arrived.
 func (rep *Reports) Collect() [][]byte {
 	if rep == nil {
 		return nil
 	}
+	open := rep.r
+	closed := time.AfterFunc(procwatch.PipeDelay, func() {
+		for _, r := range open {
+			_ = r.Close()
+		}
+	})
+	defer closed.Stop()
 	rep.wg.Wait()
 	return rep.got
 }

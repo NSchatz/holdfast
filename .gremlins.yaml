@@ -212,10 +212,48 @@ holdfast-slices:
       - TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal
       - TestUndoTwoNames_ALinkRecordedUnderTheOtherNameIsNoLeftover
       - TestUndoTwoNames_ACopysRecordIsNotThisLinks
-      - TestUndoTwoNames_CaseAloneIsOneLinkOnlyForOneFile
+      - TestUndoTwoNames_TwoJobsTakeTurns
+      - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
+      - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
+      - TestTwoNames_AWithheldFilmIsWithheldUnderBoth
+      - TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther
+      - TestTwoNames_AParkedFailureIsParkedUnderBoth
+      - TestTwoNames_WhereTheOtherNameSaysNothing
+      - TestTwoNames_AThirdNameCountsToo
+      - TestTwoNames_TheOtherNamesRowIsReadAsItsOwnWouldBe
+      - TestTwoNames_ANameThatCannotBeLookedAtStillHolds
+      - TestTwoNames_AMountThatTookItsMountpointWithItIsAway
+      - TestTwoNames_RequeueReopensEveryName
+      - TestTwoNames_AStartWhileANameIsAwayForgetsNothing
+      - TestTwoNames_ADryRunLeavesTheFilmOfANameThatIsAway
+      - TestTwoNames_ADeletedFolderHoldsNoFilmOfTheSameName
+      - TestTwoNames_AHeldCopyIsNotAName
+      - TestTwoNames_TheHeldPathsAreReadOncePerPass
+      - TestTwoNames_ADeclinedMountIsRemembered
+      - TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile
+      - TestTwoNames_RequeueNamesARowItCannotPlace
+      - TestTwoNames_TooManyNamesAreSaidOnce
+      - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
+      - TestLinkRule_WhoMayLinkAFile
+      - TestLinkRule_AgreesWithTheKernel
+      - TestLinkRule_AFilmThatCannotBeLinkedCostsNoEncode
+      - TestLinkTest_ASweepRemovesWhatAKilledRunLeft
+      - TestLinkTest_AFailedLookIsNoAnswer
+      - TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths
+      - TestUndoTwoNames_NoContainerIsChangedWithoutTheLink
+      - TestUndoTwoNames_NothingIsSwappedWhileTheRecordsCannotBeListed
+      - TestUndoTwoNames_AnUnlistedLedgerStillDropsTheJobsOwnRecord
+      - TestUndoTwoNames_ANameThatComesBackFindsItsOriginal
+      - TestUndoTwoNames_ARecordInAFolderThatCannotBeReadIsDoubt
+      - TestUndoTwoNames_LinksThatShowTwoFilesCostNoEncode
+      - TestUndoTwoNames_AWorkingPathIsHeldThoughItsFolderChanged
+      - TestUndoTwoNames_OneFoldingForKeysAndNames
+      - TestUndoTwoNames_APlanAndADryRunAskOnceAndSayWhatARunWould
       - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
       - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
       - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
+      - TestUndoLeftover_AnAreaThatIsALinkIsNotTidiedAway
+      - TestUndoTwoNames_DoubtAboutAnEarlierBuildsLinkCostsNoEncode
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
