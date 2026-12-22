@@ -128,6 +128,7 @@ holdfast-slices:
       - TestPlayability_TheListingIsReadOnce
       - TestOutputListing_PlayabilityReadsItOnlyWhereAGateAsks
       - TestOutputListing_AnswersOnlyForTheFileItListed
+      - TestOutputListing_AnswersNotForAFileChangedWhileItWasListed
       - TestOutputListing_AFailedListingPassesNeitherGate
       - TestRemuxOnly_RejectsAnOutputWhoseVideoIsNotIdentical
       - TestRemuxOnly_HoldsTheOutputToEveryStructuralGate

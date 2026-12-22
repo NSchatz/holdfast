@@ -75,8 +75,10 @@ func (p *Prober) VideoTimestampsShared(ctx context.Context, f string, listing, m
 	return p.listVideo(ctx, "file:"+f, listing, messages)
 }
 
-// listingWaitDelay bounds how long a killed ffprobe's pipes may stay open (exec.Cmd.WaitDelay),
-// so a child it left behind cannot hold a cancelled listing.
+// listingWaitDelay bounds how long a killed ffprobe's error pipe may stay open
+// (exec.Cmd.WaitDelay), so a child it left behind cannot hold a cancelled listing. The listing's
+// own pipe is not covered by it - os/exec closes that one early only while it is copying another -
+// so listVideo closes it itself when ctx ends.
 const listingWaitDelay = 2 * time.Second
 
 // listVideo runs the one packet listing. listing and messages may be nil.
@@ -94,7 +96,12 @@ func (p *Prober) listVideo(ctx context.Context, input string, listing, messages 
 	if err := cmd.Start(); err != nil {
 		return unanswered(err)
 	}
-	ts, readErr, parseErr := readListing(stdout, listing)
+	defer context.AfterFunc(ctx, func() { _ = stdout.Close() })()
+	var pipe io.Reader = stdout
+	if p.listingPipe != nil {
+		pipe = p.listingPipe(stdout)
+	}
+	ts, readErr, parseErr := readListing(pipe, listing)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil || waitErr != nil {
 		// The second reader's own classification asks ctx itself; waitErr alone is how ffprobe

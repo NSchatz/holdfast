@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/playability"
@@ -168,6 +169,32 @@ func TestOutputListing_AnswersOnlyForTheFileItListed(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"another time, its inode and size kept": func(t *testing.T, out string) {
+			fi, err := os.Stat(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(out, fi.ModTime(), fi.ModTime().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another size, its inode and time kept": func(t *testing.T, out string) {
+			fi, err := os.Stat(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// An empty Matroska Void element after the last: the same packets in a longer file.
+			if err := os.WriteFile(out, append(b, 0xEC, 0x80), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(out, fi.ModTime(), fi.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := keepCopy(t, short)
@@ -219,6 +246,28 @@ func TestOutputListing_AnswersOnlyForTheFileItListed(t *testing.T) {
 	}
 	if s, err := l.stream(ctx); err != nil || len(s.Packets) != 10 {
 		t.Errorf("a reading not taken at first: %v", err)
+	}
+}
+
+// TestOutputListing_AnswersNotForAFileChangedWhileItWasListed: a file rewritten after its packets
+// were read and before its ffprobe exited is not the file the listing describes, so the next
+// gate to ask lists it again.
+func TestOutputListing_AnswersNotForAFileChangedWhileItWasListed(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	d := t.TempDir()
+	out, long := filepath.Join(d, "out.mkv"), filepath.Join(d, "long.mkv")
+	listedClip(t, ffmpeg, out, "1")
+	listedClip(t, ffmpeg, long, "2")
+	fake := filepath.Join(d, "ffprobe")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n'"+ffprobe+"' \"$@\" || exit 1\ncat '"+long+"' > '"+out+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := buildEngine(t, ffmpeg, fake, d, nil, nil).outputListing(out, true)
+	if ts, err := l.timestamps(context.Background()); err != nil || len(ts.Packets) != 10 {
+		t.Fatalf("the first listing: %d packets, %v, want the 10 there when it was read", len(ts.Packets), err)
+	}
+	if s, err := l.stream(context.Background()); err != nil || len(s.Packets) != 20 {
+		t.Errorf("the next reading: %v, want the 20 packets now there", err)
 	}
 }
 

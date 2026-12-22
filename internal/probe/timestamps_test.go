@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseTimestamps(t *testing.T) {
@@ -363,6 +364,73 @@ func TestVideoTimestampsShared_ASecondReaderIsToldHowTheRunEnded(t *testing.T) {
 			}
 			if (ran != nil) != tc.ran || (err == nil) != tc.ok || (len(ts.Packets) == 1) != tc.ok {
 				t.Errorf("ran %v, err %v, %d packets; want ran set %v, answered %v", ran, err, len(ts.Packets), tc.ran, tc.ok)
+			}
+		})
+	}
+}
+
+// loseOneRead fails the second read of r and reads on as if nothing had happened.
+type loseOneRead struct {
+	r     io.Reader
+	reads int
+}
+
+func (l *loseOneRead) Read(p []byte) (int, error) {
+	if l.reads++; l.reads == 2 {
+		return 0, os.ErrDeadlineExceeded
+	}
+	return l.r.Read(p)
+}
+
+// TestVideoTimestampsShared_ALostReadReachesBothReaders: an ffprobe that exited 0 but whose
+// listing could not be read to its end is no complete listing for either reader.
+func TestVideoTimestampsShared_ALostReadReachesBothReaders(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "ffprobe")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'stream|time_base=1/1000\\npacket|pts=0|dts=0|flags=K__\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := New("", fake)
+	var out strings.Builder
+	if ts, ran, err := p.VideoTimestampsShared(context.Background(), "/a.mkv", &out, nil); ran != nil || err != nil || len(ts.Packets) != 1 {
+		t.Fatalf("the listing read whole: %+v, %v, %v", ts, ran, err)
+	}
+	p.listingPipe = func(r io.Reader) io.Reader { return &loseOneRead{r: r} }
+	ts, ran, err := p.VideoTimestampsShared(context.Background(), "/a.mkv", &out, nil)
+	if !errors.Is(ran, os.ErrDeadlineExceeded) {
+		t.Errorf("the second reader is told %v, want the lost read", ran)
+	}
+	if !errors.Is(err, ErrTimestampsUnanswered) || len(ts.Packets) != 0 {
+		t.Errorf("the timing check's reader = %+v, %v, want unanswered", ts, err)
+	}
+}
+
+// TestVideoTimestamps_ALeftoverChildDoesNotHoldACancelledListing: an ffprobe that left a child
+// holding its output is not waited on for as long as the child lives once the run is cancelled,
+// whether or not anything reads its errors.
+func TestVideoTimestamps_ALeftoverChildDoesNotHoldACancelledListing(t *testing.T) {
+	for _, tc := range []struct {
+		name, child string
+		messages    io.Writer
+	}{
+		{"nothing reads its errors", "sleep 20 &", nil},
+		{"the child holds the listing alone", "sleep 20 2>/dev/null &", io.Discard},
+		{"the child holds both", "sleep 20 &", io.Discard},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := filepath.Join(t.TempDir(), "ffprobe")
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+tc.child+"\necho 'stream|time_base=1/1000'\nwait\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			began := time.Now()
+			_, ran, err := New("", fake).VideoTimestampsShared(ctx, "/a.mkv", nil, tc.messages)
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("the cancelled listing took %v", took)
+			}
+			if ran == nil || !errors.Is(err, ErrTimestampsUnanswered) {
+				t.Errorf("ran %v, err %v, want unanswered", ran, err)
 			}
 		})
 	}
