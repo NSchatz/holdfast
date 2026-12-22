@@ -101,6 +101,7 @@ func prepareStorageFixture(t *testing.T, n int, configure ...func(*storageFixtur
 		IsMediaFile:  func(string) bool { return false },
 		Excluded:     f.eng.Cfg.DirectoryExcluded(),
 		Platform:     f,
+		Fresh:        func() startup.Platform { return f },
 	})
 	if !f.walk.Start {
 		t.Fatalf("the startup check refused the fixture: %+v", f.walk.Causes)
@@ -178,6 +179,16 @@ func (f *storageFixture) MountPoint(path string) (bool, error) {
 		return false, err
 	}
 	return f.mounted[path], f.table
+}
+
+func (f *storageFixture) Mounts() (map[string]string, error) {
+	out := map[string]string{}
+	for point, mounted := range f.mounted {
+		if mounted {
+			out[point] = "ext4"
+		}
+	}
+	return out, f.table
 }
 
 func fileIn(dir string, i int) string { return filepath.Join(dir, "f"+strconv.Itoa(i)+".dat") }

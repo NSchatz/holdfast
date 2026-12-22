@@ -77,6 +77,14 @@ type Platform interface {
 	// consult the mount table and reports ErrMountInfoUnavailable when that cannot be read.
 	MountPoint(path string) (bool, error)
 
+	// Mounts is the mount table: what is mounted where, by resolved path, and as which type.
+	// Reading it touches no mount, so it answers for one that has stopped answering.
+	Mounts() (map[string]string, error)
+
+	// Readlink returns where a link leads, one step and unresolved, and "" for what is no
+	// link. It looks at the storage that holds path and not at what the link leads to.
+	Readlink(path string) (string, error)
+
 	// FreeBytes and ProbeWritable are the SCRATCH DIRECTORY's two questions, asked of no
 	// other path: how much room its filesystem has, and whether this process can create
 	// and remove a file in it. ProbeWritable is the ONE method here that writes anything.

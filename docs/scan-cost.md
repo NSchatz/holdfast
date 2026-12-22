@@ -133,6 +133,22 @@ statements: `TestScan_IssuesNoStoreWriteForATerminalFile` and
 `TestScan_ReadsFileAttributesOncePerFile` COUNT the writes and the reads rather than timing
 them, because on a warm page cache elapsed time cannot tell one read from three.
 
+### Walking the library again on each pass
+
+Every pass but the first also [looks for folders made since the last](filesystem.md#folders-made-after-the-start).
+It shares its listing of each folder with the sweep and the scan, so what it adds is one open and
+two attribute reads per folder. Listing 20,000 folders with 175,000 files, medians on a GitHub
+runner's local disk, no per-file work included:
+
+| | before | with the walk |
+|---|---|---|
+| directory entries cached | 0.55 s | 0.65 s |
+| caches dropped before each pass | 4.1 s | 4.4 s |
+
+The pass that finds 10,000 new folders takes 4.0 s, because each is checked as the start checks
+it, and the pass after that 1.0 s for all 30,000. On network storage each folder costs round
+trips instead; that was not measured.
+
 ## Running it again
 
 The benchmark is deliberately NOT part of `make check` - the `test` target runs no `-bench`

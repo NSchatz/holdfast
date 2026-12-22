@@ -30,7 +30,11 @@ func (unsupported) Inspect(string) (Info, error) { return Info{}, errUnsupported
 func (unsupported) ReadDir(string) (Info, []Entry, error) {
 	return Info{}, nil, errUnsupportedPlatform
 }
-func (unsupported) Resolve(string) (string, error)   { return "", errUnsupportedPlatform }
+func (unsupported) Resolve(string) (string, error) { return "", errUnsupportedPlatform }
+func (unsupported) Mounts() (map[string]string, error) {
+	return nil, ErrMountInfoUnavailable
+}
+func (unsupported) Readlink(string) (string, error)  { return "", errUnsupportedPlatform }
 func (unsupported) FreeBytes(string) (uint64, error) { return 0, errUnsupportedPlatform }
 func (unsupported) ProbeWritable(string) error       { return errUnsupportedPlatform }
 

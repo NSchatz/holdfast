@@ -18,6 +18,16 @@ type Refusal struct {
 	Declaration string
 	// Next is what an operator does about it.
 	Next string
+	// OtherStorage is whether what refused it is a mount: another storage than was recorded of
+	// Path, or one no declaration covers.
+	OtherStorage bool
+	// Links is set where links are what could not be followed, any number of them. Path is then
+	// the mount they lead into and not a folder of the library.
+	Links bool
+	// SinceStart is set where the start cannot have reported it, although it did not read Path.
+	SinceStart bool
+	// gone is whether nothing is at Path at all.
+	gone bool
 }
 
 func (r *Refusal) Error() string { return r.Path + ": " + r.Detail }
@@ -41,9 +51,14 @@ const nextRestart = "put the storage back as it was; if the change is meant, res
 // Every call looks at the host afresh (Check.Fresh): a Platform caches the mount table, and
 // one kept from the start could never see a later mount.
 func (s *Storage) Admit(dir string) (Info, *Refusal) {
-	dir = cleanPath(dir)
+	_, live, refused := s.admit(cleanPath(dir))
+	return live, refused
+}
+
+// admit is Admit, with the check it made: what that classified on the way is what it accepted.
+func (s *Storage) admit(dir string) (*checkRun, Info, *Refusal) {
 	if s.check.Fresh == nil {
-		return Info{}, &Refusal{Path: dir, Detail: "this check was given no way to look at the host again",
+		return nil, Info{}, &Refusal{Path: dir, Detail: "this check was given no way to look at the host again",
 			Next: "report this: it is a defect in holdfast, and nothing is acted on until it is fixed"}
 	}
 	c := s.check
@@ -54,17 +69,17 @@ func (s *Storage) Admit(dir string) (Info, *Refusal) {
 	at, parent := dir, Info{}
 	for {
 		if was, covered := s.covered[at]; covered {
-			if live, err := r.c.Platform.Inspect(at); err == nil && live == was {
+			if live, err := r.c.Platform.Inspect(at); err == nil && live == was && s.readUnder(r, at, live.Region) {
 				parent = live
 				break
 			}
 		}
 		if r.isConfiguredRoot(at) {
-			return Info{}, s.refuseRoot(r, at)
+			return r, Info{}, s.refuseRoot(r, at)
 		}
 		up := filepath.Dir(at)
 		if up == at {
-			return Info{}, &Refusal{Path: dir, Detail: "it is beneath no configured library root",
+			return r, Info{}, &Refusal{Path: dir, Detail: "it is beneath no configured library root",
 				Next: "add the library root that holds it to library_roots"}
 		}
 		below = append(below, at)
@@ -73,11 +88,11 @@ func (s *Storage) Admit(dir string) (Info, *Refusal) {
 	for i := len(below) - 1; i >= 0; i-- {
 		live, refused := s.admitChild(r, below[i], parent)
 		if refused != nil {
-			return Info{}, refused
+			return r, Info{}, refused
 		}
 		parent = live
 	}
-	return parent, nil
+	return r, parent, nil
 }
 
 // refuseRoot is the refusal for a library root that is not what the walk listed. There is
@@ -89,7 +104,7 @@ func (s *Storage) refuseRoot(r *checkRun, root string) *Refusal {
 		return uninspectable(root, err)
 	}
 	was, covered := s.covered[root]
-	if !covered {
+	if !covered || live == was && !s.readUnder(r, root, live.Region) {
 		// A root the start declined is one another path already led to, and a restart would
 		// decline it again. The remedy is the path the walk went by.
 		if prev, entered := s.entered[live.Region]; entered && stillExposes(r, prev.path, live.Region) {
@@ -107,7 +122,7 @@ func (s *Storage) refuseRoot(r *checkRun, root string) *Refusal {
 	if refused := s.undeclared(r); refused != nil {
 		return refused
 	}
-	return changed(root, was, live)
+	return changed(root, was)
 }
 
 // admitChild applies the walk's checks to one directory whose parent was just admitted.
@@ -130,8 +145,8 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 	// may be gone since. It is one directory with one real path, which the start checked, so it
 	// is admitted. A bind mount of it is not: that is a second real path to the same files, and
 	// the region rule in meet declines it.
-	was, covered := s.recorded(child, target)
-	if covered && live == was && child == target && !r.excluded(child) {
+	was, name, covered := s.recorded(child, target)
+	if covered && live == was && child == target && !r.excluded(child) && s.readUnder(r, name, live.Region) {
 		return live, nil
 	}
 
@@ -159,31 +174,40 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 	// plain new folder. One on other storage, one that is a mount point now, and one that was
 	// a mount point then - so this may be the bare directory beneath it - are not.
 	if covered && (live.DevID != was.DevID || r.isMountPoint(child, live, parent)) || s.wasMount(target) {
-		return live, changed(child, was, live)
+		return live, changed(child, was)
 	}
 	return live, nil
 }
 
 // recorded returns what the walk recorded of a directory, under the name asked about, under
-// its resolved path, or under the name of a link the walk reached it through.
-func (s *Storage) recorded(child, target string) (Info, bool) {
+// its resolved path, or under the name of a link the walk reached it through, and that name.
+func (s *Storage) recorded(child, target string) (was Info, name string, covered bool) {
 	for _, name := range []string{child, target} {
 		if was, ok := s.covered[name]; ok {
-			return was, true
+			return was, name, true
 		}
 	}
 	for at, below := target, ""; ; {
 		if link, ok := s.linked[at]; ok {
-			if was, ok := s.covered[filepath.Join(link, below)]; ok {
-				return was, true
+			name := filepath.Join(link, below)
+			if was, ok := s.covered[name]; ok {
+				return was, name, true
 			}
 		}
 		up := filepath.Dir(at)
 		if up == at {
-			return Info{}, false
+			return Info{}, "", false
 		}
 		at, below = up, filepath.Join(filepath.Base(at), below)
 	}
+}
+
+// readUnder reports whether the storage reg names is read under name, a covered path that leads
+// to it. It is not where a later walk found the folder moved, took it under its new path, and
+// that path still leads to it: one folder is read under one path.
+func (s *Storage) readUnder(r *checkRun, name string, reg Region) bool {
+	by := s.entered[reg].path
+	return by == name || !stillExposes(r, by, reg)
 }
 
 // stillExposes reports whether the path the walk entered a region by still leads to it. A
@@ -210,22 +234,23 @@ func (s *Storage) undeclared(r *checkRun) *Refusal {
 	}
 	return &Refusal{Path: c.Path,
 		Detail:      "it is on storage classified " + c.Detail + ", and no " + ConfigKey + " entry covers it",
-		Declaration: c.Declaration,
-		Next:        "unmount it, or add the declaration to " + ConfigKey + " and restart holdfast"}
+		Declaration: c.Declaration, OtherStorage: true,
+		Next: "unmount it, or add the declaration to " + ConfigKey + " and restart holdfast"}
 }
 
 // wasMount reports whether a filesystem was mounted at this resolved path at the start.
 func (s *Storage) wasMount(target string) bool { return s.mounts[target] }
 
-func changed(path string, was, live Info) *Refusal {
+// changed names what was there and not what is there now: a mount gets another device number each
+// time it is mounted, which would make one refusal a new one every time.
+func changed(path string, was Info) *Refusal {
 	then := "a mount point"
 	if was != (Info{}) {
 		then = was.describe()
 	}
-	return &Refusal{Path: path,
-		Detail: fmt.Sprintf("it is no longer the storage the startup check accepted (it was %s, and is %s)",
-			then, live.describe()),
-		Next: nextRestart}
+	return &Refusal{Path: path, OtherStorage: true,
+		Detail: fmt.Sprintf("it is no longer the storage the startup check accepted (it was %s)", then),
+		Next:   nextRestart}
 }
 
 func (i Info) describe() string {
@@ -238,5 +263,6 @@ func uninspectable(path string, err error) *Refusal {
 		return &Refusal{Path: path, Detail: c.Detail, Next: c.Remedy}
 	}
 	return &Refusal{Path: path, Detail: fmt.Sprintf("it could not be inspected: %v", err),
-		Next: "repair the storage; the file is checked again when it is next offered"}
+		Next: "repair the storage; the file is checked again when it is next offered",
+		gone: errors.Is(err, fs.ErrNotExist)}
 }

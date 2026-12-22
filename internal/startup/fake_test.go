@@ -351,6 +351,31 @@ func (f *fakeFS) MountPoint(p string) (bool, error) {
 // FreeBytes answers from the injected table, defaulting to a figure that clears
 // any floor a test sets. A default of zero would make every scratch check refuse
 // for want of space, which would mask the check under test in every other case.
+func (f *fakeFS) Mounts() (map[string]string, error) {
+	if f.noTable {
+		return nil, ErrMountInfoUnavailable
+	}
+	out := map[string]string{}
+	for point := range f.table {
+		canon, _ := f.resolveBinds(point)
+		for cur := canon; ; cur = filepath.Dir(cur) {
+			if n := f.nodes[cur]; n != nil && n.typ != "" || cur == "/" {
+				out[point] = f.nodes[cur].typ
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeFS) Readlink(p string) (string, error) {
+	n, _, ok := f.lookup(cleanPath(p))
+	if !ok {
+		return "", &fs.PathError{Op: "readlink", Path: p, Err: fs.ErrNotExist}
+	}
+	return n.link, nil
+}
+
 func (f *fakeFS) FreeBytes(p string) (uint64, error) {
 	if err, bad := f.freeErr[cleanPath(p)]; bad {
 		return 0, err

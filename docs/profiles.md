@@ -995,7 +995,7 @@ held, and that the interval scan covers the rest.
 
 The directories registered are exactly the ones the startup walk traversed successfully - a
 subtree that walk declined is one the watch touches in no way at all - and a directory
-created later is found by the scan rather than by the watch.
+created later is found by the next scan rather than by the watch.
 
 ### What it does not change
 

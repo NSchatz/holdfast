@@ -60,14 +60,17 @@ var errStorageMoved = errors.New("it changed while it was being looked at")
 
 // storagePoint is a library root, a mount beneath one, or where a mount appeared later.
 type storagePoint struct {
-	// was is the directory at the start: its device, filesystem and inode. The zero value,
-	// which is a mount that appeared later, matches nothing.
+	// was is the directory at the start, or as a later walk accepted it: its device, filesystem
+	// and inode. The zero value, which is a mount that appeared later, matches nothing.
 	was startup.Info
 	// hadEntries is whether it has ever listed anything as was, which is what makes an empty
 	// listing now a change.
 	hadEntries bool
 	// changed is whether other storage has been seen here that a missing file may have been on.
 	changed bool
+	// only is, for a mount that appeared later, the one storage seen there: nothing else was
+	// there that a missing file may have been on, so a walk may still accept it (accepted).
+	only startup.Info
 }
 
 // storageGuard is what one engine knows of its storage. No lock is held across a filesystem
@@ -77,13 +80,14 @@ type storageGuard struct {
 	exts     []string         // the video extensions, for a source whose name begins with a dot
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
-	declined map[string]string // what the walk did not cover, and why
 
-	mu     sync.Mutex
-	points map[string]storagePoint // by cleaned path
-	away   map[string]string       // what has been reported, and why
-	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
-	empty  map[string]string       // folders reported as no evidence by emptyAbove, and why
+	mu       sync.Mutex
+	declined map[string]string       // what the startup walk did not cover, and why
+	points   map[string]storagePoint // by cleaned path
+	away     map[string]string       // what has been reported, and why
+	warned   map[string]bool         // what this pass has warned of
+	plain    map[string]startup.Info // folders made since the start, as they were found not to be mounts
+	empty    map[string]string       // folders reported as no evidence by emptyAbove, and why
 
 	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
 	// test cannot mount, so it substitutes one.
@@ -190,7 +194,7 @@ func (g *storageGuard) check(dir string) (at, why string) {
 	dir = filepath.Clean(dir)
 	var chain []string // the points at or above dir, nearest first
 	for d := dir; ; d = filepath.Dir(d) {
-		if why, ok := g.declined[d]; ok {
+		if why, ok := g.isDeclined(d); ok {
 			return d, why
 		}
 		if g.excluded(d) {
@@ -216,6 +220,7 @@ func (g *storageGuard) check(dir string) (at, why string) {
 	// The topmost is the mount itself, so one mount is one point and one report.
 	// One that could not be told is no evidence now, and nothing to remember.
 	nearest, _ := g.point(chain[0])
+	var mount startup.Info
 	unknownAt, unknown := "", ""
 	for d := dir; d != chain[0]; d = filepath.Dir(d) {
 		other := false
@@ -232,14 +237,49 @@ func (g *storageGuard) check(dir string) (at, why string) {
 		case err != nil:
 			unknownAt, unknown = d, storageUnidentified+err.Error()
 		case other:
-			at = d
+			at, mount = d, live
 		}
 	}
 	if at == "" {
 		return unknownAt, unknown
 	}
-	g.update(at, func(p *storagePoint) { p.changed = true })
+	g.update(at, func(p *storagePoint) {
+		if !p.changed {
+			p.only = mount
+		}
+		p.changed = true
+	})
 	return at, storageOther
+}
+
+// accepted makes a mount that a later walk accepted a point like the start's, so that a file
+// missing there is judged as on any other. It stays one that proves nothing where a missing file
+// may have been on something else: other storage was seen there, or a folder that it now hides.
+func (g *storageGuard) accepted(dir string, live startup.Info, hasEntries bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p, known := g.points[dir]; known && (p.was != (startup.Info{}) || p.only != live) {
+		return
+	}
+	for seen := range g.plain {
+		if seen == dir || strings.HasPrefix(seen, dir+string(filepath.Separator)) {
+			g.points[dir] = storagePoint{changed: true}
+			return
+		}
+	}
+	g.points[dir] = storagePoint{was: live, hadEntries: hasEntries}
+}
+
+// nowRead ends what the start said of directories that it read under another name, which is gone
+// since. One it could not look at stays declined: what was there is not known.
+func (g *storageGuard) nowRead(renamed []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, dir := range renamed {
+		if g.declined[dir] == storageUncovered {
+			delete(g.declined, dir)
+		}
+	}
 }
 
 // isOther reports whether dir, beneath a point that was above, is on a mount of its own. A
@@ -282,6 +322,9 @@ func (g *storageGuard) isOther(host startup.Platform, dir string, live, above st
 // checkPoint is check for one point.
 func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 	p, _ := g.point(dir)
+	if p.changed && p.was == (startup.Info{}) && p.only == (startup.Info{}) {
+		return storageOther // whatever is there now, and it may be a mount that no longer answers
+	}
 	live, empty, why := lookIn(host, dir)
 	switch {
 	case live == (startup.Info{}):
@@ -290,7 +333,12 @@ func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 		// A start that held nothing was a bare mountpoint, and this is what it was waiting for.
 		// Other storage that lists something is another library.
 		if !p.hadEntries || (why == "" && !empty) {
-			g.update(dir, func(p *storagePoint) { p.changed = true })
+			g.update(dir, func(p *storagePoint) {
+				p.changed = true
+				if live != p.only && !(why == "" && empty) {
+					p.only = startup.Info{}
+				}
+			})
 		}
 		return storageOther
 	case p.changed:
@@ -456,6 +504,10 @@ func (g *storageGuard) report(log *slog.Logger, at, why string) {
 			g.away = map[string]string{}
 		}
 		g.away[at] = why
+		if g.warned == nil {
+			g.warned = map[string]bool{}
+		}
+		g.warned[at] = why != storageUncovered && why != storageUnchecked
 	}
 	g.mu.Unlock()
 	switch {
@@ -472,10 +524,56 @@ func (g *storageGuard) report(log *slog.Logger, at, why string) {
 	}
 }
 
+// leftOutAtStart reports whether the startup walk itself did not cover dir, and said so.
+func (g *storageGuard) leftOutAtStart(dir string) bool {
+	why, _ := g.isDeclined(dir)
+	return why == storageUncovered
+}
+
+func (g *storageGuard) isDeclined(dir string) (why string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	why, ok = g.declined[dir]
+	return why, ok
+}
+
+// warnedThisPass reports whether the guard has warned of dir since the pass began.
+func (g *storageGuard) warnedThisPass(dir string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.warned[dir]
+}
+
+// otherSeen takes a walk's word that other storage is at dir than was recorded of it, for a
+// folder the pass will not list and sighted is not asked about. It is remembered without
+// looking again, because by now it can be gone. A root or a mount has a point, and its own
+// rule for what an outage looks like.
+func (g *storageGuard) otherSeen(log *slog.Logger, dir string) {
+	if _, ok := g.point(dir); !ok {
+		g.update(dir, func(p *storagePoint) { p.changed = true })
+	}
+	if at, why := g.check(dir); why != "" {
+		g.report(log, at, why)
+	}
+}
+
+// awaitsWalk reports whether the mount at dir appeared since the start and is still the only
+// storage seen there. The walk of this pass is about to accept it or to say why not, and until
+// then a row or a record that is held for it is reported where it is decided.
+func (g *storageGuard) awaitsWalk(dir string) bool {
+	p, _ := g.point(dir)
+	if p.only == (startup.Info{}) || p.was != (startup.Info{}) {
+		return false
+	}
+	live, err := g.platform().Inspect(dir)
+	return err == nil && live == p.only
+}
+
 // beginPass reports, once per change and not once per pass, each root and mount whose storage
 // went away or came back since the last pass.
 func (g *storageGuard) beginPass(log *slog.Logger) {
 	g.mu.Lock()
+	g.warned = nil
 	dirs := make([]string, 0, len(g.points))
 	for d := range g.points {
 		dirs = append(dirs, d)
@@ -489,6 +587,9 @@ func (g *storageGuard) beginPass(log *slog.Logger) {
 	slices.Sort(dirs)
 	for _, d := range dirs {
 		at, why := g.check(d)
+		if why == storageOther && at == d && g.awaitsWalk(d) {
+			continue
+		}
 		if why != "" {
 			g.report(log, at, why) // at is d, or the point above it that hides d
 			continue

@@ -122,6 +122,19 @@ func (m *mountable) MountPoint(path string) (bool, error) {
 	return point == path, nil
 }
 
+func (m *mountable) Mounts() (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for point, typ := range m.mounts {
+		if typ == "" {
+			typ = "ext4"
+		}
+		out[point] = typ
+	}
+	return out, nil
+}
+
 // startOver gives eng the startup check of root as p shows it, exactly as `serve` does.
 func startOver(t *testing.T, eng *Engine, root string, p startup.Platform) {
 	t.Helper()
@@ -129,6 +142,7 @@ func startOver(t *testing.T, eng *Engine, root string, p startup.Platform) {
 		Roots:       []string{root},
 		StateDir:    t.TempDir(),
 		IsMediaFile: func(base string) bool { return IsSourceName(base, eng.Cfg.VideoExts) },
+		Excluded:    eng.Cfg.DirectoryExcluded(),
 		Platform:    p,
 		Fresh:       func() startup.Platform { return p },
 	})
@@ -189,6 +203,29 @@ func refusal(t *testing.T, logs *lockedBuffer, src, path, declaration string) {
 		if s, _ := said[0][key].(string); s == "" {
 			t.Errorf("the refusal carries no %q: %v", key, said[0])
 		}
+	}
+}
+
+// leftOutOnce requires that path was warned about, that one line says the scan leaves it out,
+// and that the line names the declaration that would let it in.
+func leftOutOnce(t *testing.T, logs *lockedBuffer, path, declaration string) {
+	t.Helper()
+	var said []map[string]any
+	warned := false
+	for _, r := range jsonRecords(t, logs.String()) {
+		if r["path"] != path {
+			continue
+		}
+		warned = warned || r["level"] == "WARN"
+		if msg, _ := r["msg"].(string); strings.Contains(msg, "left out of the scan") {
+			said = append(said, r)
+		}
+	}
+	if len(said) != 1 || !warned {
+		t.Fatalf("%d line(s) say %s is left out, want one, and a warning about it is %v:\n%s", len(said), path, warned, logs.String())
+	}
+	if got, _ := said[0]["declaration"].(string); got != declaration {
+		t.Errorf("the line names the declaration %q, want %q", got, declaration)
 	}
 }
 
@@ -283,12 +320,13 @@ func TestStorageDoor_ACoveredDirectoryThatBecomesAMountPointIsRefused(t *testing
 					t.Fatal(err)
 				}
 			}
+			submit(t, eng, src) // the passes leave the folder out, and a file named there is refused too
 			untouchedAndUnrecorded(t, ts, rec, src, sum)
 			declaration := tc.declaration
 			if declaration != "" {
 				declaration = nas
 			}
-			refusal(t, logs, src, nas, declaration)
+			leftOutOnce(t, logs, nas, declaration)
 			if codecOf(t, eng.Probe.FFprobe, beside) != "hevc" {
 				t.Error("a folder nothing was mounted over was held back too")
 			}
