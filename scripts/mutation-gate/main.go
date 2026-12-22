@@ -79,7 +79,7 @@ func usage(w io.Writer) {
   mutation-gate notify --root <dir> --repo <owner/name> --assignee <login>
                        --run-url <url> [--report <report.json>] [--failure <text>]
                        [--api <base url>]
-  mutation-gate slice  --root <dir> --package <internal/engine> [--race]
+  mutation-gate slice  --root <dir> --package <internal/engine> [--race] [--lanes N]
 
   run     obtains the runner, mutates the domain (diff mode: only the files in it that
           the change touched), writes the machine-readable report, applies the floor.

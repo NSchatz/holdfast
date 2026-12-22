@@ -211,7 +211,8 @@ func (o *tempOwners) take(temp, source string) (*ownedTemp, error) {
 		return nil, err
 	}
 	for attempt := 1; ; attempt++ {
-		f, err := os.OpenFile(rec, os.O_RDWR|os.O_CREATE, 0o644)
+		// 0600, as the ledger beside it: it names a file in the library.
+		f, err := os.OpenFile(rec, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
 			return nil, fmt.Errorf("open the owner record %s: %w", rec, err)
 		}
