@@ -29,7 +29,7 @@ that touches the engine or anything it depends on vets it and runs its fast test
 list cannot be read or is empty, if it names a test that does not exist, or if a named test did not run and pass. A
 change to the Makefile, a workflow or `go.mod` runs every package, every check and those fast tests, but not the rest of
 the engine's suite.
-The tests run in 8 shards, which start at once and work the packages out themselves from the pull request's merge
+The tests run in 12 shards, two side by side in each of 6 jobs, which start at once and work the packages out themselves from the pull request's merge
 commit (`pr-scope.sh --merge-commit`), dealt by expected duration (`scripts/pr-shard.sh`, weights in
 `scripts/pr-shard-weights.tsv`); when the shards drift apart, `scripts/pr-shard-weights-refresh.sh <run id>` rebuilds
 the weights from a green run's uploaded `go test -json`.
