@@ -354,7 +354,9 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker compose -f docker-compose.yml config -q
 
-  # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
+  # The run's one verdict: red when a job failed or was cancelled, and when one was skipped that
+  # `plan` did not say to skip. scripts/gate-targets-selftest.sh runs its shell on each of those.
+  # Then the PR's wall time, first job start to last job end; that warns (never fails) past 2 minutes.
   elapsed:
     needs: [plan, changed, script-selftests, mutation-selftest, test, engine-fast, package]
     if: always()
@@ -362,7 +364,29 @@ jobs:
     permissions:
       actions: read
     steps:
+      # A job may be skipped only when every flag its own `if` reads is off. An answer the plan
+      # never gave is not off; `pkgs` is off when the plan answered and named no package.
+      - name: every job the plan asked for succeeded
+        env:
+          PARTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          bad="$(jq -r '
+            .plan.outputs as $plan
+            | def off: if . == "pkgs" then $plan.engine_fast != null and ($plan.pkgs // "") == "" else $plan[.] == "false" end;
+              { "script-selftests": ["check_pins_selftest", "install_ffmpeg_selftest", "install_dynhdr_selftest",
+                                     "secret_scan_selftest", "identity_scan_selftest"],
+                "mutation-selftest": ["mutation_selftest"], "test": ["pkgs"],
+                "engine-fast": ["engine_fast"], "package": ["package"] } as $flags
+            | if length == 0 then "no jobs at all" else empty end,
+              ( to_entries[] | .key as $job | .value.result as $got
+                | select(($got == "success" or
+                    ($got == "skipped" and ($flags | has($job)) and all($flags[$job][]; off))) | not)
+                | "\($job): \($got)" )' <<<"$PARTS")"
+          [ -z "$bad" ] || { echo "::error::not every job the plan asked for succeeded:"; echo "$bad"; exit 1; }
+
       - name: elapsed
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
