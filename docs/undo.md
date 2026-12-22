@@ -54,6 +54,9 @@ holdfast can read but not write, is skipped before it is encoded (`undo-retentio
 warning for each owner. Run holdfast as that user, give it write access to the files, or turn the
 window off.
 
+Storage without hard links, such as exFAT, needs `undo_window_hours: 0`. holdfast does not check for
+that: with the window on, each film there is encoded on every scan and never swapped.
+
 **But the space a swap reclaimed does not come back until the window closes.** That is
 the real cost of the setting, and it is worth doing the arithmetic before choosing a
 number: a first pass over a library holds **every original it replaced** for
