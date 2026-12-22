@@ -33,10 +33,13 @@ type watchEvent struct {
 
 // watchBackend is the event source. Add registers one directory - fsnotify is not
 // recursive, so the descriptor count is one per directory and grows with the tree, which
-// is the cost AC-7 bounds. Errors carries what the platform reported about the watch
+// is the cost AC-7 bounds - and adding one it already watches is no second descriptor. Errors carries what the platform reported about the watch
 // itself (a queue overflow, a watch limit reached), never a per-file error.
 type watchBackend interface {
 	Add(dir string) error
+	// Remove takes a directory back. One the platform has already let go of is an error, and
+	// leaves nothing to do.
+	Remove(dir string) error
 	Events() <-chan watchEvent
 	Errors() <-chan error
 	Close() error
@@ -85,6 +88,8 @@ func (b *fsnotifyBackend) translate() {
 }
 
 func (b *fsnotifyBackend) Add(dir string) error { return b.w.Add(dir) }
+
+func (b *fsnotifyBackend) Remove(dir string) error { return b.w.Remove(dir) }
 
 func (b *fsnotifyBackend) Events() <-chan watchEvent { return b.events }
 

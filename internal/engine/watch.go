@@ -31,8 +31,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -97,9 +100,16 @@ type Watches struct {
 	// pending is the settle tracker: one entry per path an event named that this run has
 	// not yet offered.
 	pending map[string]*settling
-	// watched is how many descriptors each WATCHED root holds, keyed by its cleaned path.
-	// A root that fell back is absent, which is what Watching reads.
-	watched map[string]int
+	// watched is the directories each WATCHED root holds a descriptor for, keyed by the root's
+	// cleaned path. A root that fell back is absent. One whose storage is away holds none
+	// until a pass covers it again.
+	watched map[string]map[string]bool
+	// partial is the watched roots reported as not fully watched.
+	partial map[string]bool
+
+	// following is the coverage the watch was last brought into line with. start writes it, then
+	// follow, and the loop reads it only while no follow is under way.
+	following *coverage
 
 	// ch carries settled, eligible paths to the pool. It is bounded for the reason the
 	// targeted-submission queue is: a queue that grew without limit would be a queue that
@@ -135,7 +145,8 @@ func (e *Engine) NewWatches() *Watches {
 		mechanism:      thisMechanism(),
 		maxDescriptors: DefaultWatchDescriptors,
 		pending:        map[string]*settling{},
-		watched:        map[string]int{},
+		watched:        map[string]map[string]bool{},
+		partial:        map[string]bool{},
 		ch:             make(chan string, DefaultWatchOfferQueue),
 		workers:        e.Cfg.EffectiveWorkers(),
 	}
@@ -148,7 +159,7 @@ func (e *Engine) NewWatches() *Watches {
 func (w *Watches) Watching(root string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.watched[filepath.Clean(root)] > 0
+	return len(w.watched[filepath.Clean(root)]) > 0
 }
 
 // Descriptors is how many watch descriptors this process holds, across every watched root.
@@ -157,7 +168,7 @@ func (w *Watches) Descriptors() int {
 	defer w.mu.Unlock()
 	n := 0
 	for _, held := range w.watched {
-		n += held
+		n += len(held)
 	}
 	return n
 }
@@ -214,7 +225,7 @@ func (w *Watches) Close() error {
 	w.mu.Lock()
 	b := w.backend
 	w.backend = nil
-	w.watched = map[string]int{}
+	w.watched = map[string]map[string]bool{}
 	w.mu.Unlock()
 	if b == nil {
 		return nil
@@ -229,8 +240,9 @@ func (w *Watches) start(ctx context.Context) {
 	if len(roots) == 0 {
 		return
 	}
+	w.following = w.eng.coverage.Load()
 	for _, r := range roots {
-		dirs, bad := w.covered(r)
+		dirs, bad := w.covered(w.following, r)
 		if bad != nil {
 			w.fellBack(r, bad)
 			continue
@@ -267,15 +279,14 @@ type unwatchable struct {
 	attempted  string
 }
 
-// covered is the directories this watch may register under a root: exactly the ones the
-// startup walk traversed successfully, which is the same set the scan enumerates from.
+// covered is the directories this watch may register under a root: exactly the ones the last
+// walk traversed successfully, which is the same set the scan enumerates from.
 //
 // A directory the walk declined is one this feature touches in no way at all, and a run
 // with no coverage set at all is one whose bound was never established - so the watch
 // declines rather than walking the tree itself and discovering directories no scan would
 // look in.
-func (w *Watches) covered(r config.Root) ([]string, *unwatchable) {
-	cov := w.eng.coverage.Load()
+func (w *Watches) covered(cov *coverage, r config.Root) ([]string, *unwatchable) {
 	if cov == nil {
 		return nil, &unwatchable{
 			dependency: "the startup walk's coverage set (FILESYSTEM-1)",
@@ -366,6 +377,7 @@ func (w *Watches) source() (watchBackend, *unwatchable) {
 // sees part of.
 func (w *Watches) watch(ctx context.Context, r config.Root, dirs []string, backend watchBackend) {
 	held := 0
+	added := map[string]bool{}
 	var partial *unwatchable
 	for _, dir := range dirs {
 		if ctx.Err() != nil {
@@ -387,6 +399,7 @@ func (w *Watches) watch(ctx context.Context, r config.Root, dirs []string, backe
 			}
 			break
 		}
+		added[dir] = true
 		held++
 	}
 	if held == 0 {
@@ -400,7 +413,8 @@ func (w *Watches) watch(ctx context.Context, r config.Root, dirs []string, backe
 		return
 	}
 	w.mu.Lock()
-	w.watched[r.Clean] = held
+	w.watched[r.Clean] = added
+	w.partial[r.Clean] = partial != nil
 	w.mu.Unlock()
 
 	// The record AC-2 asks for: the mechanism actually obtained, once per root, beside the
@@ -417,6 +431,128 @@ func (w *Watches) watch(ctx context.Context, r config.Root, dirs []string, backe
 			"a download client is still writing will be probed mid-write, and every gate downstream is weighed "+
 			"against a duration and a packet count that are not the finished file's",
 			"library_root", r.Clean, "settle_sec", 0)
+	}
+}
+
+// follow brings the descriptors into line with the coverage, where a pass has published one
+// since the last look (rewalk.go): a watch holds what the scan reads and nothing else. The
+// decision whether a root is watched at all stays the one taken at startup.
+func (w *Watches) follow(ctx context.Context) {
+	cov := w.eng.coverage.Load()
+	w.mu.Lock()
+	backend := w.backend
+	w.mu.Unlock()
+	if cov == w.following || backend == nil {
+		return
+	}
+	w.following = cov
+
+	type watchedRoot struct {
+		config.Root
+		dirs    []string
+		removed int
+	}
+	var roots []watchedRoot
+	for _, r := range w.optedIn() {
+		w.mu.Lock()
+		held, started := w.watched[r.Clean]
+		w.mu.Unlock()
+		if !started {
+			continue
+		}
+		// No directory at all is a root whose storage is away. The pass has said so.
+		dirs, _ := w.covered(cov, r)
+		still := make(map[string]bool, len(dirs))
+		for _, dir := range dirs {
+			still[dir] = true
+		}
+		// Every removal comes before the first addition. It is what makes room under the
+		// bound, and a folder inside a moved one is known to the platform by its old path
+		// until that is taken back.
+		removed := 0
+		for dir := range held {
+			if ctx.Err() != nil {
+				return
+			}
+			if !still[dir] {
+				_ = backend.Remove(dir) // gone already where the directory is
+				w.hold(r.Clean, dir, false)
+				removed++
+			}
+		}
+		roots = append(roots, watchedRoot{r, dirs, removed})
+	}
+	for _, r := range roots {
+		w.extend(ctx, r.Root, r.dirs, r.removed, backend)
+	}
+}
+
+// extend registers every covered directory of a watched root, bounded as watch is. The ones
+// already held are registered again: a directory deleted and made again, or unmounted and
+// mounted, has lost its descriptor and says so nowhere, and where nothing happened this costs
+// one system call and no descriptor.
+func (w *Watches) extend(ctx context.Context, r config.Root, dirs []string, removed int, backend watchBackend) {
+	w.mu.Lock()
+	had := maps.Clone(w.watched[r.Clean])
+	wasPartial := w.partial[r.Clean]
+	w.mu.Unlock()
+	added := 0
+	var partial *unwatchable
+	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			return
+		}
+		if !had[dir] {
+			if partial != nil {
+				continue // no room for a new one; the ones held are still seen to
+			}
+			if w.Descriptors() >= w.maxDescriptors {
+				partial = &unwatchable{
+					dependency: "the watch-descriptor bound this build holds",
+					attempted:  fmt.Sprintf("reached the bound of %d descriptors at %s", w.maxDescriptors, dir),
+				}
+				continue
+			}
+		}
+		switch err := backend.Add(dir); {
+		case err == nil:
+			if !had[dir] {
+				w.hold(r.Clean, dir, true)
+				added++
+			}
+		case errors.Is(err, fs.ErrNotExist):
+			w.hold(r.Clean, dir, false) // deleted since the pass, and nothing to watch
+		default:
+			w.hold(r.Clean, dir, false)
+			partial = &unwatchable{
+				dependency: "the host's own watch limit",
+				attempted:  fmt.Sprintf("the platform refused %s: %v", dir, err),
+			}
+		}
+	}
+	w.mu.Lock()
+	held := len(w.watched[r.Clean])
+	w.partial[r.Clean] = partial != nil
+	w.mu.Unlock()
+	if added > 0 || removed > 0 {
+		w.log.Info("the watch follows the library's folders", "library_root", r.Clean,
+			"added", added, "removed", removed, "watch_descriptors", held, "directories_covered", len(dirs))
+	}
+	if partial != nil && !wasPartial {
+		w.degraded(r, partial, held, len(dirs))
+	}
+}
+
+// hold records whether root holds a descriptor for dir.
+func (w *Watches) hold(root, dir string, held bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	dirs := w.watched[root]
+	switch {
+	case !held:
+		delete(dirs, dir)
+	case dirs != nil: // nil once Close has let go of everything
+		dirs[dir] = true
 	}
 }
 
@@ -465,10 +601,23 @@ func (w *Watches) loop(ctx context.Context) {
 
 	ticker := time.NewTicker(watchSettleTick)
 	defer ticker.Stop()
+	// The coverage is followed beside this loop and never in it. The event source can hold its
+	// own lock until an event or an error of its is taken, and registering a directory waits
+	// for that lock. A large tree also takes longer to register than the queue has room for.
+	stop := ctx.Done()
+	var following chan struct{} // closed when the follow under way ends, and nil when none is
 	for {
 		select {
-		case <-ctx.Done():
-			return
+		case <-stop:
+			if following == nil {
+				return
+			}
+			stop = nil // it ends at its next directory, and may need its events taken to get there
+		case <-following:
+			following = nil
+			if ctx.Err() != nil {
+				return
+			}
 		case ev, ok := <-events:
 			if !ok {
 				events = nil
@@ -482,6 +631,17 @@ func (w *Watches) loop(ctx context.Context) {
 			}
 			w.reportSourceError(err)
 		case <-ticker.C:
+			if ctx.Err() != nil {
+				continue
+			}
+			if following == nil && w.following != w.eng.coverage.Load() {
+				done := make(chan struct{})
+				following = done
+				go func() {
+					defer close(done)
+					w.follow(ctx)
+				}()
+			}
 			w.settleOnce()
 		}
 	}

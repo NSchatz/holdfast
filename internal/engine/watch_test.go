@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +38,8 @@ type stubBackend struct {
 
 	mu     sync.Mutex
 	added  []string
+	held   map[string]bool
+	ops    []string // every Add and Remove, in order
 	failOn map[string]error
 	closed bool
 }
@@ -46,17 +49,53 @@ func newStubBackend() *stubBackend {
 		events: make(chan watchEvent, 64),
 		errs:   make(chan error, 8),
 		failOn: map[string]error{},
+		held:   map[string]bool{},
 	}
 }
 
 func (s *stubBackend) Add(dir string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ops = append(s.ops, "add "+dir)
 	if err, bad := s.failOn[dir]; bad {
 		return err
 	}
 	s.added = append(s.added, dir)
+	s.held[dir] = true
 	return nil
+}
+
+func (s *stubBackend) Remove(dir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ops = append(s.ops, "remove "+dir)
+	delete(s.held, dir)
+	return nil
+}
+
+// current is what is registered now, in order.
+func (s *stubBackend) current() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.held))
+}
+
+func (s *stubBackend) fail(dir string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failOn[dir] = err
+}
+
+func (s *stubBackend) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ops = nil
+}
+
+func (s *stubBackend) done() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ops)
 }
 
 func (s *stubBackend) Events() <-chan watchEvent { return s.events }
