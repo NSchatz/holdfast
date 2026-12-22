@@ -2291,6 +2291,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			e.backToQueue(ctx, f, key)
 			return nil
 		}
+		if errors.Is(why, errSourceReplaced) {
+			// Nor is there one here: this job was about another file than the one at the path now.
+			e.Log.Warn("the undo window is off, and this file was replaced while a link an earlier run took of it was being "+
+				"removed, so nothing is swapped and the link to that original is kept: nothing restores or releases it, so move "+
+				"it back or remove it by hand (the file there now is offered on the next scan)", "file", f, "err", why)
+			e.backToQueue(ctx, f, key)
+			return nil
+		}
 		guard, next := SkipUndoLeftoverNotRemoved, "make that directory writable for holdfast, or remove the link by hand; the next scan asks again"
 		if errors.Is(why, errEarlierRetentionRecorded) {
 			guard, next = SkipEarlierOriginalHeld, "nothing to do: the file is taken once that record's original is released or restored"
@@ -2997,7 +3005,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		retained = r
 		if e.hookAfterRetain != nil {
 			if herr := e.hookAfterRetain(retained); herr != nil {
-				u.discard(ctx, retained)
+				u.discard(ctx, f, retained)
 				_ = os.Remove(tmp)
 				out.Reason = "aborted after retaining the original: " + herr.Error()
 				record(store.Failed, GateSwap, out)
@@ -3015,7 +3023,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// link count for nothing and orphan a name in the retention area.
 	abandon := func() {
 		if retained != "" {
-			e.undo().discard(ctx, retained)
+			e.undo().discard(ctx, f, retained)
 		}
 	}
 
