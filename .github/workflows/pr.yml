@@ -80,6 +80,10 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: false
+          # The cache ci.yml's `checks` job writes: the vet, staticcheck and build objects.
+          cache-dependency-path: |
+            go.mod
+            go.sum
 
       # Whole-tree and seconds each, so every PR runs them.
       - name: check-pins, secret-scan, identity-scan

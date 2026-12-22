@@ -53,7 +53,7 @@ IMAGE    ?= holdfast:dev
 PLATFORM ?= linux/amd64
 
 .PHONY: build test check tier-fast tier-full gate-quick gate-full gate-checks gate-selftests gate-tests fmt vet staticcheck govulncheck govulncheck-selftest \
-        release release-tag-selftest pr-shard-selftest \
+        release release-tag-selftest pr-shard-selftest pr-scope-selftest gate-targets-selftest \
         check-pins check-pins-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest check-pin-live \
         secret-scan secret-scan-selftest identity-scan identity-scan-selftest \
         install-hooks snapshot-bench \
@@ -450,6 +450,16 @@ release-tag-selftest:
 # to round-robin on a missing or malformed weights file. Hermetic (no go test): rides `check`.
 pr-shard-selftest:
 	./scripts/pr-shard-selftest.sh
+
+# Proves scripts/pr-scope.sh still selects what a pull request must run. Outside `check`: it runs
+# `go test` through the shards and adds a worktree. pr.yml (on a change to its inputs) and ci.yml.
+pr-scope-selftest:
+	./scripts/pr-scope-selftest.sh
+
+# Proves the gate's names and parts mean what they say, and that ci.yml runs them all. Outside
+# `check`, whose wiring it grades: pr.yml runs it on every pull request, and ci.yml nightly.
+gate-targets-selftest:
+	./scripts/gate-targets-selftest.sh
 
 # Asks UPSTREAM whether the pinned ffmpeg release, and the pinned dovi_tool and
 # hdr10plus_tool release assets, are still served. Deliberately NOT part
