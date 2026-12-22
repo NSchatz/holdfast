@@ -802,6 +802,10 @@ type Retained struct {
 	Stamp SchemaStamp
 }
 
+// BeingReleased reports whether a release sweep has claimed the record and is removing its file. The
+// claim is its time, negative, in ExpiresAt, which is then no expiry to show anybody.
+func (r Retained) BeingReleased() bool { return r.ExpiresAt < 0 }
+
 // ErrRetentionLive is Retain refusing to replace a live record of another original.
 var ErrRetentionLive = errors.New("a live undo record already holds an earlier original of this path")
 

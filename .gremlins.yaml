@@ -228,6 +228,11 @@ holdfast-slices:
       - TestReleaseClaim_ADeadSweepsClaimIsFinished
       - TestReleaseClaim_IsGivenBackWhereTheFileStays
       - TestReleaseClaim_NothingHappensWithoutTheLedger
+      - TestReleaseClaim_AReleaseThatFinishedInBetweenLeavesALink
+      - TestReleaseClaim_ARecordUnderTheOtherNameIsSettledToo
+      - TestReleaseClaim_AWindowIsRenewedOnlyOnceItCloses
+      - TestReleaseClaim_ARestoreWinsOverAnExpiry
+      - TestReleaseClaim_IsShownAsBeingReleased
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

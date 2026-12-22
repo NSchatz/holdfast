@@ -235,12 +235,17 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 		if err != nil {
 			return "", err
 		}
-		if err := u.renewRecordOf(ctx, dst); err != nil {
+		if err := u.renewRecordsOf(ctx, dst); err != nil {
+			u.discard(ctx, src, dst)
 			return "", err
 		}
 		// No sweep removes the link from here on, but one may have finished just before.
 		if sameFile(src, dst) {
 			return dst, nil
+		}
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+			u.discard(ctx, src, dst) // keeps it, and says where it is
+			return "", fmt.Errorf("%w (%s)", errSourceReplaced, dst)
 		}
 		if attempt == retainAttempts {
 			return "", fmt.Errorf("link the original: %s was released each time it was taken", dst)
@@ -248,35 +253,56 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	}
 }
 
-// renewRecordOf keeps every release sweep, in this process or another, away from the link at dst,
+// renewRecordsOf keeps every release sweep, in this process or another, away from the link at dst,
 // which a swap is about to make the original's only name. A record an interrupted run left may
 // name it, and may have expired: a sweep that read that record would delete the link after the
 // rename. Giving the record a new window first settles it in the ledger. A sweep removes a link
 // only once it has claimed the record it read (claimRelease), so either that record is no longer
 // the one it read, or the claim came first and this swap waits.
-func (u *UndoWindow) renewRecordOf(ctx context.Context, dst string) error {
+//
+// A job that gives up afterwards leaves the record its new window. A file whose jobs keep failing
+// can so renew its record once a window until max_failures parks it. That holds no space: the
+// source is still there, and the link is a second name for it. Once another file takes its place,
+// no job asks for this link again and the record runs out.
+func (u *UndoWindow) renewRecordsOf(ctx context.Context, dst string) error {
 	if u.Store == nil {
 		return nil // no ledger holds no record, and a sweep has nothing to go by
 	}
-	rows, err := u.Store.ListRetained(ctx)
+	named, doubt, err := u.recordsOf(ctx, dst)
 	if err != nil {
 		return fmt.Errorf("could not establish whether %s is being released: %w", dst, err)
 	}
-	for _, r := range rows {
-		if filepath.Base(r.RetainedPath) != filepath.Base(dst) || !sameFile(r.RetainedPath, dst) {
-			continue
-		}
-		renewed := false
-		if r.ExpiresAt >= 0 {
-			if renewed, err = u.Store.SetRetentionExpiry(ctx, r, max(r.ExpiresAt, u.clock().Add(u.Cfg.UndoWindow()).Unix())); err != nil {
-				return err
-			}
-		}
-		if !renewed {
+	if doubt != nil {
+		return doubt
+	}
+	for _, r := range named {
+		switch ok, err := u.outlastSweeps(ctx, &r, u.Cfg.UndoWindow()); {
+		case err != nil:
+			return err
+		case !ok:
 			return fmt.Errorf("%w (%s)", errReleaseUnderWay, dst)
 		}
 	}
 	return nil
+}
+
+// outlastSweeps makes sure that no sweep takes r's file for as long as one job or one restore needs
+// it: a record whose window has closed, or is about to, gets a window of d from now. False says a
+// sweep has claimed the record, or that it is not the one that was read any more.
+func (u *UndoWindow) outlastSweeps(ctx context.Context, r *store.Retained, d time.Duration) (bool, error) {
+	now := u.clock()
+	if r.BeingReleased() {
+		return false, nil
+	}
+	if r.ExpiresAt > now.Add(releaseClaimFor).Unix() {
+		return true, nil
+	}
+	expires := now.Add(d).Unix()
+	ok, err := u.Store.SetRetentionExpiry(ctx, *r, expires)
+	if ok {
+		r.ExpiresAt = expires
+	}
+	return ok, err
 }
 
 // errReleaseUnderWay is a retained original a release sweep has claimed: its link is about to go,
@@ -333,9 +359,14 @@ var errSourceReplaced = errors.New("the source is no longer the file the link ho
 
 // cannotRetain is why retain will fail for src, where that can be seen before an encode is spent on
 // it, or nil. It changes nothing, and it is not the answer: retain is, right before the swap.
-func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
+func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) error {
 	dst := retainedPathFor(src, fingerprint)
 	area := filepath.Dir(dst)
+	if u.Store != nil {
+		if _, doubt, err := u.recordsOf(ctx, dst); err == nil && doubt != nil {
+			return doubt
+		}
+	}
 	fi, err := os.Stat(area)
 	switch {
 	case err != nil:
@@ -496,27 +527,34 @@ func sameRegularFile(a, b string) bool {
 	return err == nil && fi.Mode().IsRegular() && sameFile(a, b)
 }
 
-// recordNames reports whether a live retention record names path as its retained file, under
-// whatever name the record knows its folder by. A record that may, and cannot be compared, is an
-// error, unless another one does.
+// recordNames reports whether a live retention record names path as its retained file (recordsOf). A
+// record that may, and cannot be compared, is an error, unless another one does.
 func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error) {
 	if u.Store == nil {
 		return false, errors.New("there is no ledger to ask")
 	}
+	named, doubt, err := u.recordsOf(ctx, path)
+	if err != nil || len(named) > 0 {
+		return err == nil, err
+	}
+	return false, doubt
+}
+
+// recordsOf is every live retention record that names path as its retained file, under whatever name
+// the record knows its folder by. doubt is why one more, which may, cannot be compared.
+func (u *UndoWindow) recordsOf(ctx context.Context, path string) (named []store.Retained, doubt, err error) {
 	rows, err := u.Store.ListRetained(ctx)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
-	var doubt error
 	for _, r := range rows {
 		if sameEntry(r.RetainedPath, path) {
-			return true, nil
-		}
-		if doubt == nil && strings.EqualFold(filepath.Base(r.RetainedPath), filepath.Base(path)) {
+			named = append(named, r)
+		} else if doubt == nil && strings.EqualFold(filepath.Base(r.RetainedPath), filepath.Base(path)) {
 			doubt = folderOutOfSight(r)
 		}
 	}
-	return false, doubt
+	return named, doubt, nil
 }
 
 // folderOutOfSight is why nobody can say which folder r's retained original is in, or nil. The path
@@ -529,6 +567,10 @@ func folderOutOfSight(r store.Retained) error {
 	if errors.Is(err, os.ErrNotExist) {
 		// Without its retention area the media folder says enough: nothing is retained there.
 		_, err = os.Stat(filepath.Dir(area))
+	}
+	if err != nil && r.BeingReleased() {
+		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record is being "+
+			"released, and goes on a later scan", r.SourcePath, err)
 	}
 	if err != nil {
 		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record goes "+
@@ -777,7 +819,7 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 		if r.ExpiresAt > nowUnix {
 			continue
 		}
-		if r.ExpiresAt < 0 {
+		if r.BeingReleased() {
 			// Claimed by a sweep. One that is still at it finishes by itself; one that died is
 			// finished here, on the decision it had made.
 			if nowUnix+r.ExpiresAt >= int64(releaseClaimFor.Seconds()) {
@@ -893,7 +935,7 @@ const (
 	releasedMissing                        // there was nothing there to release
 	releasedUnrooted                       // not there, and under no configured root; the record stays
 	releasedStorageAway                    // not there, and neither is its storage; the record stays
-	releasedElsewhere                      // the record is not the one this sweep read; nothing was touched
+	releasedElsewhere                      // the record is not the one this sweep read, or a restore took the file
 	releasedFailed                         // the name could not be removed; the record stays
 )
 
@@ -943,12 +985,15 @@ func (u *UndoWindow) releaseOne(ctx context.Context, r *store.Retained) (int64, 
 		return 0, releasedElsewhere
 	}
 	if err := os.Remove(r.RetainedPath); err != nil {
-		// Still there, so the claim is given back. Where that fails too, it runs out.
+		// Not removed here, so the claim is given back. Where that fails too, it runs out.
 		afterSwap(ctx, func(ctx context.Context) {
 			if _, uerr := u.Store.SetRetentionExpiry(ctx, *r, was); uerr != nil {
 				u.Log.Warn("could not give back the claim on a retained original", "path", r.SourcePath, "err", uerr)
 			}
 		})
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, releasedElsewhere // a restore moved it back first; if not, the next pass finds it missing
+		}
 		u.Log.Warn("could not release the retained original (will retry next pass)",
 			"path", r.SourcePath, "retained", r.RetainedPath, "err", err)
 		return 0, releasedFailed
@@ -1110,6 +1155,19 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	if r.SourcePath != r.SwappedPath {
 		if _, err := os.Lstat(r.SourcePath); err == nil {
 			return res, fmt.Errorf("%w: %s", ErrOriginalPathOccupied, r.SourcePath)
+		}
+	}
+
+	// A window that closes about now must not take the original away from under the restore. Where a
+	// sweep has claimed it already, the rename settles it: one of the two finds the file gone.
+	if !r.BeingReleased() {
+		switch ok, err := u.outlastSweeps(ctx, &r, releaseClaimFor); {
+		case err != nil:
+			return res, fmt.Errorf("the ledger could not hold back the release of %s, so nothing was moved - "+
+				"restore it again once the ledger can be written: %w", r.RetainedPath, err)
+		case !ok:
+			return res, fmt.Errorf("the undo record of %s changed while it was being restored, so nothing was moved - "+
+				"restore it again", r.SourcePath)
 		}
 	}
 

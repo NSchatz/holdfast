@@ -62,8 +62,12 @@ func (e *Engine) heldArgs(f string, rec *store.Retained) []any {
 		next += "; undo_retain_until_played can hold it past its window, until " +
 			utc(rec.RetainedAt+int64(e.Cfg.UndoRetainCeiling().Seconds())) + " at the latest"
 	}
+	closes := utc(rec.ExpiresAt)
+	if rec.BeingReleased() {
+		closes = "being released"
+	}
 	return []any{"file", f, "record", rec.SourcePath, "swapped", rec.SwappedPath, "retained", rec.RetainedPath,
-		"window_closes", utc(max(rec.ExpiresAt, rec.RetainedAt)), "next", next}
+		"window_closes", closes, "next", next}
 }
 
 func utc(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }

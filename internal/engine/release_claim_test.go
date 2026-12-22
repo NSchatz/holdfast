@@ -3,8 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,4 +226,211 @@ type unclaimable struct{ store.Store }
 
 func (unclaimable) SetRetentionExpiry(context.Context, store.Retained, int64) (bool, error) {
 	return false, errors.New("disk I/O error")
+}
+
+// once calls do the first time the undo records are listed.
+func once(st store.Store, do func()) store.Store {
+	done := false
+	return &askedStore{st, func() {
+		if !done {
+			done = true
+			do()
+		}
+	}}
+}
+
+// A whole release can fit between the job's link and its question to the ledger, which then names
+// nothing. The link is gone, so it is taken again.
+func TestReleaseClaim_AReleaseThatFinishedInBetweenLeavesALink(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, sum, rec := r.expired(t, 30*time.Hour)
+	sweep := r.sweeper(t, nil)
+	u := r.eng.undo()
+	u.Store = once(r.ts, func() {
+		if rep := sweep.ReleaseExpired(context.Background()); rep.Released != 1 || exists(rec.RetainedPath) {
+			t.Errorf("report %+v, link there %v; the fixture's sweep released nothing", rep, exists(rec.RetainedPath))
+		}
+	})
+	link, err := u.retain(context.Background(), src, probe.Fingerprint(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(link) || sha256f(t, link) != sum {
+		t.Errorf("a swap would go ahead with nothing at %s", link)
+	}
+}
+
+// The record can know the folder by its other name. It is settled all the same.
+func TestReleaseClaim_ARecordUnderTheOtherNameIsSettledToo(t *testing.T) {
+	ctx := context.Background()
+	at := time.Now().Add(-30 * time.Hour)
+	recorded := func(t *testing.T, r *undoRig, src, link string) store.Retained {
+		t.Helper()
+		rec := store.Retained{SourcePath: src, SwappedPath: src, RetainedPath: link, SourceBytes: 1,
+			SwappedFingerprint: "1:1", RetainedAt: at.Unix(), ExpiresAt: at.Add(time.Hour).Unix()}
+		if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), r.ts.Retain(ctx, rec)); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	t.Run("expired", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		key, sum := probe.Fingerprint(real), sha256f(t, real)
+		recorded(t, r, linked, retainedPathFor(linked, key))
+		sweep := r.sweeper(t, nil)
+		link, err := r.eng.undo().retain(ctx, real, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sweep.ReleaseExpired(ctx)
+		if !exists(link) || sha256f(t, link) != sum {
+			t.Error("the link was deleted between the retention and the swap")
+		}
+	})
+	t.Run("claimed", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		key := probe.Fingerprint(real)
+		rec := recorded(t, r, linked, retainedPathFor(linked, key))
+		if ok, err := r.eng.undo().claimRelease(ctx, &rec); err != nil || !ok {
+			t.Fatalf("claim = %v, %v", ok, err)
+		}
+		if _, err := r.eng.undo().retain(ctx, real, key); !errors.Is(err, errReleaseUnderWay) {
+			t.Errorf("retain = %v, want %v", err, errReleaseUnderWay)
+		}
+	})
+	// A hard-linked copy has a link and a record of its own, which are not this job's.
+	t.Run("a copy's", func(t *testing.T) {
+		r, _, real := twoNames(t)
+		key := probe.Fingerprint(real)
+		theirs := filepath.Join(r.root, "seed", "film.mkv")
+		rec := recorded(t, r, theirs, retainedPathFor(theirs, key))
+		if err := os.Link(real, rec.RetainedPath); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := r.eng.undo().claimRelease(ctx, &rec); err != nil || !ok {
+			t.Fatalf("claim = %v, %v", ok, err)
+		}
+		if _, err := r.eng.undo().retain(ctx, real, key); err != nil {
+			t.Errorf("retain = %v; a copy's release held this file back", err)
+		}
+		if got := onlyRetained(t, r.ts); got.ExpiresAt != rec.ExpiresAt {
+			t.Errorf("a copy's record was changed to expire at %d, was %d", got.ExpiresAt, rec.ExpiresAt)
+		}
+	})
+	t.Run("out of sight", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		key, sum := probe.Fingerprint(real), sha256f(t, real)
+		rec := recorded(t, r, linked, retainedPathFor(linked, key))
+		if err := os.Remove(filepath.Dir(linked)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.eng.undo().retain(ctx, real, key); err == nil || !strings.Contains(err.Error(), linked) {
+			t.Errorf("retain = %v, want a refusal that names the record of %s", err, linked)
+		}
+		if got := onlyRetained(t, r.ts); got.ExpiresAt != rec.ExpiresAt {
+			t.Error("a record nobody could compare was renewed")
+		}
+		// And it is found before the encode.
+		r.restart(t, nil)
+		r.process(t, real)
+		row, ok := ledgerRowFor(t, r.ts, real)
+		if encoded(r.rec, real) || sha256f(t, real) != sum || !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+			t.Errorf("encoded %v, row %s %q; want no encode and %s", encoded(r.rec, real), row.Status, row.Outcome.Reason, SkipUndoRetentionFailed)
+		}
+	})
+}
+
+// A record that outlasts the swap keeps its expiry, however often a job takes its link.
+func TestReleaseClaim_AWindowIsRenewedOnlyOnceItCloses(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, _, _ := r.expired(t, 30*time.Hour)
+	key, now := probe.Fingerprint(src), time.Now()
+	r.eng.undoNow = func() time.Time { return now }
+	retain := func() int64 {
+		t.Helper()
+		if _, err := r.eng.undo().retain(context.Background(), src, key); err != nil {
+			t.Fatal(err)
+		}
+		return onlyRetained(t, r.ts).ExpiresAt
+	}
+	window := int64(r.eng.Cfg.UndoWindow().Seconds())
+	first := retain()
+	if first != now.Unix()+window {
+		t.Fatalf("an expired record was renewed to %d, want %d", first, now.Unix()+window)
+	}
+	now = now.Add(r.eng.Cfg.UndoWindow() - releaseClaimFor - time.Minute)
+	if got := retain(); got != first {
+		t.Errorf("a window with more than %v left was moved from %d to %d", releaseClaimFor, first, got)
+	}
+	now = now.Add(2 * time.Minute)
+	if got := retain(); got != now.Unix()+window {
+		t.Errorf("a window about to close expires at %d, want %d", got, now.Unix()+window)
+	}
+}
+
+// An operator who restores at the last moment gets the original, whichever of the two is first in
+// the ledger, and the sweep reports no failure.
+func TestReleaseClaim_ARestoreWinsOverAnExpiry(t *testing.T) {
+	ctx := context.Background()
+	for _, first := range []string{"the restore", "the claim"} {
+		t.Run(first, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := filepath.Join(r.root, "tv", "film.mkv")
+			h := r.swap(t, src)
+			closed := func() time.Time { return time.Unix(h.record.ExpiresAt, 0) }
+			var logs lockedBuffer
+			sweep := r.sweeper(t, nil)
+			sweep.now, sweep.Log = closed, slog.New(slog.NewJSONHandler(&logs, nil))
+			restorer := r.eng.undo()
+			restorer.now = closed
+			var rep ReleaseReport
+			var err error
+			if first == "the restore" {
+				restorer.renameFn = func(from, to string) error {
+					rep = sweep.ReleaseExpired(ctx)
+					return os.Rename(from, to)
+				}
+				_, err = restorer.Restore(ctx, src)
+			} else {
+				err = errors.New("the sweep claimed nothing")
+				sweep.Store = claiming{sweep.Store, func() { _, err = restorer.Restore(ctx, src) }}
+				rep = sweep.ReleaseExpired(ctx)
+			}
+			if err != nil || sha256f(t, src) != h.sum {
+				t.Fatalf("the original did not come back: %v", err)
+			}
+			if rep.Released != 0 || rep.Unrestorable != 0 || strings.Contains(logs.String(), `"level":"WARN"`) {
+				t.Errorf("report %+v, want nothing released and no warning:\n%s", rep, &logs)
+			}
+			if rows := retainedRows(t, r.ts); len(rows) != 0 {
+				t.Errorf("live records = %+v, want the one restored", rows)
+			}
+		})
+	}
+	// With no answer from the ledger, nobody knows who has the file.
+	t.Run("no ledger", func(t *testing.T) {
+		r := newUndoRig(t, nil, "tv")
+		src := filepath.Join(r.root, "tv", "film.mkv")
+		h := r.swap(t, src)
+		u := r.eng.undo()
+		u.now = func() time.Time { return time.Unix(h.record.ExpiresAt, 0) }
+		u.Store = unclaimable{r.ts}
+		if _, err := u.Restore(ctx, src); err == nil || !exists(h.record.RetainedPath) || sha256f(t, src) == h.sum {
+			t.Errorf("restore = %v, want it refused with nothing moved", err)
+		}
+	})
+}
+
+// The time of a claim is no date for anybody to read.
+func TestReleaseClaim_IsShownAsBeingReleased(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	rec := store.Retained{SourcePath: "/gone/film.mkv", RetainedPath: "/gone/.holdfast-undo/x", RetainedAt: 1, ExpiresAt: -1_800_000_000}
+	for name, said := range map[string]string{
+		"a file that waits":     fmt.Sprint(r.eng.heldArgs("/f", &rec)...),
+		"a folder out of sight": folderOutOfSight(rec).Error(),
+	} {
+		if !strings.Contains(said, "being released") || strings.Contains(said, "19") {
+			t.Errorf("%s: %s", name, said)
+		}
+	}
 }

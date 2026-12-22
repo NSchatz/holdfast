@@ -183,12 +183,14 @@ immediately.)
 
 **A release and a swap can want the same original.** An interrupted run can leave a source whose
 undo link is still there, with a record whose window closes later. A job that then swaps that file
-uses the link again and gives the record a new window, just before its rename. The release claims a
-record in the ledger just before it removes the file. Whichever is first wins, also between two
-processes on one ledger: the release leaves a record that was given a new window, and the job skips
-a file whose original is being released (`undo-retention-failed`) until the next scan. A claim left
-by a process that died is finished by the first pass ten minutes later, and until then the record
-still leads to the original.
+uses the link again. If that window has closed, or closes within ten minutes, the record gets a new
+one just before the rename. The release claims a record in the ledger just before it removes the
+file. Whichever is first wins, also between two processes on one ledger: the release leaves a record
+that was given a new window, and the job skips a file whose original is being released
+(`undo-retention-failed`) until the next scan. It skips it too while a record that may name the same
+link lies in a folder that cannot be looked at. `holdfast restore` holds a release back in the same
+way, for ten minutes. A claim left by a process that died is finished by the first pass ten minutes
+later. Until then the record still leads to the original, and is listed as `being released`.
 
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A

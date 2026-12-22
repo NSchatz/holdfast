@@ -2309,7 +2309,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 	if e.Cfg.UndoEnabled() {
-		if err := e.undo().cannotRetain(f, key); err != nil {
+		if err := e.undo().cannotRetain(ctx, f, key); err != nil {
 			if storageMoved("read this file", "") {
 				return nil
 			}
@@ -2994,6 +2994,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				// retain may have made its area on the storage that took this one's place. This
 				// removes it only while it is empty.
 				_ = os.Remove(filepath.Join(dir, UndoDirName))
+				return nil
+			}
+			if errors.Is(rerr, errSourceReplaced) {
+				e.Log.Warn("FAIL (source changed before the swap - refusing to overwrite the newer content)", "file", f, "err", rerr)
+				_ = os.Remove(tmp)
+				out.Reason = "source changed before the swap"
+				record(store.Failed, GateSwap, out)
 				return nil
 			}
 			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
