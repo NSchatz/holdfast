@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"maps"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -285,6 +285,26 @@ func TestLedger_KeepsTheResultsOfAnUnreadFolderInBatches(t *testing.T) {
 	}
 	if last, _, _ := st.LastFinishedHealthSweep(ctx); last.Counts != (store.HealthCounts{OK: n, Unreadable: 1}) {
 		t.Errorf("the sweep counts %+v, want %d kept and the folder", last.Counts, n)
+	}
+}
+
+// A finish drops what an earlier one had copied by itself too, whoever calls it.
+func TestLedger_AFinishDropsAnInterruptedCopy(t *testing.T) {
+	ctx := context.Background()
+	st := openLedger(t, filepath.Join(t.TempDir(), "jobs.db"))
+	defer func() { _ = st.Close() }()
+	t0 := time.Unix(1_790_000_000, 0)
+	sw, err := st.StartHealthSweep(ctx, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(t, st, sw.ID, "/lib/copied.mkv", store.HealthCorrupt, "old", t0.Add(-time.Hour))
+	record(t, st, sw.ID, "/lib/checked.mkv", store.HealthOK, "", t0)
+	if err := st.FinishHealthSweep(ctx, sw.ID, t0, store.HealthUnread{}); err != nil {
+		t.Fatal(err)
+	}
+	if last, _, _ := st.LastFinishedHealthSweep(ctx); last.Counts != (store.HealthCounts{OK: 1}) {
+		t.Errorf("the sweep counts %+v, want the one file it checked", last.Counts)
 	}
 }
 
