@@ -108,17 +108,20 @@ func TestUndoLeftover_ADryRunLeavesIt(t *testing.T) {
 func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		replaced bool
+		change   func(r *undoRig, t *testing.T, src string)
 		recorded bool
 		unlisted bool
 		kept     bool
 		said     string
 	}{
-		{"source in place", false, false, false, false, ""},
-		{"source in place, recorded", false, true, false, true, ""},
-		{"source replaced", true, false, false, true, "the link to that original is kept"},
-		{"source replaced, recorded", true, true, false, true, ""},
-		{"nobody can say", true, true, true, true, "could not establish whether an undo record names this link"},
+		{"source in place", nil, false, false, false, ""},
+		{"source in place, recorded", nil, true, false, true, ""},
+		{"source replaced", another, false, false, true, "the link to that original is kept"},
+		{"source replaced by one of its size and time", (*undoRig).twin, false, false, true, "the link to that original is kept"},
+		{"source gone", gone, false, false, true, "the link to that original is kept"},
+		{"source replaced, recorded", another, true, false, true, ""},
+		{"nobody can say", another, true, true, true, "could not establish whether an undo record names this link"},
+		{"the link cannot be looked at", closedArea, false, false, true, "cannot be looked at"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newUndoRig(t, nil, "tv")
@@ -133,13 +136,13 @@ func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 				if tc.unlisted {
 					r.eng.Store = unlistedStore{r.ts}
 				}
-				if tc.replaced {
-					r.replace(t, src)
-					return nil
+				if tc.change != nil {
+					tc.change(r, t, src)
 				}
 				return errors.New("given up")
 			}
 			r.process(t, src)
+			_ = os.Chmod(filepath.Dir(link), 0o755)
 			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Failed {
 				t.Fatalf("the fixture's job is %s (found %v), want it given up", row.Status, ok)
 			}
@@ -159,6 +162,55 @@ func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 				t.Errorf("a warning named the link = %v, want %v:\n%s", named, tc.said != "", r.logs)
 			}
 		})
+	}
+}
+
+func another(r *undoRig, t *testing.T, src string) { r.replace(t, src) }
+
+func gone(_ *undoRig, t *testing.T, src string) {
+	if err := os.Remove(src); err != nil {
+		t.Error(err)
+	}
+}
+
+// twin replaces src by other bytes that its fingerprint cannot tell from the first.
+func (r *undoRig) twin(t *testing.T, src string) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := probe.Fingerprint(src)
+	data[len(data)-1] ^= 0xff
+	if err := errors.Join(os.Remove(src), os.WriteFile(src, data, 0o600), os.Chtimes(src, fi.ModTime(), fi.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+	if probe.Fingerprint(src) != key {
+		t.Fatal("the fixture's second file has a fingerprint of its own")
+	}
+}
+
+func closedArea(_ *undoRig, t *testing.T, src string) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may look into any directory")
+	}
+	if err := os.Chmod(filepath.Join(filepath.Dir(src), UndoDirName), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two jobs can want the same leftover gone. The one that comes second has nothing to say about it.
+func TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	r.restart(t, windowOff)
+	key := probe.Fingerprint(src)
+	r.eng.Store = &askedStore{r.ts, func() { _ = os.Remove(link) }}
+	if err := r.eng.undo().removeLeftover(context.Background(), src, key); err != nil {
+		t.Errorf("removeLeftover = %v, want nothing in the way", err)
 	}
 }
 
