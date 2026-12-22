@@ -215,13 +215,13 @@ func TestSnapshot_FailedRefreshKeepsLastGoodValueOrReportsUnavailable(t *testing
 	advance(ledgerFigureInterval)
 	advance(5 * time.Second)
 
-	data, err := hub.SnapshotJSON(ctx)
-	if err != nil {
+	if _, err := hub.SnapshotJSON(ctx); err != nil {
 		t.Fatalf("SnapshotJSON over a failing ledger: %v", err)
 	}
 	settle(t, hub)
 	// The frame that follows the failure, not the one that went out while it was read.
-	if data, err = hub.SnapshotJSON(ctx); err != nil {
+	data, err := hub.SnapshotJSON(ctx)
+	if err != nil {
 		t.Fatalf("SnapshotJSON after the failed refresh: %v", err)
 	}
 	if cs.aggregates != 2 {
