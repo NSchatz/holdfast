@@ -1298,8 +1298,11 @@ type HealthLedger interface {
 	// StartHealthSweep opens a new sweep, after dropping the checks of every sweep older
 	// than the newest finished one.
 	StartHealthSweep(ctx context.Context, at time.Time) (HealthSweep, error)
-	// FinishHealthSweep marks a running sweep finished and writes its counts.
-	FinishHealthSweep(ctx context.Context, id int64, at time.Time) error
+	// FinishHealthSweep marks a running sweep finished and writes its counts, keeping the
+	// last results of the folders it did not read.
+	FinishHealthSweep(ctx context.Context, id int64, at time.Time, unread HealthUnread) error
+	// DropKeptHealthChecks drops what an interrupted FinishHealthSweep left in a sweep.
+	DropKeptHealthChecks(ctx context.Context, id int64) error
 	// LatestHealthSweep is the newest sweep, finished or not.
 	LatestHealthSweep(ctx context.Context) (HealthSweep, bool, error)
 	// LastFinishedHealthSweep is the newest sweep that ran to the end.
@@ -1310,6 +1313,7 @@ type HealthLedger interface {
 	HealthCheckOf(ctx context.Context, sweepID int64, path string) (HealthCheck, bool, error)
 	// HealthCountsOf counts one sweep's checks by result.
 	HealthCountsOf(ctx context.Context, sweepID int64) (HealthCounts, error)
-	// HealthProblems lists the files one sweep found corrupt or unreadable.
+	// HealthProblems lists the files one sweep found corrupt, and the files and folders it
+	// could not read.
 	HealthProblems(ctx context.Context, sweepID int64, limit int) ([]HealthCheck, error)
 }
