@@ -121,4 +121,6 @@ flag govulncheck                "$(st has '^(\.govulncheck-suppressions\.yaml$|s
 flag govulncheck_selftest       "$(st has '^scripts/govulncheck')"
 flag config_selftest            "$( { has '^(config\.example\.yaml|testdata/config-invalid)' || in_vet internal/config || in_vet cmd/holdfast; } && echo 0 || echo 1)"
 flag package                    "$(st has '^(Dockerfile|\.dockerignore|docker-compose\.yml|scripts/smoke-image\.sh)$')"
-flag pr_scope_selftest          "$(st has '^scripts/pr-(scope|shard)')"
+# Its cases hold what internal/server, internal/metrics and internal/config may import, so it runs
+# whenever a change reaches the first two; internal/config is a dependency of both.
+flag pr_scope_selftest          "$( { has '^scripts/pr-(scope|shard)' || in_vet internal/server || in_vet internal/metrics; } && echo 0 || echo 1)"

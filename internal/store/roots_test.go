@@ -133,7 +133,7 @@ func TestS0169_AC4_HeldBySourceIsExactlyTheRowsHeldByUndoWindowSums(t *testing.T
 	if err := s.MarkRestored(ctx, "/lib/restored.mkv", 150); err != nil {
 		t.Fatalf("MarkRestored: %v", err)
 	}
-	if err := s.DropRetained(ctx, "/lib/released.mkv"); err != nil {
+	if err := s.DropRetained(ctx, "/lib/released.mkv", "/lib/released.mkv.retained"); err != nil {
 		t.Fatalf("DropRetained: %v", err)
 	}
 

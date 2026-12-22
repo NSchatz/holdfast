@@ -1505,7 +1505,7 @@ func TestHeldByUndoWindow_IsItsOwnFigureBesideTheReclaimedTotal(t *testing.T) {
 	}
 
 	// Release one: the held figure falls by exactly that original's size.
-	if err := s.DropRetained(ctx, "/a/one.mkv"); err != nil {
+	if err := s.DropRetained(ctx, "/a/one.mkv", "/a/.holdfast-undo/one"); err != nil {
 		t.Fatal(err)
 	}
 	if held, err = s.HeldByUndoWindow(ctx); err != nil {
@@ -1515,7 +1515,7 @@ func TestHeldByUndoWindow_IsItsOwnFigureBesideTheReclaimedTotal(t *testing.T) {
 	}
 
 	// Release the other: it falls to zero, and the reclaimed total is still what it was.
-	if err := s.DropRetained(ctx, "/a/two.mkv"); err != nil {
+	if err := s.DropRetained(ctx, "/a/two.mkv", "/a/.holdfast-undo/two"); err != nil {
 		t.Fatal(err)
 	}
 	if held, err = s.HeldByUndoWindow(ctx); err != nil {

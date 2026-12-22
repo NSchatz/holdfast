@@ -21,11 +21,14 @@ PR, and read CI. A PR merges when its checks are green on its branch with main m
 PR body.
 
 **A PR runs only what its change touches, in 2 minutes or less** (`pr.yml`): `scripts/pr-scope.sh` picks the packages
-the diff touches and every package that depends on them, and each check or selftest whose inputs changed; the job
-prints its elapsed time and warns, never fails, past 2 minutes. internal/engine's real encodes never run on a PR. A PR
+the diff touches and every package that depends on them, and each check or selftest whose inputs changed. The job
+`elapsed` is the run's one verdict: red when a job failed or was cancelled, or was skipped though the plan asked for it. It
+prints the elapsed time and warns, never fails, past 2 minutes. internal/engine's real-encode suite never runs on a PR. A PR
 that touches the engine or anything it depends on vets it and runs its fast tests under `-race` in their own job
 (`engine-fast`): the tests its mutation slice names in `.gremlins.yaml`, which is their only list. The job is red if the
-list cannot be read or is empty, if it names a test that does not exist, or if a named test did not run and pass. A
+list cannot be read or is empty, if it names a test that does not exist, or if a named test did not run and pass. The
+same job runs `TestProbeBudget_ProgressAddsNoSubprocess` in a step of its own: it encodes for real, so it is not in the
+slice, where every mutant would pay for it. A
 change to the Makefile, a workflow or `go.mod` runs every package, every check and those fast tests, but not the rest of
 the engine's suite.
 The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, weights in
@@ -109,4 +112,5 @@ is applied to, which packages are in the mutation domain and why each exclusion 
 request runs against what the schedule runs, and how to reproduce either by hand ·
 `docs/hardware-reports.md` how a hardware report is run, what it records and what it redacts · `docs/client-reports.md` the same for the owner's live check of Plex, Jellyfin, Sonarr and Radarr ·
 `docs/encode-memory.md` the encode memory watchdog, the mux-queue bounds on every ffmpeg argv, and the
-reproduction attempt behind them.
+reproduction attempt behind them · `docs/encode-stall.md` why an encode can get stuck, when it counts as stuck, what the
+limit rests on and what ending it does.

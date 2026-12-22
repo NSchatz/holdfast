@@ -121,6 +121,7 @@ build can record is here, and a token with no row fails the documentation check.
 | `no-room` | the filesystem the job's working file would be written to (the source's own, or the scratch filesystem when `scratch_dir` is set) has less free space than the source's size plus `job_min_free_gb`, even with nothing the other jobs in flight reserved counted against it. Nothing is encoded and the source is untouched; its `warn` log line names the directory, the free space, the source size and the margin. Re-decided on every pass and never counted toward `max_failures`, so the file is offered again on the first scan after space is freed |
 | `storage-not-accepted` | while this file encoded, its directory stopped being the storage it was when the job started ([docs/filesystem.md](filesystem.md#after-the-start)). That is asked before an encode error or a gate's rejection is recorded, and again before the swap. The encode is not used, no undo link is taken and the source is untouched; its `warn` log line names the path, what was found and the `allow_non_local` entry that would allow it. Re-decided on every pass and never counted toward `max_failures`. A file refused before its job starts records no row |
 | `earlier-original-held` | a live undo record still names this file's path, or the path its swap would publish to, so a swap would leave the original that record holds with nothing able to restore it ([docs/undo.md](undo.md#an-earlier-original-is-still-held)). Nothing is swapped and the record is kept; the log line names the record, its original and when its window closes. Recorded too where the ledger could not say just before the swap. Re-decided on every pass and never counted toward `max_failures`, so the file is taken on the first scan after that original is restored or released |
+| `undo-leftover-not-removed` | the undo window is off, and a link an interrupted run took of this original could not be removed from `.holdfast-undo`, so a swap would leave the original there with nothing to restore or release it ([docs/undo.md](undo.md#turning-it-back-off)). Nothing is encoded; the `warn` log line names the link and the error. Re-decided on every pass and never counted toward `max_failures`, so the file is taken on the first scan after the link can be removed or is gone |
 | `operator-excluded` | an operator withheld this path from the pipeline |
 | `hardware-unavailable` | the job's hardware encoder (the one configured, or every one `encoder: auto` may choose) did not pass this host's start-time probe at the depth the job needs, and the library root's `hw_fallback` is `skip`; re-decided on every pass, so the file is offered again once the hardware or the fallback allows it |
 | `restored-original` | an operator put this original back through the undo window; it is never re-encoded by a later scan |
@@ -133,7 +134,7 @@ instead of trusting it. Every terminal row in `/api/history` (and in the SSE sna
 | Field | On | What it is |
 |---|---|---|
 | `reason` | failed | the error that rejected it (the encode error, or **which gate** refused the output) |
-| `reason` | skipped | **which guard** fired - `already-at-target-codec`, `better-codec-family`, `low-bitrate`, `hardlinked`, `symlinked-source`, `interlaced`, `dolby-vision`, `hdr10-plus`, `incomplete-hdr-metadata`, `exotic-pixel-format`, `multi-video-stream`, `unreadable-stream-list`, `source-damaged`, `undetermined-source-height`, `downscale-unacknowledged`, `unknown-field-order`, `telecine-cadence`, `target-already-exists`, `undo-retention-failed`, `no-room`, `storage-not-accepted`, `earlier-original-held`, `restored-original`, `operator-excluded`, `hardware-unavailable`, `dolby-vision-profile-7`, `dolby-vision-no-mastering-display`, `dolby-vision-frame-rate`, `dynamic-hdr-tool-missing`, `hdr10-plus-unreadable`, `dolby-vision-conversion-failed` |
+| `reason` | skipped | **which guard** fired - `already-at-target-codec`, `better-codec-family`, `low-bitrate`, `hardlinked`, `symlinked-source`, `interlaced`, `dolby-vision`, `hdr10-plus`, `incomplete-hdr-metadata`, `exotic-pixel-format`, `multi-video-stream`, `unreadable-stream-list`, `source-damaged`, `undetermined-source-height`, `downscale-unacknowledged`, `unknown-field-order`, `telecine-cadence`, `target-already-exists`, `undo-retention-failed`, `no-room`, `storage-not-accepted`, `earlier-original-held`, `undo-leftover-not-removed`, `restored-original`, `operator-excluded`, `hardware-unavailable`, `dolby-vision-profile-7`, `dolby-vision-no-mastering-display`, `dolby-vision-frame-rate`, `dynamic-hdr-tool-missing`, `hdr10-plus-unreadable`, `dolby-vision-conversion-failed` |
 | `encoder` | any job that reached the encoder | the encoder that ran (`cpu`, `svtav1`, `nvenc`, …) - a skip, or a file with no readable video stream, never gets that far and records none |
 | `profile` | every terminal row | the `encode_profiles` entry that supplied this job's settings, `""` for the top-level ones. `encoder` alone stops answering "what ran" once two encoders can run in one scan, and a **skip** carries it too - the profile is what decided the file was already at its target codec. `""` is a **real value**, not a missing measurement, so the key is always present |
 | `vmaf_mean`, `vmaf_min` | done, and a VMAF-rejected failure | the pooled harmonic mean **and the worst frame** |
@@ -580,15 +581,15 @@ deletes or repairs a file, and there is no endpoint that does.
 | field | meaning |
 |---|---|
 | `enabled`, `interval_hours` | whether this daemon's configuration schedules a sweep, and `health_sweep_interval_hours` |
-| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now |
-| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words |
+| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now, or only files on [storage that is away](design/health-sweep.md#storage-away) are left |
+| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words, or the storage that is away. Where storage is back and still named here, restart holdfast |
 | `next_due_at` | Unix seconds the next sweep is due: the last one's finish plus the interval. `null` while a sweep is under way, before any has finished, or with the sweep off |
 | `current` | the sweep under way - or interrupted and waiting to resume - or `null` |
-| `last_completed` | the newest sweep that ran to the end, or `null` |
+| `last_completed` | the newest sweep that ran to the end, or `null`. A sweep does not end while library storage is away, so this stays the last one that saw all of it. A [folder it could not read](design/health-sweep.md#unread-folders) is a problem of its own, and the counts then include the last results for the files in it |
 
 Each sweep carries `id`, `started_at`, `finished_at` (`null` while it runs), `checked` (the files
 it has recorded a result for; a sweep under way does not know how many are still to come),
-`ok`, `corrupt`, `unreadable`, and `problems`: the files it found corrupt or unreadable, by path,
+`ok`, `corrupt`, `unreadable`, and `problems`: the files it found corrupt, and the files and folders it could not read, by path,
 at most 500, with `problems_truncated` saying the list was cut. Each problem is `path`, `result`,
 `reason` (for `corrupt`, the last error ffmpeg printed), `checked_at` and `size`. Every time is
 Unix seconds.
@@ -1125,6 +1126,11 @@ never an unrecorded deletion - and a replacement holdfast kept is never handed b
 it were a source. Files holdfast retained this way are named `*.__holdfast-replacement__.*` and are left
 alone by every later run, whether or not a record of them survived.
 
+With the [undo window](undo.md) open, the report also names the link it holds to the original. If the
+swap was applied, that link may be the only copy left, so holdfast neither restores nor releases it:
+move it over the source path to go back, or remove it by hand once you are sure. Put back, it is a file
+like any other: a later run encodes it again unless `exclude_paths` keeps it out.
+
 Moving a replacement to that name is itself a write into the media directory, and the failure that
 strands a replacement is often the same failure that denies the write - a library that has gone
 read-only refuses the swap, the move to the held-back name and the record in the job store alike. So a
@@ -1178,8 +1184,8 @@ What a prune will never do, whatever you set:
   recorded verdict at all - which is a re-encode outright for a row parked at `max_failures` (the count was
   the only thing holding it) and for a `skipped / restored-original` row (see below). **So a row is only ever
   removed when the scan listed the directory that file should be in, the file was not there** (gone, or
-  replaced by different content) **and the storage it was on still is**
-  ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
+  replaced by different content), **the directory holds something else and the storage it was on is still
+  there** ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
 
   A row whose recorded decision inputs have MOVED is re-opened by the scan whether it was pruned or not -
   that is the point of recording them - but re-opening runs the guards again rather than the encoder, and a
@@ -1199,17 +1205,20 @@ What a prune will never do, whatever you set:
 one of them is load-bearing, so **its ledger is bounded by the library and not by `history_retention_rows`,
 and a prune pass may remove nothing at all**. The ledger can therefore sit above the bound; the retention
 pass logs how many rows it kept, and splits them into the files that are still in the library, the
-directories this run could not list, and the storage that is not what it was at the start. If your `jobs.db` is large because your library is large, this key is
-not the tool for it: that is one row per file you own, and deleting it would cost you a second lossy
-generation of the file it describes.
+directories this run could not list, and the files whose absence proves nothing: their folder is empty
+or cannot be read, or their storage is not what it was at the start. Rows of that last kind are not
+reported on every pass where they are the only ones kept. If your `jobs.db` is large because your library
+is large, this key is not the tool for it: that is one row per file you own, and deleting it would cost
+you a second lossy generation of the file it describes.
 
 **Known limitations.** The bound is a **row count** only - there is no age-based or per-status policy. It
 does not shrink `jobs.db` on disk: pruning bounds the rows, and SQLite reuses the freed pages (there is no
 `VACUUM`). Non-terminal rows are never pruned - they are work, not history. Rows under a directory the run
 could not list are kept, deliberately and indefinitely: an unmounted subtree looks exactly like a library
-you emptied, and pruning on that absence would re-encode the lot when it came back. With retention enabled,
-each pass stats the files behind the terminal rows it examines, which is one extra stat per row on top of
-the scan that just ran. And with retention disabled (the default) the table's growth is visible through the
+you emptied, and pruning on that absence would re-encode the lot when it came back. Rows of files missing
+from an empty folder are kept until it holds something. With retention enabled, each pass stats the file
+behind each terminal row it examines, on top of the scan that just ran; for one that is missing it looks
+at the file once more and, before and after that, at its folder and its storage. And with retention disabled (the default) the table's growth is visible through the
 metrics that already exist: `holdfast_queue_depth{state}` is read from the store on every scrape, over every
 status including the terminal ones.
 
@@ -1224,6 +1233,10 @@ Every terminal row, oldest first, one JSON object per line, using **the same fie
 publishes for a row** - the export calls that same projection, so the two cannot drift. It is a local,
 operator-run read of your own store: no listener, no port, no network surface, and it never writes to the
 store it reads.
+
+The file `--out` creates is mode `0600`, like [a new ledger](docker.md#ledger-permissions), because its rows
+name the files in your library. To let another account read it, `chmod` it afterwards, or redirect stdout to a
+file of your own making.
 
 **"Never writes" is enforced, not promised.** The ledger is opened `mode=ro`, so SQLite itself refuses
 every write, and - unlike starting the daemon - the export **does not migrate**. That matters most in the
@@ -1321,7 +1334,7 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   | `holdfast_bytes_held_past_undo_window` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` held only because the retention kept it past the window: the space a playback, the ceiling or `undo_retain_min_free_gb` will return. Absent on the same terms |
   | `holdfast_health_sweep_files_checked_total{result}` | files the library health sweep fully decoded and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
   | `holdfast_health_sweep_corrupt_files` | files the newest FINISHED health sweep found corrupt, read at scrape time | the damage the library holds as of that sweep. Absent until a sweep has finished: nobody having looked is not zero. Alert on any rise |
-  | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |
+  | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, and [folders](design/health-sweep.md#unread-folders) counted as one each, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |
   | `holdfast_health_sweep_last_completed_timestamp_seconds` | Unix time the newest health sweep finished, read at scrape time | whether the sweep is keeping up. Older than the interval plus a sweep's length means it is not; absent until one has finished |
   | `holdfast_playback_suspect_files` | swapped files whose playback evidence is a suspected stall - recent sessions ending at one point well before the end, on two or more clients or with a resume that got nowhere - read at scrape time through the reporting door | replacements real viewers cannot get through. Alert on any rise: each is named, with the restore command while its original is retained, on `GET /api/playback` and in a `warn` record. Absent unless `playback_source` is set and until a poll has read the history to its end |
   | `holdfast_playback_played_through_files` | swapped files a session has played through since the swap and no stall is suspected in, read at scrape time | context for the figure above: how much of what was swapped has been watched to the end. Absent on the same terms |

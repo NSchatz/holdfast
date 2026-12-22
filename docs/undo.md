@@ -70,7 +70,8 @@ replaced is still held. A figure that could not be read is `null`, never `0`.
 **A source it cannot retain is skipped, not swapped.** The window's whole promise is
 that a swap can be undone. If the second link cannot be taken - the retention area
 cannot be created, the name is occupied, the filesystem refuses - the file is skipped
-with the reason `undo-retention-failed` and the source is left byte-for-byte intact. It
+with the reason `undo-retention-failed` and the source is left byte-for-byte intact. That is
+asked before the encode where it can be seen by then, and settled right before the swap. It
 is a **mutable** skip, exactly like the hardlink guard: fix the condition and the next
 scan reclaims the file.
 
@@ -148,14 +149,19 @@ the record up to date. With the window off that file waits as well, since no new
 written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
-that has happened, but three things still leave an original in `.holdfast-undo` that no command
-lists, restores or releases:
+that has happened, and a rename that reported an error but is seen to have taken effect
+(`applied-despite-error`) gets its record like any other. Four things still leave an original in
+`.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
 - a ledger that cannot be written. The log line `swapped, but could not record the retained
   original` names the file;
-- a rename that reported an error although it took effect, or may have (`applied-despite-error` and
-  `indeterminate`). The ledger records that outcome, but no undo record.
+- a swap nobody can vouch for (`indeterminate`). A record would release the original when its
+  window closes, and it may be the last copy. The log names the link, and so does
+  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove;
+- another program that replaces or removes the file in the instant before its swap. holdfast then
+  swaps nothing, and keeps its link to the earlier file because it may be the last copy. The log
+  line `the link to that original is kept` names it.
 
 ## When the window closes
 
@@ -174,6 +180,18 @@ release removes its name and returns **zero**, and says zero. (The same manual p
 notes the space is also held while any process still has the file open, which nothing
 can observe from here - so a returned figure is what became available, at best,
 immediately.)
+
+**A release and a swap can want the same original.** An interrupted run can leave a source whose
+undo link is still there, with a record whose window closes later. A job that then swaps that file
+uses the link again. If that window has closed, or closes within ten minutes, the record gets a new
+one just before the rename. A record that knows the file by another name, through a link to its
+folder, always gets a full one, because it goes on holding the same link. The release claims a record in the ledger just before it removes the
+file. Whichever is first wins, also between two processes on one ledger: the release leaves a record
+that was given a new window, and the job skips a file whose original is being released
+(`undo-retention-failed`) until the next scan. It skips it too while a record that may name the same
+link lies in a folder that cannot be looked at. `holdfast restore` holds a release back in the same
+way, for ten minutes. A claim left by a process that died is finished by the first pass ten minutes
+later. Until then the record still leads to the original, and is listed as `being released`.
 
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A
@@ -197,7 +215,9 @@ after the reroot releases them there.
 And it holds only while the **storage is there**. A library that is not mounted looks exactly
 like one somebody emptied, so where the root or a mount above the recorded path
 [is not what it was when holdfast started](filesystem.md#storage-that-goes-away), the record is
-**kept** and the original is released on a later pass, once that storage is back. (A retained original that IS on disk is released at its
+**kept** and the original is released on a later pass, once that storage is back. The record is
+kept too where the nearest folder still there above that path is empty, whether a drive is away or
+the files were deleted, until that folder holds something. (A retained original that IS on disk is released at its
 recorded path as always, under a configured root or not.)
 
 ## Holding an original until it has been played
@@ -276,7 +296,12 @@ already left behind keeps its own promise:
 - **A link this tool holds is still discounted** by the hardlink guard, so a retention
   left behind by an interrupted run does not turn into a `hardlinked` skip the moment
   the key changes - which would park that file for good, since what would clear the skip
-  is the extra link going away and the extra link is this tool's own.
+  is the extra link going away and the extra link is this tool's own. Before such a file is
+  encoded, and again right before its swap, the leftover link is removed: with the window off the
+  swap records nothing, and the link would be left holding an original that nothing restores or
+  releases. If it cannot be removed the file is skipped, `undo-leftover-not-removed`, without an
+  encode, and the log names the link. Fix the permissions of its directory, or remove the link by
+  hand, and the next scan takes the file.
 - **A stale `undo-retention-failed` skip is cleared** on the next scan. With the window
   off no retention is attempted, so a retention failure is no longer a reason to skip
   anything.
@@ -296,7 +321,8 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 - **The retained original is not there, and neither is the file holdfast swapped in**, or what is
   at its path is another file or cannot be read. The record is **kept**: that is what storage that
   is not mounted looks like. Mount it and restore again. If the original really was deleted, the
-  running daemon drops the record once its window has closed.
+  running daemon drops the record once its window has closed, unless
+  [the folder was left empty](filesystem.md#storage-that-goes-away).
 - **The retained original could not be read**, for a reason other than its absence. The record is
   kept: that is no finding about the file.
 - **The retained original is not at its recorded path, and that path lies under no configured

@@ -449,7 +449,8 @@ load, from the CPU quota the process really has: `max(1, floor(quota / cores_per
 from the same quota, and the perceptual gate's threads are divided across the gates that may score
 at once ([docs/design/quality-gate.md](docs/design/quality-gate.md#gate-threading)). An encode
 that grows toward the container's memory limit fails fast instead of sitting at the limit
-([docs/encode-memory.md](docs/encode-memory.md)). How these meet a container's `cpus:` limit:
+([docs/encode-memory.md](docs/encode-memory.md)), and one whose ffmpeg has done nothing at all for 30
+minutes is ended and its job fails ([docs/encode-stall.md](docs/encode-stall.md)). How these meet a container's `cpus:` limit:
 **[docs/docker.md](docs/docker.md#workers-cpus-and-max-load)**.
 
 `serve` scans once at start and on demand; `scan_interval_sec` (default `0`) adds a rescan every
