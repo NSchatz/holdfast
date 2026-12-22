@@ -4,6 +4,9 @@
 # nightly on main (ci.yml); this decides only what a PR waits for.
 #
 # Usage: scripts/pr-scope.sh <base-ref>      (changed files = git diff <merge-base>...HEAD)
+#        scripts/pr-scope.sh --merge-commit  (HEAD is the merge commit GitHub makes of a pull
+#          request, and its first parent the base: a checkout of depth 2 is enough. pr.yml runs it
+#          in several jobs, and one commit gives each of them the same answer)
 #        scripts/pr-scope.sh --files <file>  (changed files read from <file>, one per line)
 #
 # Prints key=value lines for $GITHUB_OUTPUT:
@@ -26,7 +29,15 @@ changed=""
 all=0
 if [ "${1:-}" = "--files" ]; then
   changed="$(cat "$2")"
-elif base="$(git merge-base "${1:?usage: pr-scope.sh <base-ref> | --files <file>}" HEAD 2>/dev/null)"; then
+elif [ "${1:-}" = "--merge-commit" ]; then
+  # Any other commit's first parent is not the base: the diff would be too small.
+  if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+    changed="$(git diff --name-only --no-renames 'HEAD^1' HEAD)"
+  else
+    echo "pr-scope: HEAD is not a merge commit; running everything" >&2
+    all=1
+  fi
+elif base="$(git merge-base "${1:?usage: pr-scope.sh <base-ref> | --merge-commit | --files <file>}" HEAD 2>/dev/null)"; then
   changed="$(git diff --name-only --no-renames "$base" HEAD)"  # a move lists both paths
 else
   echo "pr-scope: no merge base with $1; running everything" >&2

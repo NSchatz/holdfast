@@ -21,14 +21,16 @@ PR, and read CI. A PR merges when its checks are green on its branch with main m
 PR body.
 
 **A PR runs only what its change touches, in 2 minutes or less** (`pr.yml`): `scripts/pr-scope.sh` picks the packages
-the diff touches and every package that depends on them, and each check or selftest whose inputs changed; the job
-prints its elapsed time and warns, never fails, past 2 minutes. internal/engine's real encodes never run on a PR. A PR
+the diff touches and every package that depends on them, and each check or selftest whose inputs changed. The job
+`elapsed` is the run's one verdict: red when a job failed or was cancelled, or was skipped though the plan asked for it. It
+prints the elapsed time and warns, never fails, past 2 minutes. internal/engine's real encodes never run on a PR. A PR
 that touches the engine or anything it depends on vets it and runs its fast tests under `-race` in their own job
 (`engine-fast`): the tests its mutation slice names in `.gremlins.yaml`, which is their only list. The job is red if the
 list cannot be read or is empty, if it names a test that does not exist, or if a named test did not run and pass. A
 change to the Makefile, a workflow or `go.mod` runs every package, every check and those fast tests, but not the rest of
 the engine's suite.
-The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, weights in
+The tests run in 8 shards, which start at once and work the packages out themselves from the pull request's merge
+commit (`pr-scope.sh --merge-commit`), dealt by expected duration (`scripts/pr-shard.sh`, weights in
 `scripts/pr-shard-weights.tsv`); when the shards drift apart, `scripts/pr-shard-weights-refresh.sh <run id>` rebuilds
 the weights from a green run's uploaded `go test -json`.
 `mutation.yml` stays diff-scoped on every PR. **The full gate runs nightly on main** (`ci.yml`: `make check` with the
