@@ -161,6 +161,7 @@ func nTemp(t *testing.T, dir string) int {
 type testStore struct {
 	*store.SQLite
 	root string
+	path string // the ledger file, for a second process on it
 }
 
 // findPath walks root for the first file whose path contains sub. Returns "" if
@@ -277,12 +278,13 @@ func boolPtr(b bool) *bool { return &b }
 func newTestStore(t *testing.T, root string) *testStore {
 	t.Helper()
 	dbDir := t.TempDir() // sibling temp dir, never scanned as a library root
-	st, err := store.Open(filepath.Join(dbDir, "jobs.db"))
+	path := filepath.Join(dbDir, "jobs.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &testStore{SQLite: st, root: root}
+	return &testStore{SQLite: st, root: root, path: path}
 }
 
 // run builds an engine over root with the given encoder and config mutation, then
@@ -3307,9 +3309,9 @@ func (w *writeCountingStore) Retain(ctx context.Context, r store.Retained) error
 	return w.Store.Retain(ctx, r)
 }
 
-func (w *writeCountingStore) DropRetained(ctx context.Context, sourcePath string) error {
+func (w *writeCountingStore) DropRetained(ctx context.Context, sourcePath, retainedPath string) error {
 	w.note(sourcePath, "DropRetained")
-	return w.Store.DropRetained(ctx, sourcePath)
+	return w.Store.DropRetained(ctx, sourcePath, retainedPath)
 }
 
 func (w *writeCountingStore) MarkRestored(ctx context.Context, sourcePath string, at int64) error {
@@ -3710,6 +3712,7 @@ func TestMutableGuard_StillClearsWhenTheConditionResolves(t *testing.T) {
 		{"no_room", SkipNoRoom},
 		{"storage_not_accepted", SkipStorageNotAccepted},
 		{"earlier_original_held", SkipEarlierOriginalHeld},
+		{"undo_leftover", SkipUndoLeftoverNotRemoved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

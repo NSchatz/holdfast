@@ -802,6 +802,10 @@ type Retained struct {
 	Stamp SchemaStamp
 }
 
+// BeingReleased reports whether a release sweep has claimed the record and is removing its file. The
+// claim is its time, negative, in ExpiresAt, which is then no expiry to show anybody.
+func (r Retained) BeingReleased() bool { return r.ExpiresAt < 0 }
+
 // ErrRetentionLive is Retain refusing to replace a live record of another original.
 var ErrRetentionLive = errors.New("a live undo record already holds an earlier original of this path")
 
@@ -1220,11 +1224,22 @@ type Store interface {
 	// swap that has just been undone.
 	MarkRestored(ctx context.Context, sourcePath string, at int64) error
 
-	// DropRetained deletes a retention record outright: the release sweep once the retained
-	// name is gone, and a restore that finds the original no longer on disk. In both cases
-	// there is nothing left to restore, and a record that promised one would be a promise
-	// the tool cannot keep.
-	DropRetained(ctx context.Context, sourcePath string) error
+	// DropRetained deletes the LIVE record of the original of sourcePath held at retainedPath: the
+	// release sweep once the retained name is gone, and a restore that finds the original no
+	// longer on disk. In both cases there is nothing left to restore, and a record that
+	// promised one would be a promise the tool cannot keep. Both paths are matched, because a
+	// caller acts on a record it read earlier: by now another process may have released that
+	// original and swapped the next file there, and the record then at sourcePath is the only
+	// thing that can restore or release THAT one. A record that is not the one meant is left.
+	DropRetained(ctx context.Context, sourcePath, retainedPath string) error
+
+	// SetRetentionExpiry changes the expiry of the live record r, and DropRetentionAsRead deletes
+	// it, each only while the record is still exactly the one the caller read: the same swap, the
+	// same retained path and the same expiry, not restored. False says it is not, and nothing was
+	// changed. They are what a release sweep and a job that takes the same retained original again
+	// settle it with, one process against another: whichever writes first, the other sees it.
+	SetRetentionExpiry(ctx context.Context, r Retained, expiresAt int64) (bool, error)
+	DropRetentionAsRead(ctx context.Context, r Retained) (bool, error)
 
 	// SearchPath returns the rows in statuses whose PATH contains term, newest transition
 	// first and capped at limit, together with how many matched over the WHOLE ledger.
@@ -1283,8 +1298,11 @@ type HealthLedger interface {
 	// StartHealthSweep opens a new sweep, after dropping the checks of every sweep older
 	// than the newest finished one.
 	StartHealthSweep(ctx context.Context, at time.Time) (HealthSweep, error)
-	// FinishHealthSweep marks a running sweep finished and writes its counts.
-	FinishHealthSweep(ctx context.Context, id int64, at time.Time) error
+	// FinishHealthSweep marks a running sweep finished and writes its counts, keeping the
+	// last results of the folders it did not read.
+	FinishHealthSweep(ctx context.Context, id int64, at time.Time, unread HealthUnread) error
+	// DropKeptHealthChecks drops what an interrupted FinishHealthSweep left in a sweep.
+	DropKeptHealthChecks(ctx context.Context, id int64) error
 	// LatestHealthSweep is the newest sweep, finished or not.
 	LatestHealthSweep(ctx context.Context) (HealthSweep, bool, error)
 	// LastFinishedHealthSweep is the newest sweep that ran to the end.
@@ -1295,6 +1313,7 @@ type HealthLedger interface {
 	HealthCheckOf(ctx context.Context, sweepID int64, path string) (HealthCheck, bool, error)
 	// HealthCountsOf counts one sweep's checks by result.
 	HealthCountsOf(ctx context.Context, sweepID int64) (HealthCounts, error)
-	// HealthProblems lists the files one sweep found corrupt or unreadable.
+	// HealthProblems lists the files one sweep found corrupt, and the files and folders it
+	// could not read.
 	HealthProblems(ctx context.Context, sweepID int64, limit int) ([]HealthCheck, error)
 }
