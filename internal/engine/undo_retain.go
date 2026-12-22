@@ -232,7 +232,7 @@ func (u *UndoWindow) enforceFloor(ctx context.Context, held []store.Retained, re
 				"past its undo window on this filesystem is released before a playback or the ceiling released it",
 				"path", rs[i].SourcePath, "retained_at", rs[i].RetainedAt, "free_bytes", free, "floor_bytes", floor)
 			switch u.settle(ctx, rs[i], releaseFloor, rep) {
-			case releasedFailed, releasedUnrooted:
+			case releasedFailed, releasedUnrooted, releasedStorageAway:
 				keep = append(keep, rs[i]) // its record stays, and so does what it holds
 			}
 		}

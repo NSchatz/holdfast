@@ -104,7 +104,7 @@ unleash:
 # engine, so a test named here is a test a pull request waits for.
 holdfast-slices:
   - package: internal/engine
-    files: [verify.go, swap.go, undo.go, source_room.go]
+    files: [verify.go, swap.go, undo.go, storage.go, source_room.go]
     tests:
       # verify.go: the VMAF floors, length parity, the size gate, stream identity and the structural gates.
       - TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects
@@ -176,6 +176,34 @@ holdfast-slices:
       - TestSwapUndo_AnIndeterminateOutcomeHOLDSTheRetainedOriginal
       - TestSwapUndo_AnUntouchedSourceReleasesTheRetentionItNoLongerNeeds
       - TestS0177AC11_AnUnrecordedLinkAtEitherRetainedNameIsNotReadAsForeign
+      # storage.go: what a missing file means while its storage is away.
+      - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
+      - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows
+      - TestStorage_AMountThatMovesDuringTheDecisionIsNotADeletion
+      - TestStorage_ANestedMountAwayLeavesItsSiblingsToCarryOn
+      - TestStorage_StorageThatComesBackIsEvidenceAgain
+      - TestStorage_AnOrdinaryDeletionIsStillADeletion
+      - TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty
+      - TestStorage_ARootFilledSinceTheStartAndEmptiedIsNewlyEmpty
+      - TestStorage_AnIdleAutomountIsTheStorageItMounts
+      - TestStorage_StorageThatReturnsDuringTheLookIsStillItself
+      - TestStorage_StorageThatCannotBeOpenedOverABareStartIsRemembered
+      - TestStorage_AMountWithoutARecordOfItsOwnIsNoOrdinaryFolder
+      - TestStorage_ALinkThatLeadsNowhereIsNoDeletedFolder
+      - TestStorage_AMountThatLeavesBeforeTheTableIsReadIsNotAnOrdinaryFolder
+      - TestStorage_APathWhereStorageChangedProvesNothingAgain
+      - TestStorage_AMountOnlyASwapHasSeenIsRemembered
+      - TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway
+      - TestStorage_AnExcludedMountIsLeftAlone
+      - TestStorage_ARunNarrowedToOneRootLeavesTheOthersAlone
+      - TestStorage_AMountTheWalkDeclinedIsLeftAlone
+      - TestStorage_AnExcludedFolderTheWalkNeverMetKeepsItsRecord
+      - TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord
+      - TestStorage_AFolderMadeAgainIsAnOrdinaryFolder
+      - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence
+      - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
+      - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
+      - TestStorage_AReplacedFileGivesUpItsOldRow
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -148,7 +149,12 @@ func TestUndo_ReleaseKeepsAMissingRetentionUnderNoConfiguredRoot(t *testing.T) {
 func TestUndo_RestoreRefusesAndKeepsAMissingRetentionUnderNoConfiguredRoot(t *testing.T) {
 	f := newUnrootedFixture(t)
 	moved := f.retain(t, filepath.Join(f.oldRoot, "moved.mkv"), false)
-	gone := f.retain(t, filepath.Join(f.newRoot, "gone.mkv"), false)
+	gone := f.retain(t, filepath.Join(f.newRoot, "gone.mkv"), true)
+	gone.SwappedFingerprint = probe.Fingerprint(gone.SwappedPath)
+	if err := f.st.Retain(context.Background(), gone); err != nil {
+		t.Fatal(err)
+	}
+	mustRemove(t, gone.RetainedPath)
 
 	_, err := f.u.Restore(context.Background(), moved.SourcePath)
 	if !errors.Is(err, ErrRetentionUnrooted) {

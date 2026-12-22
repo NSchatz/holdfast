@@ -1,0 +1,399 @@
+package engine
+
+// Missing storage: absence is evidence only while the storage is the same storage.
+//
+// Two deletes read "the file is not there" as "the file is gone": the retention pass prunes a
+// ledger row (rowIsSpent) and the undo window drops the record of a retained original
+// (releaseOne). When the storage under a library goes away while the daemon runs, its bare
+// mountpoint still lists, empty, and every file on it is "not there". Acting on that encodes
+// the library again when the mount returns, and orphans originals that still exist.
+//
+// So both ask the guard here first. It holds what the startup walk saw at each library root
+// and each mount beneath one, and draws no conclusion about a path while any of those above it
+// is missing, cannot be listed, has become empty or is another directory.
+//
+// A path where TWO storages have been seen in this process proves nothing from then on: which
+// of them a missing file was on is unknown. That is a mount that appeared over a directory the
+// walk listed, a mountpoint that was bare at the start, and one library put in place of
+// another. The one exception is what an ordinary outage looks like: storage that held files,
+// then something that lists nothing, then the first again.
+//
+// Storage is told apart by device, filesystem id and inode. A FUSE or network filesystem, or a
+// device number used again, can repeat all three, and then nothing here sees the difference.
+//
+// An ORDINARY directory that is empty or gone, on storage that is present, stays evidence. Only
+// a root and a mount carry the emptiness rule.
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"github.com/NSchatz/holdfast/internal/startup"
+)
+
+// The reasons a path is no evidence, where the reason is fixed text.
+const (
+	storageMissing      = "it is not there"
+	storageOther        = "it is not the storage that was there at the start"
+	storageChanged      = "other storage has been there since the start, so which one a missing file was on is unknown"
+	storageEmptied      = "it is empty and was not before"
+	storageUnidentified = "its storage could not be identified: "
+	storageUnlisted     = "it could not be listed: "
+	storageDangling     = "it is a link that leads nowhere: the storage it led to is away, or the folder was deleted"
+	storageUncovered    = "it is excluded, or the startup walk could not read it or declined it"
+	storageUnchecked    = "this run was started for one file, and did not check this library root"
+)
+
+// errStorageMoved is a directory that changed while it was being looked at.
+var errStorageMoved = errors.New("it changed while it was being looked at")
+
+// storagePoint is a library root, a mount beneath one, or where a mount appeared later.
+type storagePoint struct {
+	// was is the directory at the start: its device, filesystem and inode. The zero value,
+	// which is a mount that appeared later, matches nothing.
+	was startup.Info
+	// hadEntries is whether it has ever listed anything as was, which is what makes an empty
+	// listing now a change.
+	hadEntries bool
+	// changed is whether other storage has been seen here that a missing file may have been on.
+	changed bool
+}
+
+// storageGuard is what one engine knows of its storage. No lock is held across a filesystem
+// call, so a mount that has stopped answering blocks only the pass that asked about it.
+type storageGuard struct {
+	// Set once, before the first question.
+	walk     *startup.Storage // nil without a startup check
+	excluded func(dir string) bool
+	declined map[string]string // what the walk did not cover, and why
+
+	mu     sync.Mutex
+	points map[string]storagePoint // by cleaned path
+	away   map[string]string       // what has been reported, and why
+	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
+
+	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
+	// test cannot mount, so it substitutes one.
+	host func() startup.Platform
+}
+
+// recordStorage takes the storage the startup walk saw, and is the start every later question
+// is compared with, so only an engine's first walk records any. It reads nothing: the walk's
+// own answers are what the coverage was decided on, and storage that went away since then is
+// seen as gone.
+func (e *Engine) recordStorage(res startup.Result) {
+	if res.Storage == nil {
+		return
+	}
+	e.storageOnce.Do(func() {
+		g := &e.storage
+		g.walk, g.excluded = res.Storage, e.Cfg.DirectoryExcluded()
+		g.declined, g.points = map[string]string{}, map[string]storagePoint{}
+		for _, dir := range res.Uncovered {
+			g.declined[dir] = storageUncovered
+		}
+		for _, dir := range slices.Concat(e.Cfg.LibraryRoots, res.Mounts) {
+			dir = filepath.Clean(dir)
+			if was, covered := res.Storage.Directory(dir); covered {
+				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
+			}
+		}
+		for _, root := range res.Unclassified {
+			g.declined[filepath.Clean(root)] = storageUnchecked
+		}
+	})
+}
+
+// storageGuard returns the engine's guard. An engine given no startup walk takes its library
+// roots as they are at first use.
+func (e *Engine) storageGuard() *storageGuard {
+	e.storageOnce.Do(func() {
+		g := &e.storage
+		g.excluded, g.points = e.Cfg.DirectoryExcluded(), map[string]storagePoint{}
+		for _, root := range e.Cfg.LibraryRoots {
+			was, empty, why := lookIn(g.platform(), root)
+			g.points[filepath.Clean(root)] = storagePoint{was: was, hadEntries: why == "" && !empty}
+		}
+	})
+	return &e.storage
+}
+
+func (g *storageGuard) platform() startup.Platform {
+	if g.host != nil {
+		return g.host()
+	}
+	return startup.System(nil, nil)
+}
+
+func (g *storageGuard) point(dir string) (storagePoint, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p, ok := g.points[dir]
+	return p, ok
+}
+
+// update changes the point at dir, making one where there is none.
+func (g *storageGuard) update(dir string, change func(*storagePoint)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.points[dir]
+	change(&p)
+	g.points[dir] = p
+}
+
+// sighted looks at the storage under a directory a pass has just listed, so that a mount which
+// appeared there is known before it goes away again. The pass lists every directory above it
+// too, so only dir itself is asked about: a stat and a statfs, and the mount table once more
+// when its inode is not one already known (isOther).
+func (g *storageGuard) sighted(log *slog.Logger, dir string) {
+	dir = filepath.Clean(dir)
+	host := g.platform()
+	live, err := host.Inspect(dir)
+	if err != nil {
+		return
+	}
+	for d := dir; ; d = filepath.Dir(d) {
+		if p, ok := g.point(d); ok {
+			if d != dir {
+				if other, err := g.isOther(host, dir, live, p.was); err == nil && !other {
+					return
+				}
+			}
+			break
+		}
+		if d == filepath.Dir(d) {
+			return
+		}
+	}
+	if at, why := g.check(dir); why != "" {
+		g.report(log, at, why)
+	}
+}
+
+// check reports where what holds dir is no evidence about a missing file, and why; why is ""
+// when it all is. dir itself need not exist: a directory deleted from storage that is present
+// is an ordinary deletion.
+func (g *storageGuard) check(dir string) (at, why string) {
+	dir = filepath.Clean(dir)
+	var chain []string // the points at or above dir, nearest first
+	for d := dir; ; d = filepath.Dir(d) {
+		if why, ok := g.declined[d]; ok {
+			return d, why
+		}
+		if g.excluded(d) {
+			return d, storageUncovered
+		}
+		if _, ok := g.point(d); ok {
+			chain = append(chain, d)
+		}
+		if d == filepath.Dir(d) {
+			break
+		}
+	}
+	if len(chain) == 0 {
+		return dir, storageUncovered
+	}
+	host := g.platform()
+	for _, d := range slices.Backward(chain) {
+		if why := g.checkPoint(host, d); why != "" {
+			return d, why
+		}
+	}
+	// Between the nearest point and dir, a directory on other storage is a mount that appeared.
+	// The topmost is the mount itself, so one mount is one point and one report.
+	// One that could not be told is no evidence now, and nothing to remember.
+	nearest, _ := g.point(chain[0])
+	unknownAt, unknown := "", ""
+	for d := dir; d != chain[0]; d = filepath.Dir(d) {
+		other := false
+		live, err := host.Inspect(d)
+		if err == nil {
+			other, err = g.isOther(host, d, live, nearest.was)
+		}
+		switch {
+		case notThere(err):
+			// A link that is still there says that what it led to was not deleted through it.
+			if _, err := os.Lstat(d); err == nil {
+				unknownAt, unknown = d, storageDangling
+			}
+		case err != nil:
+			unknownAt, unknown = d, storageUnidentified+err.Error()
+		case other:
+			at = d
+		}
+	}
+	if at == "" {
+		return unknownAt, unknown
+	}
+	g.update(at, func(p *storagePoint) { p.changed = true })
+	return at, storageOther
+}
+
+// isOther reports whether dir, beneath a point that was above, is on a mount of its own. A
+// mount of the SAME filesystem shows only as another inode, and so does a folder deleted and
+// made again; the mount table tells those two apart, and is asked once for each such folder.
+// Where it cannot be read there is no answer, which is an error; nor is there where dir changed
+// before the table was read, since the answer is then about something else.
+func (g *storageGuard) isOther(host startup.Platform, dir string, live, above startup.Info) (bool, error) {
+	if live.DevID != above.DevID || live.Region.FS != above.Region.FS {
+		return true, nil
+	}
+	if g.walk == nil {
+		return false, nil
+	}
+	if was, covered := g.walk.Directory(dir); covered && was == live {
+		return false, nil
+	}
+	g.mu.Lock()
+	known := g.plain[dir] == live
+	g.mu.Unlock()
+	if known {
+		return false, nil
+	}
+	mounted, err := host.MountPoint(dir)
+	if err != nil || mounted {
+		return mounted, err
+	}
+	if again, err := host.Inspect(dir); err != nil || again != live {
+		return false, errStorageMoved
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.plain == nil {
+		g.plain = map[string]startup.Info{}
+	}
+	g.plain[dir] = live
+	return false, nil
+}
+
+// checkPoint is check for one point.
+func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
+	p, _ := g.point(dir)
+	live, empty, why := lookIn(host, dir)
+	switch {
+	case live == (startup.Info{}):
+		return why
+	case live != p.was:
+		// A start that held nothing was a bare mountpoint, and this is what it was waiting for.
+		// Other storage that lists something is another library.
+		if !p.hadEntries || (why == "" && !empty) {
+			g.update(dir, func(p *storagePoint) { p.changed = true })
+		}
+		return storageOther
+	case p.changed:
+		return storageChanged
+	case why != "":
+		return why
+	case !empty:
+		g.update(dir, func(p *storagePoint) { p.hadEntries = true })
+	case p.hadEntries:
+		return storageEmptied
+	}
+	return ""
+}
+
+// confirmGone reports whether a file under dir is gone from storage that is present. The caller
+// has already looked and not found it; gone looks again, between two checks of the storage. So
+// a mount that was away for the caller's look and is back by the first check is caught, and so
+// is one that goes away after that check and is still away at the second. One that goes away
+// AND comes back between the two checks is not: nothing here can see that.
+func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() bool) bool {
+	present := func() bool {
+		at, why := g.check(dir)
+		if why == "" {
+			return true
+		}
+		g.report(log, at, why)
+		return false
+	}
+	return present() && gone() && present()
+}
+
+// report says that a path is no evidence, once until it clears (beginPass), and once more where
+// it turns out that it never will.
+func (g *storageGuard) report(log *slog.Logger, at, why string) {
+	g.mu.Lock()
+	was, known := g.away[at]
+	known = known && (why != storageChanged || was == storageChanged)
+	if !known {
+		if g.away == nil {
+			g.away = map[string]string{}
+		}
+		g.away[at] = why
+	}
+	g.mu.Unlock()
+	switch {
+	case known:
+	case why == storageUncovered || why == storageUnchecked:
+		log.Info("the undo record of a missing original is kept: this run does not read the folder it was in, "+
+			"so it cannot tell a deleted file from missing storage", "path", at, "why", why)
+	default:
+		log.Warn("library storage is not what it was at the start, so a file missing there is not taken as deleted: "+
+			"no ledger row is pruned and no undo record is dropped for it",
+			"path", at, "why", why,
+			"next", "put the storage back as it was at the start; if the change is meant, or this does not clear, "+
+				"restart holdfast with the storage mounted")
+	}
+}
+
+// beginPass reports, once per change and not once per pass, each root and mount whose storage
+// went away or came back since the last pass.
+func (g *storageGuard) beginPass(log *slog.Logger) {
+	g.mu.Lock()
+	dirs := make([]string, 0, len(g.points))
+	for d := range g.points {
+		dirs = append(dirs, d)
+	}
+	for d := range g.away {
+		if _, ok := g.points[d]; !ok {
+			dirs = append(dirs, d)
+		}
+	}
+	g.mu.Unlock()
+	slices.Sort(dirs)
+	for _, d := range dirs {
+		at, why := g.check(d)
+		if why != "" {
+			g.report(log, at, why) // at is d, or the point above it that hides d
+			continue
+		}
+		g.mu.Lock()
+		was, cleared := g.away[d]
+		delete(g.away, d)
+		g.mu.Unlock()
+		if cleared {
+			log.Info("library storage is back: a file missing there is taken as deleted again", "path", d, "was", was)
+		}
+	}
+}
+
+// lookIn reports what dir is and whether it lists nothing, both of the one directory it opens:
+// by path, storage that comes back between the two questions would answer one each. Opening
+// comes first because it is what mounts an automount; a stat of an idle one describes only its
+// trigger. why is "" when both questions were answered. live is the zero value when dir could
+// not be identified; a directory that cannot be opened is still identified by its path.
+func lookIn(host startup.Platform, dir string) (live startup.Info, empty bool, why string) {
+	f, err := os.Open(dir)
+	switch {
+	case notThere(err):
+		return live, false, storageMissing
+	case err != nil:
+		live, _ = host.Inspect(dir)
+		return live, false, storageUnlisted + err.Error()
+	}
+	defer func() { _ = f.Close() }()
+	// The descriptor's own name in /proc leads to the open directory, whatever dir names by now.
+	if live, err = host.Inspect(fmt.Sprintf("/proc/self/fd/%d", f.Fd())); err != nil {
+		return startup.Info{}, false, storageUnidentified + err.Error()
+	}
+	if _, err = f.Readdirnames(1); err != nil && err != io.EOF {
+		return live, false, storageUnlisted + err.Error()
+	}
+	return live, err == io.EOF, ""
+}

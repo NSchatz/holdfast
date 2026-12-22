@@ -150,6 +150,15 @@ type UndoWindow struct {
 	// them nil and reads internal/diskfree.
 	freeBytes func(path string) (uint64, error)
 	fsID      func(path string) (string, error)
+
+	// storage is the engine's guard (storage.go): what tells an original that is gone from one
+	// whose storage is away. nil outside an engine, where nothing recorded the storage at a
+	// start to compare with.
+	storage *storageGuard
+
+	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
+	// place and looking for the retained original again. Production leaves it nil.
+	beforeLastLook func()
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -166,6 +175,7 @@ func (e *Engine) undo() *UndoWindow {
 	u := NewUndoWindow(e.Cfg, e.Store, e.Log)
 	u.now = e.undoNow
 	u.afterArea = e.hookUndoArea
+	u.storage = e.storageGuard()
 	return u
 }
 
@@ -396,6 +406,11 @@ func sameFile(a, b string) bool {
 // content this tool did not write.
 func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retainedPath string, sourceBytes int64) error {
 	nowT := u.clock()
+	if u.storage != nil {
+		// Remembers a mount that appeared here or above, which no pass may have listed; the next
+		// pass reports it.
+		_, _ = u.storage.check(filepath.Dir(sourcePath))
+	}
 	return u.Store.Retain(ctx, store.Retained{
 		SourcePath:         sourcePath,
 		SwappedPath:        swappedPath,
@@ -491,6 +506,11 @@ type ReleaseReport struct {
 	Unrooted        int
 	UnrootedExample string
 
+	// StorageAway counts the expired retentions whose retained original was not found while its
+	// storage was not what it was at the start. Their records are KEPT: the original may still
+	// be on the storage that is away (storage.go, which also logs it, once and not per pass).
+	StorageAway int
+
 	// The retention past the window (undo_retain.go), all zero while it is off. HeldPastWindow
 	// and HeldPastWindowBytes are the originals whose window has closed and that this pass KEPT;
 	// ReleasedPlayed, ReleasedCeiling and ReleasedFloor split Released by why each of those
@@ -559,8 +579,8 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 
 // settle releases one retention whose time has come, for the reason why, and records what that
 // did in rep: a released original's record is dropped, as is the record of one no longer on disk
-// under a configured root; every other outcome keeps the record for the next pass. It reports
-// what the release did.
+// under a configured root whose storage is present; every other outcome keeps the record for the
+// next pass. It reports what the release did.
 func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseReason, rep *ReleaseReport) releaseKind {
 	bytes, kind := u.releaseOne(r)
 	switch kind {
@@ -586,6 +606,9 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 		if rep.UnrootedExample == "" {
 			rep.UnrootedExample = r.RetainedPath
 		}
+	case releasedStorageAway:
+		// Kept, deliberately: see ReleaseReport.StorageAway.
+		rep.StorageAway++
 	case releasedFailed:
 		// Left in place deliberately: the record still describes a real retained
 		// original, so the next pass tries again rather than forgetting a file the
@@ -598,11 +621,12 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 type releaseKind int
 
 const (
-	releasedFreed    releaseKind = iota // the last name went; the space came back
-	releasedShared                      // the name went; the data survives elsewhere, so nothing came back
-	releasedMissing                     // there was nothing there to release
-	releasedUnrooted                    // not there, and under no configured root; the record stays
-	releasedFailed                      // the name could not be removed; the record stays
+	releasedFreed       releaseKind = iota // the last name went; the space came back
+	releasedShared                         // the name went; the data survives elsewhere, so nothing came back
+	releasedMissing                        // there was nothing there to release
+	releasedUnrooted                       // not there, and under no configured root; the record stays
+	releasedStorageAway                    // not there, and neither is its storage; the record stays
+	releasedFailed                         // the name could not be removed; the record stays
 )
 
 // releaseOne removes one retained name and reports what that actually returned.
@@ -627,6 +651,9 @@ func (u *UndoWindow) releaseOne(r store.Retained) (int64, releaseKind) {
 		}
 		if !u.underARoot(r.RetainedPath) {
 			return 0, releasedUnrooted
+		}
+		if u.storage != nil && !u.storage.confirmGone(u.Log, areaParent(r), func() bool { return isGone(r.RetainedPath) }) {
+			return 0, releasedStorageAway
 		}
 		u.Log.Warn("the retained original is no longer on disk - nothing to release",
 			"path", r.SourcePath, "retained", r.RetainedPath)
@@ -683,12 +710,31 @@ var (
 	// other than its absence (a permission, an I/O error, a stale handle). The record is
 	// KEPT: that is no finding about the file.
 	ErrRetentionUnreadable = errors.New("the retained original could not be read")
+	// ErrRetentionStorageAway means the retained original is not there and neither is anything
+	// that shows its storage is, which is what storage that is not mounted looks like. The
+	// record is KEPT: a restore runs on its own, with nothing recorded at a start to compare
+	// with, so the very file the swap left is its only evidence (swappedInPlace).
+	ErrRetentionStorageAway = errors.New("the retained original is not on disk, and nothing shows that its storage is there")
 )
 
 // notThere reports whether a stat error says the path does not exist: no entry at it, or a
 // component of it that is not a directory. Every other error leaves that open.
 func notThere(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// isGone reports whether path is not there now. A stat that fails otherwise is not an answer.
+func isGone(path string) bool {
+	_, err := os.Stat(path)
+	return notThere(err)
+}
+
+// swappedInPlace reports whether the file the swap left is at its path, with the fingerprint
+// recorded for it. A stat that fails for any reason, and another file at that path, show
+// nothing about the storage.
+func swappedInPlace(r store.Retained) bool {
+	fi, err := os.Stat(r.SwappedPath)
+	return err == nil && probe.AttributesOf(fi).String() == r.SwappedFingerprint
 }
 
 // underARoot reports whether p lies under one of the configured library roots: the test
@@ -735,6 +781,18 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 			return res, fmt.Errorf("%w: %s is not on disk under that path (recorded for %s); the record is kept - "+
 				"if that library root moved, `holdfast reroot --from <old root> --to <new root>` carries it to the new path",
 				ErrRetentionUnrooted, r.RetainedPath, r.SourcePath)
+		}
+		// The swapped file is asked for BEFORE the second look at the retained original, so
+		// storage that comes back in between is seen rather than taken for a deletion.
+		proven := swappedInPlace(r)
+		if u.beforeLastLook != nil {
+			u.beforeLastLook()
+		}
+		if !proven || !isGone(r.RetainedPath) {
+			return res, fmt.Errorf("%w: %s (recorded for %s) is missing, and the file holdfast swapped in at %s is not there as "+
+				"it was left; the record is kept - if that storage is not mounted, mount it and restore again; if the original was "+
+				"deleted, the running daemon drops the record once its undo window has closed",
+				ErrRetentionStorageAway, r.RetainedPath, r.SourcePath, r.SwappedPath)
 		}
 		// AC13: report it, drop the record, return nothing. A record promising a
 		// restore it cannot perform is worse than no record: it is the ledger lying
