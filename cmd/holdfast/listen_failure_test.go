@@ -119,16 +119,16 @@ func TestServe_ListenerFailureJoinsTheScanBeforeTheStoreCloses(t *testing.T) {
 		if !hold.openAtFinish {
 			t.Error("the job store was closed before the scan ended")
 		}
+		// That probe only means something if closing the store removes the file it looks for.
+		if _, err := os.Stat(hold.wal); !os.IsNotExist(err) {
+			t.Errorf("the write-ahead log is still there after serve returned (stat: %v), so its presence "+
+				"does not show an open store", err)
+		}
 	default:
 		t.Error("serve returned, and closed the job store, with a scan still in progress")
 		// Let the abandoned scan end before the temporary directory goes.
 		cancel()
 		hold.letGo()
 		<-hold.finished
-	}
-	// The probe above only means something if closing the store removes the file it looks for.
-	if _, err := os.Stat(hold.wal); !os.IsNotExist(err) {
-		t.Errorf("the write-ahead log is still there after serve returned (stat: %v), so its presence does "+
-			"not show an open store", err)
 	}
 }

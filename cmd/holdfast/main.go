@@ -1377,8 +1377,8 @@ func logPathFilters(cfg *config.Config, log *slog.Logger) {
 }
 
 // runServer is the serve core, parameterized on ctx so it is testable without
-// signals: it serves until ctx is cancelled, then drains gracefully. cmdServe wraps
-// it with a signal-bound context.
+// signals: it serves until ctx is cancelled or its listener fails, then drains gracefully
+// either way. cmdServe wraps it with a signal-bound context.
 func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr io.Writer) int {
 	// THE source-URL refusal site (LICENSE-3), and it is deliberately the first
 	// statement in the function. Every listener this program can create is created
@@ -1452,6 +1452,11 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	if reads != st {
 		defer func() { _ = reads.Close() }()
 	}
+
+	// Everything started below is bound to this context, so a listener failure can stop it
+	// all exactly as a signal does, by cancelling it.
+	ctx, stopWork := context.WithCancel(ctx)
+	defer stopWork()
 
 	ctrl := server.NewController(ctx, eng.RunOneshot, log)
 	hub := server.NewHub(reads, ctrl, log)
@@ -1587,6 +1592,9 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 		join, err := startNodes(ctx, cfg, eng, st, srv, log)
 		if err != nil {
 			fmt.Fprintf(stderr, "holdfast: refusing to start: %v\n", err)
+			// The media clients' sender is all that has been started by here, and it has been
+			// given nothing to send.
+			drainMediaClients()
 			return 1
 		}
 		joinNodes = join
@@ -1655,12 +1663,17 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 		}
 	}()
 
+	// From here on there is ONE way out, the sequence below, whatever ended the serving:
+	// returning past it would close the store under the work started above.
+	exit := 0
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down (signal) - draining connections")
 	case err := <-errCh:
 		fmt.Fprintf(stderr, "holdfast: server error: %v\n", err)
-		return 1
+		log.Info("shutting down (listener failed) - draining connections")
+		exit = 1
+		stopWork()
 	}
 	// Graceful shutdown: stop accepting, let handlers return (SSE streams already
 	// released via the cancelled base ctx). ctx is already cancelled, so use a
@@ -1688,7 +1701,7 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	// Every swap this daemon will commit has been committed and observed: keep attempting
 	// the rescan requests still pending for at most the drain bound, then exit regardless.
 	drainMediaClients()
-	return 0
+	return exit
 }
 
 // reportingDoor opens the handle every reporting read goes through: a READ-ONLY door
