@@ -2148,6 +2148,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	held := func(working string) (stop bool, err error) {
 		rec, err := e.recordInTheWay(ctx, f, key, f, final)
 		if err == nil && rec == nil {
+			rec, err = recordAtThePlace(ctx, e.Store, f, final)
+		}
+		if err == nil && rec == nil {
 			return false, nil
 		}
 		if working != "" {
@@ -3061,6 +3064,22 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		out.Reason = "source changed during encode (fingerprint " + key + " -> " + cur + ") - refused to overwrite newer content"
 		record(store.Failed, GateSwap, out)
 		return nil
+	}
+
+	// The link is the window's whole promise, so it is looked for once more. A record of it whose
+	// window closed since, or another process that gave up its own swap of this file, may have
+	// removed it.
+	if retained != "" {
+		if _, err := os.Lstat(retained); err != nil {
+			if storageMoved(swapping, tmp) {
+				return nil
+			}
+			e.Log.Info("skip (the link to the original is no longer there, so the swap could not be undone - source untouched)",
+				"file", f, "err", err)
+			_ = os.Remove(tmp)
+			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+			return nil
+		}
 	}
 
 	// Record BOTH files' rename-invariant attributes before attempting the rename, so

@@ -463,8 +463,9 @@ func sameEntry(a, b string) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {
 		return true
 	}
-	return strings.EqualFold(filepath.Base(a), filepath.Base(b)) &&
-		sameFile(filepath.Dir(a), filepath.Dir(b)) && sameFile(a, b)
+	nameA, nameB := filepath.Base(a), filepath.Base(b)
+	return strings.EqualFold(nameA, nameB) && sameFile(filepath.Dir(a), filepath.Dir(b)) &&
+		(nameA == nameB || sameFile(a, b))
 }
 
 // discard removes a retained link this run took of src but will not use, because the swap it

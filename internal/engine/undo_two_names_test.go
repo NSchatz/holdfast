@@ -5,7 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -25,33 +28,156 @@ func twoNames(t *testing.T) (r *undoRig, linked, real string) {
 	return r, filepath.Join(r.root, "a", "film.mkv"), real
 }
 
-// The second job swaps while the first is between its link and its swap. The first then finds
-// another file at its source and gives up, and must not take the second's original with it.
+// Another process swaps the film under its other name while this job is between its link and its
+// swap. This job then finds another file at its source and gives up, and must not take the other's
+// original with it. No lock of this process is held by the other.
 func TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal(t *testing.T) {
 	r, linked, real := twoNames(t)
-	sum := sha256f(t, real)
+	sum, key := sha256f(t, real), probe.Fingerprint(real)
 	r.restart(t, nil)
-	first := true
 	r.eng.hookAfterRetain = func(string) error {
-		if first {
-			first = false
-			r.process(t, linked)
+		other := r.eng.undo()
+		link, err := other.retain(context.Background(), linked, key)
+		if err != nil {
+			return err
 		}
-		return nil
+		r.replace(t, linked)
+		return other.record(context.Background(), linked, linked, link, 1)
 	}
 	r.process(t, real)
-
-	if row, ok := ledgerRowFor(t, r.ts, linked); !ok || row.Status != store.Done {
-		t.Fatalf("the fixture's second job is %s (found %v), want its swap done", row.Status, ok)
-	}
 	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Status != store.Failed {
-		t.Fatalf("the fixture's first job is %s (found %v), want it given up", row.Status, ok)
+		t.Fatalf("the fixture's job is %s (found %v), want it given up", row.Status, ok)
 	}
 	if rec := onlyRetained(t, r.ts); !exists(rec.RetainedPath) || sha256f(t, rec.RetainedPath) != sum {
 		t.Fatalf("the original is gone: %s", rec.RetainedPath)
 	}
 	if _, err := r.eng.Restore(context.Background(), linked); err != nil || sha256f(t, real) != sum {
 		t.Errorf("the original did not come back: %v", err)
+	}
+}
+
+// Two jobs of one process on one film write a working file each and take turns at the swap. The one
+// that waited then finds the other's record, and leaves the film alone.
+func TestUndoTwoNames_TwoJobsTakeTurns(t *testing.T) {
+	r, linked, real := twoNames(t)
+	sum := sha256f(t, real)
+	r.restart(t, nil)
+
+	both, outs := make(chan struct{}), make(chan string, 2)
+	var encoding, retaining atomic.Int32
+	r.eng.Enc = EncoderFunc(func(ctx context.Context, from, to string, props *probe.VideoProps) error {
+		outs <- filepath.Base(to)
+		if encoding.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+		case <-time.After(s0163Guard):
+			return errors.New("the two jobs never encoded together")
+		}
+		return r.rec.Encode(ctx, from, to, props)
+	})
+	waiting, overlapped := newCloseOnce(), newCloseOnce()
+	r.eng.hookTargetWait = func(string) { waiting.close() }
+	r.eng.hookAfterRetain = func(string) error {
+		if retaining.Add(1) > 1 {
+			overlapped.close()
+			return nil
+		}
+		select {
+		case <-waiting.ch:
+		case <-overlapped.ch:
+			t.Error("both jobs were between their link and their swap at once")
+		case <-time.After(s0163Guard):
+			t.Error("the second job never came to the swap")
+		}
+		return nil
+	}
+	done := make(chan error, 2)
+	for i, f := range []string{linked, real} {
+		go func() { done <- r.eng.ProcessFile(context.Background(), []string{"w0", "w1"}[i], f) }()
+	}
+	if err := errors.Join(<-done, <-done); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := <-outs, <-outs; strings.EqualFold(a, b) {
+		t.Errorf("both jobs wrote %s", a)
+	}
+	rec := onlyRetained(t, r.ts)
+	if sha256f(t, rec.RetainedPath) != sum {
+		t.Error("the record does not hold the original")
+	}
+	if waited := map[string]string{linked: real, real: linked}[rec.SourcePath]; waited == "" {
+		t.Errorf("the record is for %s", rec.SourcePath)
+	} else {
+		r.skippedAsHeld(t, waited)
+	}
+}
+
+// A new film waits for the earlier original whichever name its record has, and is not encoded.
+func TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName(t *testing.T) {
+	for name, pick := range map[string]func(linked, real string) (swapped, offered string){
+		"recorded by the link":        func(l, r string) (string, string) { return l, r },
+		"recorded by the real folder": func(l, r string) (string, string) { return r, l },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, linked, real := twoNames(t)
+			swapped, offered := pick(linked, real)
+			r.restart(t, nil)
+			h := r.swap(t, swapped)
+			next := r.replace(t, offered)
+			r.forget()
+			r.process(t, offered)
+			r.waits(t, offered, next, h)
+			// Nothing else in the folder waits with it.
+			beside := r.rec.source(t, filepath.Join(filepath.Dir(offered), "beside.mkv"))
+			r.process(t, beside)
+			if codecOf(t, r.ffprobe, beside) != "hevc" {
+				t.Error("another film in the folder was held back too")
+			}
+		})
+	}
+}
+
+// Storage that ignores case gives one entry two names. A hard link beside the film stands in for
+// that here: one folder, one file, and names that differ only in case.
+func TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile(t *testing.T) {
+	r, _, real := twoNames(t)
+	upper, other := filepath.Join(r.root, "a", "FILM.mkv"), filepath.Join(r.root, "tv", "Film.mkv")
+	if err := errors.Join(os.Link(real, upper), os.WriteFile(other, []byte("another film"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if !sameEntry(real, upper) || sameEntry(real, other) {
+		t.Errorf("one file = %v, another file = %v; want only the first to be the same entry", sameEntry(real, upper), sameEntry(real, other))
+	}
+	if placeKey(real) != placeKey(upper) {
+		t.Error("two jobs on one entry would hold two keys")
+	}
+	unlocked := make(chan struct{})
+	go func() { r.eng.lockSwapPaths(upper, real)(); close(unlocked) }()
+	select {
+	case <-unlocked:
+	case <-time.After(s0163Guard):
+		t.Fatal("a swap that changes only the case waits for itself")
+	}
+}
+
+// The link is the window's whole promise. One that is gone right before the swap means no swap.
+func TestUndoTwoNames_NothingIsSwappedOnceTheLinkIsGone(t *testing.T) {
+	r, _, real := twoNames(t)
+	sum := sha256f(t, real)
+	r.eng.hookAfterRetain = os.Remove
+	r.process(t, real)
+	if sha256f(t, real) != sum {
+		t.Fatal("the original was swapped away with nothing holding it")
+	}
+	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+	}
+	r.eng.hookAfterRetain = nil
+	r.process(t, real)
+	if codecOf(t, r.ffprobe, real) != "hevc" {
+		t.Error("the file was not taken on the next pass")
 	}
 }
 

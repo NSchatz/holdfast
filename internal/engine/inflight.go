@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -29,22 +33,41 @@ import (
 // is kept off a working file by its owner record instead (tempowner.go): pickTempPath skips a
 // candidate whose record a live owner holds.
 
-// workingPaths is the set of working paths the jobs in flight in this process have picked.
+// placeKey is one key for one name in one folder, however the path to it is spelled: the folder's
+// device and inode, and the name without case. Two jobs that reached one film through a folder and
+// a link to it, or in another case on storage that ignores case, then hold the same key. Names that
+// differ only in case on storage that tells them apart share a key too, which costs a wait. A folder
+// that cannot be looked at leaves the path itself.
+func placeKey(path string) string {
+	path = filepath.Clean(path)
+	fi, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return path
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return path
+	}
+	return fmt.Sprintf("%d:%d/%s", st.Dev, st.Ino, strings.ToLower(filepath.Base(path)))
+}
+
+// workingPaths is the working paths the jobs in flight in this process have picked, each with its
+// placeKey. The key is kept, since the folder may not be there to ask when the path is released.
 var workingPaths = struct {
 	mu   sync.Mutex
-	held map[string]bool
-}{held: map[string]bool{}}
+	held map[string]string
+}{held: map[string]string{}}
 
 // holdWorkingPath claims path for the job that picked it and reports false when another job
 // in flight already holds it. The claim lasts until releaseWorkingPath.
 func holdWorkingPath(path string) bool {
-	path = filepath.Clean(path)
+	key := placeKey(path)
 	workingPaths.mu.Lock()
 	defer workingPaths.mu.Unlock()
-	if workingPaths.held[path] {
+	if heldLocked(key) {
 		return false
 	}
-	workingPaths.held[path] = true
+	workingPaths.held[filepath.Clean(path)] = key
 	return true
 }
 
@@ -59,9 +82,19 @@ func releaseWorkingPath(path string) {
 
 // workingPathHeld reports whether a job in flight in this process holds path.
 func workingPathHeld(path string) bool {
+	key := placeKey(path)
 	workingPaths.mu.Lock()
 	defer workingPaths.mu.Unlock()
-	return workingPaths.held[filepath.Clean(path)]
+	return heldLocked(key)
+}
+
+func heldLocked(key string) bool {
+	for _, k := range workingPaths.held {
+		if k == key {
+			return true
+		}
+	}
+	return false
 }
 
 // targetLock is one swap target's lock and the number of jobs holding or waiting for it.
@@ -78,17 +111,16 @@ var swapTargets = struct {
 	locks map[string]*targetLock
 }{locks: map[string]*targetLock{}}
 
-// lockSwapTarget serializes, per target path, the stretch from the pre-swap check that no
+// lockSwapTarget serializes, per target (key, its placeKey), the stretch from the pre-swap check that no
 // file sits at final to the end of the swap that puts one there, and returns the unlock. A
 // job that finds another job inside that stretch for the same target waits for it; its own
 // check then sees the other job's replacement and refuses to clobber it.
-func (e *Engine) lockSwapTarget(final string) (unlock func()) {
-	final = filepath.Clean(final)
+func (e *Engine) lockSwapTarget(final, key string) (unlock func()) {
 	swapTargets.mu.Lock()
-	l := swapTargets.locks[final]
+	l := swapTargets.locks[key]
 	if l == nil {
 		l = &targetLock{}
-		swapTargets.locks[final] = l
+		swapTargets.locks[key] = l
 	}
 	l.refs++
 	swapTargets.mu.Unlock()
@@ -107,7 +139,7 @@ func (e *Engine) lockSwapTarget(final string) (unlock func()) {
 			l.mu.Unlock()
 			swapTargets.mu.Lock()
 			if l.refs--; l.refs == 0 {
-				delete(swapTargets.locks, final)
+				delete(swapTargets.locks, key)
 			}
 			swapTargets.mu.Unlock()
 		})
@@ -116,15 +148,18 @@ func (e *Engine) lockSwapTarget(final string) (unlock func()) {
 
 // lockSwapPaths locks both paths a swap writes to, the source's own and its target, and returns
 // the unlock. The claim is not enough for the source: it is keyed by the file's fingerprint, so
-// the next file at that path is another claim. The order is by name, so two jobs that want the
-// same two paths cannot each hold one of them.
+// the next file at that path is another claim. The order is by key, so two jobs that want the
+// same two paths cannot each hold one of them, and two names with one key are locked once.
 func (e *Engine) lockSwapPaths(f, final string) (unlock func()) {
-	f, final = filepath.Clean(f), filepath.Clean(final)
-	first := e.lockSwapTarget(min(f, final))
-	if f == final {
-		return first
+	fKey, finalKey := placeKey(f), placeKey(final)
+	if fKey == finalKey {
+		return e.lockSwapTarget(final, finalKey)
 	}
-	second := e.lockSwapTarget(max(f, final))
+	if finalKey < fKey {
+		f, fKey, final, finalKey = final, finalKey, f, fKey
+	}
+	first := e.lockSwapTarget(f, fKey)
+	second := e.lockSwapTarget(final, finalKey)
 	return func() { second(); first() }
 }
 

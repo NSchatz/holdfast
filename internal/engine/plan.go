@@ -247,11 +247,17 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 
 	// The earlier original, where ProcessFile asks for it. A ledger that cannot say makes this a
 	// file the pass cannot account for, as a run would leave it.
-	heldAt := func(paths ...string) bool {
+	heldAt := func(target string) bool {
 		if ledger == nil {
 			return false
 		}
-		rec, err := recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), paths...)
+		var rec *store.Retained
+		var err error
+		if target == "" {
+			rec, err = recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), f)
+		} else if rec, err = recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), target); err == nil && rec == nil {
+			rec, err = recordAtThePlace(ctx, ledger, f, target)
+		}
 		if err != nil {
 			pf.Unreadable, pf.Detail = true, errText(err)
 			return true
@@ -261,7 +267,7 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 		}
 		return rec != nil
 	}
-	if heldAt(f) {
+	if heldAt("") {
 		return pf
 	}
 

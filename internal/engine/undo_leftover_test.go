@@ -183,11 +183,16 @@ func TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink(t *testin
 					return errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
 				}
 			}
-			next := ""
+			next, early := "", tc.change != nil // the records are listed once more before that removal
 			r.eng.Store = &askedStore{r.ts, func() {
-				if next == "" && exists(link) {
-					next = r.replace(t, src)
+				if next != "" || !exists(link) {
+					return
 				}
+				if early {
+					early = false
+					return
+				}
+				next = r.replace(t, src)
 			}}
 			r.process(t, src)
 			if next == "" {

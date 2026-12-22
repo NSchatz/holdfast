@@ -12,6 +12,9 @@ package engine
 // encode. And right before the original is linked, with the paths locked (lockSwapPaths) from
 // there until the record is written: the record is written after the rename, where a refusal by
 // the store would come too late.
+//
+// The first asks by path, since it is asked of every file on every scan. The other two also find a
+// record that knows the file by another name (recordAtThePlace).
 
 import (
 	"context"
@@ -42,6 +45,27 @@ func recordInTheWay(ctx context.Context, r LedgerReader, cfg *config.Config, f, 
 				filepath.Clean(rec.RetainedPath) == retainedPathFor(f, key) && sameRegularFile(f, rec.RetainedPath)
 			if !own {
 				return &rec, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// recordAtThePlace returns a live undo record that knows one of paths by another name: through a
+// link to its folder, or in another case on storage that ignores case. Such a record is always in
+// the way, even one of this very file: a swap under this name would leave two records of one link,
+// and the first to expire would remove what the other still promises.
+func recordAtThePlace(ctx context.Context, r LedgerReader, paths ...string) (*store.Retained, error) {
+	rows, err := r.ListRetained(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range rows {
+		for _, named := range []string{rec.SourcePath, rec.SwappedPath} {
+			for _, p := range paths {
+				if filepath.Clean(named) != filepath.Clean(p) && sameEntry(named, p) {
+					return &rec, nil
+				}
 			}
 		}
 	}

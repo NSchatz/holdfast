@@ -212,6 +212,10 @@ holdfast-slices:
       - TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal
       - TestUndoTwoNames_ALinkRecordedUnderTheOtherNameIsNoLeftover
       - TestUndoTwoNames_ACopysRecordIsNotThisLinks
+      - TestUndoTwoNames_TwoJobsTakeTurns
+      - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
+      - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
+      - TestUndoTwoNames_NothingIsSwappedOnceTheLinkIsGone
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode

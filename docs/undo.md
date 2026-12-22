@@ -143,7 +143,8 @@ earlier original back after its replacement was itself replaced, copy it by hand
 log names: `holdfast restore` refuses to overwrite the newer file.
 
 This is checked before the job starts, again before its encode, and once more just before the
-swap. A ledger that cannot answer means no swap. The one record that does not hold a file back is
+swap. The last two also find a record that knows the file by another name, through a link to its
+folder or in another case on storage that ignores case. That record always holds the file back. A ledger that cannot answer means no swap. The one record that does not hold a file back is
 one an interrupted run left for that very file, still linked to it: the swap finishes and brings
 the record up to date. With the window off that file waits as well, since no new record would be
 written.
