@@ -255,6 +255,9 @@ func TestStorage_NothingIsConcludedWhileARootOrAMountIsAway(t *testing.T) {
 				if got := f.logged("WARN", awayText, "path="+dir+" ", strings.TrimSuffix(way.why, ": ")); got != 1 {
 					t.Errorf("%d warnings naming %s over two passes, want 1:\n%s", got, dir, f.logs)
 				}
+				if got := f.logged("WARN", awayText); got != 1 {
+					t.Errorf("%d warnings in all, want the 1 for %s and none for what lies beneath it:\n%s", got, dir, f.logs)
+				}
 			})
 		}
 	}
@@ -297,6 +300,16 @@ func TestStorage_AMountThatMovesDuringTheDecisionIsNotADeletion(t *testing.T) {
 		f := newStorageFixture(t, 1)
 		if ask(f, func() bool { return isGone(fileIn(f.nas, 0)) }) {
 			t.Error("a file that is there again was taken as deleted")
+		}
+	})
+	t.Run("away for the second look and back after it", func(t *testing.T) {
+		f := newStorageFixture(t, 1)
+		mount := f.unmount(t, f.nas)
+		if ask(f, func() bool {
+			defer mount()
+			return isGone(fileIn(f.nas, 0))
+		}) {
+			t.Error("a file was taken as deleted on a look made while its storage was away")
 		}
 	})
 	t.Run("away before the second look", func(t *testing.T) {
@@ -417,6 +430,9 @@ func TestStorage_AMountThatAppearsAfterTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.ids[f.dir] = "disk-late"
+	if at, _ := f.eng.storage.check(deep); at != f.dir {
+		t.Errorf("the mount is reported at %q, want the directory it covers, %s", at, f.dir)
+	}
 	mustRemove(t, fileIn(f.dir, 0))
 	f.pass(t)
 	if got := f.rows(t, f.dir); got != 3 {
