@@ -276,6 +276,11 @@ jobs:
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
           # A package takes under 90 s here, so 6 minutes is a hang and not a slow runner.
           PR_SHARD_TEST_FLAGS: "-race -timeout 6m"
+          # Under -race a Go program sleeps a second when it exits, so that a race in its last moments
+          # is still seen. The tests start the CLI dozens of times, each with that second: here, and in
+          # engine-fast below, it is off. A race seen before the exit still fails the process. The full
+          # gate (ci.yml, and release.yml's `make check`) keeps the second on purpose: do not set this there.
+          GORACE: atexit_sleep_ms=0
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
 
       - name: upload the shard's test timings
@@ -316,6 +321,7 @@ jobs:
           echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
 
       - name: the engine's fast tests (the slice in .gremlins.yaml, -race)
+        env: { GORACE: atexit_sleep_ms=0 } # why: the job `test`
         run: go run ./scripts/mutation-gate slice --package internal/engine --race --lanes 4
 
       # Not in the slice: it encodes for real, and every mutant would pay for it. go test exits zero
@@ -323,6 +329,7 @@ jobs:
       # is a stuck ffmpeg: go test then names the test and prints its goroutines, before the step ends.
       - name: a job's subprocess budget (TestProbeBudget, -race)
         timeout-minutes: 4
+        env: { GORACE: atexit_sleep_ms=0 } # why: the job `test`
         run: |
           set -euo pipefail
           t=TestProbeBudget_ProgressAddsNoSubprocess
