@@ -193,8 +193,9 @@ Each rule here has a reason:
   ([ledger totals](ledger-totals.md#null-is-not-zero)); the server's totals are over the whole
   ledger, so the page shows those and says "showing N of M".
 - **A figure's age is stated beside it.** The server answers every total (`queue_total`,
-  `history_total`, `leases_total`) and every whole-ledger aggregate with `age_seconds`: it may
-  serve them from a cache up to 30 seconds old, while the rows beside them are read fresh. Where
+  `history_total`, `leases_total`) and every whole-ledger aggregate with `age_seconds`, and the per-root
+  candidate and projection figures with `roots_age_seconds`: it may serve them from a cache
+  ([when it is read again](ledger-totals.md#refresh)), while the rows beside them are read fresh. Where
   that age is above zero the page writes it in words ("total as of 12 s before this read"); an
   age that is zero, null or absent is claimed as nothing. Where more rows are shown than the
   total counts, the page does not write "N of M": it says the total is the older of the two.

@@ -105,7 +105,7 @@ func dvCropEngine(t *testing.T, root string, mutate func(*config.Config), doviTo
 	t.Helper()
 	ffmpeg, realProbe := tools(t)
 	cfg := baseCfg(root)
-	cfg.CRF, cfg.PixelFormat, cfg.Crop = 30, "auto", crop.Auto
+	cfg.CRF, cfg.PixelFormat, cfg.Crop = 30, "auto", config.CropAuto
 	if mutate != nil {
 		mutate(&cfg)
 	}

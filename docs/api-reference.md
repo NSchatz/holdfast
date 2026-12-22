@@ -895,6 +895,12 @@ Each one carries the same envelope, and every part of it is load-bearing:
   "no data", not an average of zero. They are deliberately **not** a median or a percentile: those SQL
   functions are gated on the SQLite version AND a build flag, and a query that resolves on one build and
   fails on another is a runtime failure on somebody else's machine.
+- **`age_seconds`** is how old the value is, in whole seconds, and `null` where no value is served. The
+  figures are read at most once every 30 seconds, and only when somebody asks. The request that finds
+  them 30 seconds old is answered at once with the ones there are, and they are read again behind it; at
+  **60 seconds** or older the request waits for the new ones instead. An older figure is therefore served
+  only when reading it again failed, or on an SSE frame that carries nothing but encode progress, and
+  says so. Why: [docs/design/ledger-totals.md](design/ledger-totals.md#refresh).
 - **`available`** is `false` when the figure could not be read at all, with a fixed `unavailable`
   statement. One unreadable figure never suppresses the rest: the summary, the queue rows and the history
   rows still ship, and the SSE broadcast still fires, so one unreadable figure costs a client that figure
@@ -921,7 +927,8 @@ Beside the fields above the summary carries the held figure and a block per conf
 ],
 "roots_unattributed": {
   "candidate_files": 0, "candidate_excluded": 0, "candidate_bytes": 0, "bytes_held_by_undo_window": 0
-}
+},
+"roots_age_seconds": 12
 ```
 
 | Field | What it is |
@@ -937,6 +944,7 @@ Beside the fields above the summary carries the held figure and a block per conf
 | `bytes_held_by_undo_window` (per root) | the held figure restricted to retentions whose source path lies under this root |
 | `free_bytes` | bytes available to holdfast on the filesystem holding the root: the figure the engine's own pre-encode space check reads. It is per filesystem, so two roots on one filesystem report the same figure and it is **never summed** |
 | `roots_unattributed` | `candidate_files`, `candidate_excluded`, `candidate_bytes` and `bytes_held_by_undo_window` for rows and retentions no configured root accounts for: a row that recorded no library root, and a root since removed from the configuration. It has no projection and no free space |
+| `roots_age_seconds` | how old the candidate and projection figures of `roots` and `roots_unattributed` are, in whole seconds, on the terms of `age_seconds` above; `null` where they are `null`. The held and free figures are read for the response |
 
 - **Every figure is an integer or `null`, and `null` is never written as `0`.** `null` says the figure could
   not be read; a true zero (no candidates, nothing retained) is `0`. The three reads behind the block fail
@@ -949,9 +957,10 @@ Beside the fields above the summary carries the held figure and a block per conf
   equal the top-level figure, which is the gauge's.
 - **Candidates exist only where a dry run recorded them.** A root no dry run has looked at reports `0`
   candidates, which says nothing was recorded and not that nothing qualifies.
-- **The candidate and projection figures are whole-ledger work**, so like the aggregates they are read at
-  most once every 30 seconds however often the summary is polled. The held and free figures are read on
-  every request.
+- **The candidate and projection figures are whole-ledger work**, so they are read when the
+  aggregates are (`age_seconds` above) and state their age in `roots_age_seconds`. After a refresh that
+  failed they are the last ones read, at their real age; they are `null` only where none has been read
+  since the server started. The held and free figures are read on every request.
 - **It is a read.** It writes no row, and it does not open, move, release or re-date a retained original.
 - **`undo_retention`** is `null` unless `undo_retain_until_played` is set
   ([docs/undo.md](undo.md#retain-until-played)). With it set it is an object:

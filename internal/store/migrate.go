@@ -819,6 +819,18 @@ CREATE INDEX IF NOT EXISTS idx_playback_sessions_file ON playback_sessions(path,
 CREATE INDEX IF NOT EXISTS idx_jobs_page ON jobs(status, updated_at DESC, path, fingerprint);
 `,
 	},
+	{
+		// v28 - everything the per-root sizing read (RootTotals, roots.go) touches. Without it
+		// that read finds its rows in another index and then fetches each one, about 50 columns
+		// wide, from the table for three of them. It is the longest single query behind the
+		// summary, and every other reporting read waits for it on the one read connection.
+		name: "per-root totals index",
+		// One index. It is derived from the rows and moves none.
+		rows: noRowChange,
+		sql: `
+CREATE INDEX IF NOT EXISTS idx_jobs_root_totals ON jobs(status, library_root, source_bytes, output_bytes);
+`,
+	},
 }
 
 // schemaVersion is the version this build expects a database to be at. It IS the

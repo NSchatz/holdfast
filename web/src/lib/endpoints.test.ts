@@ -62,6 +62,7 @@ describe("endpoints: a field that is missing or null is null, never 0", () => {
       heldByUndoWindow: null,
       roots: null,
       unattributed: null,
+      rootsAgeSeconds: null,
       aggregates: null,
     });
   });

@@ -29,10 +29,8 @@ import (
 	"github.com/knadh/koanf/v2"
 
 	"github.com/NSchatz/holdfast/internal/cpuquota"
-	"github.com/NSchatz/holdfast/internal/crop"
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/encoder"
-	"github.com/NSchatz/holdfast/internal/playability"
 	"github.com/NSchatz/holdfast/internal/schedule"
 	"github.com/NSchatz/holdfast/internal/secret"
 )
@@ -242,7 +240,7 @@ func defaultLayer() map[string]any {
 		// No sidecar is written until configured (docs/design/subtitles.md#sidecars).
 		subtitleSidecarsKey: SubtitleSidecarsOff,
 		// Nothing is cropped until configured (docs/design/crop.md#crop).
-		cropKey: crop.Off,
+		cropKey: CropOff,
 		// A Dolby Vision profile 7 source is skipped until conversion is configured
 		// (docs/design/dynamic-hdr.md#profile-7).
 		dolbyVisionP7Key: DolbyVisionP7Skip,
@@ -256,7 +254,7 @@ func defaultLayer() map[string]any {
 		// The playability gate runs on every encode, as chapter parity and output fidelity do:
 		// its cold starts at the shipped sample size and its segment check on
 		// (docs/design/swap.md#playability). Both are knobs in profileKnobs, seeded from here.
-		playabilityColdStartsKey: playability.DefaultColdStarts,
+		playabilityColdStartsKey: DefaultPlayabilityColdStarts,
 		playabilitySegmentsKey:   true,
 		// The CPUs of quota one worker is sized for under `workers: auto`. It is read only
 		// when workers is auto, so the default moves no configuration that does not ask.
@@ -415,7 +413,7 @@ type Config struct {
 	// "h264_nvenc", "h264_qsv", "h264_vaapi", "h264_amf", "av1_qsv", "av1_vaapi" and
 	// "av1_amf" (each its own ffmpeg codec name) - all opt-in,
 	// gated behind a runtime capability check (never assumed to work; see
-	// internal/encoder.Available and cmd/holdfast's cmdRun). The raw ffmpeg -c:v
+	// internal/encoder/hwprobe.Available and cmd/holdfast's cmdRun). The raw ffmpeg -c:v
 	// codec name (e.g. "libsvtav1") is also accepted as an alias.
 	//
 	// "auto" chooses per job among the hardware HEVC encoders the start-time probe found
@@ -474,7 +472,7 @@ type Config struct {
 	// PlayabilityColdStarts is how many keyframes spread across an output are each decoded
 	// from a cold start by the playability gate, which also decodes up to four times as many
 	// keyframes followed by leading pictures; 0 turns cold starts off. nil is the default,
-	// playability.DefaultColdStarts. PlayabilitySegments is whether the gate cuts the output
+	// DefaultPlayabilityColdStarts. PlayabilitySegments is whether the gate cuts the output
 	// into HLS-style segments and decodes each on its own; nil is the default, true. A library
 	// root may override either. See docs/design/swap.md#playability.
 	PlayabilityColdStarts *int  `yaml:"playability_cold_starts"`

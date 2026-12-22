@@ -168,7 +168,7 @@ func TestResolution_AMigrationThatCannotCompleteRefusesToOpenAndMovesNothing(t *
 	// The other half of "rather than run against a half-migrated database": the columns the
 	// step would have added are not there, so nothing wrote into a shape that half exists.
 	// Every column the newest step adds, read off the step's own SQL so the check follows
-	// the end of the migrations slice. A step that only builds an index (v27) adds
+	// the end of the migrations slice. A step that only builds an index (v28) adds
 	// none, and the index check below is then the proof.
 	added := regexp.MustCompile(`ADD COLUMN (\w+)`).FindAllStringSubmatch(migrations[len(migrations)-1].sql, -1)
 	for i, m := range added {
