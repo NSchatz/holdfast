@@ -150,7 +150,7 @@ written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
-(`applied-despite-error`) gets its record like any other. Three things still leave an original in
+(`applied-despite-error`) gets its record like any other. Four things still leave an original in
 `.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
@@ -158,7 +158,10 @@ that has happened, and a rename that reported an error but is seen to have taken
   original` names the file;
 - a swap nobody can vouch for (`indeterminate`). A record would release the original when its
   window closes, and it may be the last copy. The log names the link, and so does
-  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove.
+  [`holdfast resolve`](api-reference.md), which leaves it for you to move back or remove;
+- another program that replaces or removes the file in the instant before its swap. holdfast then
+  swaps nothing, and keeps its link to the earlier file because it may be the last copy. The log
+  line `the link to that original is kept` names it.
 
 ## When the window closes
 

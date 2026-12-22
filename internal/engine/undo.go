@@ -273,6 +273,9 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 // errNoLedgerAnswer is a leftover link the ledger could not speak for: no verdict on the file.
 var errNoLedgerAnswer = errors.New("the ledger could not say whether an undo record names the link")
 
+// errSourceReplaced is a link whose source is no longer the file it holds.
+var errSourceReplaced = errors.New("the source is no longer the file the link holds, so the link may be the last copy of it")
+
 // cannotRetain is why retain will fail for src, where that can be seen before an encode is spent on
 // it, or nil. It changes nothing, and it is not the answer: retain is, right before the swap.
 func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
@@ -330,6 +333,12 @@ func (u *UndoWindow) removeLeftover(ctx context.Context, src, fingerprint string
 		}
 		if recorded {
 			return fmt.Errorf("%w (%s)", errEarlierRetentionRecorded, p)
+		}
+		if !sameRegularFile(src, p) { // again: the ledger was asked in between
+			if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+				continue // another job removed it, which is all this one wanted
+			}
+			return fmt.Errorf("%w (%s)", errSourceReplaced, p)
 		}
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -432,7 +441,9 @@ func sameRegularFile(a, b string) bool {
 	return err == nil && fi.Mode().IsRegular() && sameFile(a, b)
 }
 
-// recordNames reports whether a live retention record names path as its retained file.
+// recordNames reports whether a live retention record names path as its retained file, under
+// whatever name the record knows its folder by. A record that may, and cannot be compared, is an
+// error, unless another one does.
 func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error) {
 	if u.Store == nil {
 		return false, errors.New("there is no ledger to ask")
@@ -441,25 +452,64 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	var doubt error
 	for _, r := range rows {
-		if filepath.Clean(r.RetainedPath) == filepath.Clean(path) {
+		if sameEntry(r.RetainedPath, path) {
 			return true, nil
 		}
+		if doubt == nil && strings.EqualFold(filepath.Base(r.RetainedPath), filepath.Base(path)) {
+			doubt = folderOutOfSight(r)
+		}
 	}
-	return false, nil
+	return false, doubt
 }
 
-// discard removes a retained link this run took but will not use, because the swap it
-// was protecting did not happen. Best effort and logged: a leftover retained link is
-// never a loss (the source is intact and the link points at the same data), and the
-// release sweep has no record to act on, so the worst case is one orphan file that
-// this same function removes on the next attempt via retain's EEXIST-same-file path.
+// folderOutOfSight is why nobody can say which folder r's retained original is in, or nil. The path
+// may go through a link that has since been removed, to a folder that is still there under another
+// name. A record like that holds nothing back for ever: it is dropped once its window has closed,
+// or it follows a library that moved.
+func folderOutOfSight(r store.Retained) error {
+	area := filepath.Dir(r.RetainedPath)
+	_, err := os.Stat(area)
+	if errors.Is(err, os.ErrNotExist) {
+		// Without its retention area the media folder says enough: nothing is retained there.
+		_, err = os.Stat(filepath.Dir(area))
+	}
+	if err != nil {
+		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record goes "+
+			"when its undo window closes at %s, or with `holdfast reroot` if the library moved", r.SourcePath, err, utc(r.ExpiresAt))
+	}
+	return nil
+}
+
+// sameEntry reports whether a and b are one name in one folder, however each path is spelled: a
+// folder can be reached through a link, and storage can ignore case. The same data is not enough:
+// a hard-linked copy of a film has a retained link of its own, which is not this one.
+func sameEntry(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	nameA, nameB := filepath.Base(a), filepath.Base(b)
+	return strings.EqualFold(nameA, nameB) && sameFile(filepath.Dir(a), filepath.Dir(b)) &&
+		(nameA == nameB || sameFile(a, b))
+}
+
+// discard removes a retained link this run took of src but will not use, because the swap it
+// was protecting did not happen. Best effort and logged.
+//
+// It does so only while src is still the very file the link holds, looked at last of all: the link
+// is then a second name for it. Once src is another file or gone, the link may be the last copy,
+// and it may not be this job's alone: a job that reached the same file by another name reuses the
+// link (retain), and may have swapped the file and be about to record it. So it stays, and the log
+// names it. It gets no record from here. Nothing was swapped by this job, and a record says that
+// something was: it would hold back the file now at src, and could stand in the way of the record
+// the other job is about to write.
 //
 // The link may be one an interrupted run took AND recorded, which retain reused. The record then
 // still promises that original, and where the swap was given up because the source changed, the
 // link is the last copy of it. So a link a live record names stays, as it was before this job,
 // and so does one the ledger cannot speak for.
-func (u *UndoWindow) discard(ctx context.Context, path string) {
+func (u *UndoWindow) discard(ctx context.Context, src, path string) {
 	if path == "" {
 		return
 	}
@@ -471,6 +521,20 @@ func (u *UndoWindow) discard(ctx context.Context, path string) {
 		return
 	}
 	if recorded {
+		return
+	}
+	switch _, err := os.Lstat(path); {
+	case errors.Is(err, os.ErrNotExist): // gone already
+		pruneUndoDir(filepath.Dir(path))
+		return
+	case err != nil:
+		u.Log.Warn("this job's swap was given up, and its link to the original cannot be looked at, so it is left where it is",
+			"file", src, "retained", path, "err", err)
+		return
+	case !sameRegularFile(src, path):
+		u.Log.Warn("this job's swap was given up, and its source is no longer the file its link holds, so the link to that "+
+			"original is kept: it may be the last copy. If another job swapped the file, that job records the original. "+
+			"Otherwise nothing restores or releases it: move it back or remove it by hand", "file", src, "retained", path)
 		return
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
