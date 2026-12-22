@@ -62,7 +62,8 @@ func uriPath(path string) string {
 var uriPathEscaper = strings.NewReplacer("%", "%25", "#", "%23", "?", "%3F")
 
 // Open creates the parent directory (if needed), opens (creating on first use) a
-// WAL-mode SQLite database at path, and initializes the schema. dsn enables WAL +
+// WAL-mode SQLite database at path, and initializes the schema. A ledger it creates is
+// mode 0600 and one it finds keeps its mode (createLedgerFile). dsn enables WAL +
 // a busy timeout + foreign keys.
 //
 // db.SetMaxOpenConns(1) is the key line: it serializes every access to the
@@ -76,6 +77,9 @@ func Open(path string) (*SQLite, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("store: mkdir %q: %w", dir, err)
 		}
+	}
+	if err := createLedgerFile(path); err != nil {
+		return nil, err
 	}
 
 	// synchronous=NORMAL is the documented-safe pairing with WAL mode: a commit is
