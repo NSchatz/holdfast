@@ -230,6 +230,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.pkgs != ''
     runs-on: ubuntu-latest
+    # Above go test's own -timeout (PR_SHARD_TEST_FLAGS below), which prints every goroutine: a job
+    # that this limit ends prints nothing.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -271,6 +274,8 @@ jobs:
         env:
           PKGS: ${{ needs.plan.outputs.pkgs }}
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
+          # A package takes under 90 s here, so 6 minutes is a hang and not a slow runner.
+          PR_SHARD_TEST_FLAGS: "-race -timeout 6m"
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
 
       - name: upload the shard's test timings
@@ -289,6 +294,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.engine_fast == 'true'
     runs-on: ubuntu-latest
+    # Above go test's own default -timeout of 10 minutes, which prints every goroutine.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
