@@ -111,7 +111,7 @@ describe("health view", () => {
     const current = screen.getByTestId("health-current");
     expect(fact(current, "Files checked so far")).toBe("10");
     expect(fact(current, "Finished")).toBe("not yet");
-    expect(within(current).getByText("This sweep lists no corrupt or unreadable file.")).toBeTruthy();
+    expect(within(current).getByText("This sweep lists no corrupt file, and nothing it could not read.")).toBeTruthy();
     expect(screen.getByTestId("health-last")).toBeTruthy();
   });
 

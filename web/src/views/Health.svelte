@@ -44,7 +44,7 @@
       <div><dt>Unreadable</dt><dd>{formatCount(s.unreadable)}</dd></div>
     </dl>
     {#if s.problems.length === 0}
-      <p>This sweep lists no corrupt or unreadable file.</p>
+      <p>This sweep lists no corrupt file, and nothing it could not read.</p>
     {:else}
       {#if s.problemsTruncated === true}
         <p class="missing">The server cut this list short: it found more than the {s.problems.length} files listed.</p>
@@ -53,7 +53,7 @@
       {/if}
       <div class="scroll">
         <table>
-          <caption>Files found corrupt or unreadable. Nothing here acts on them.</caption>
+          <caption>Files found corrupt, and files and folders that could not be read. Nothing here acts on them.</caption>
           <thead>
             <tr>
               <th scope="col">Path</th>

@@ -7,7 +7,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
-// maxNamedProblems bounds how many files one health-sweep summary names; the counts are
+// maxNamedProblems bounds how many files and folders one health-sweep summary names; the counts are
 // always the whole figure.
 const maxNamedProblems = 10
 
@@ -15,8 +15,8 @@ const maxNamedProblems = 10
 // per sweep, not one per file, so there is nothing to do here.
 func (n *Notifier) HealthFileChecked(store.HealthResult) {}
 
-// HealthSweepFinished sends ONE summary for a finished sweep that found any file corrupt or
-// unreadable, naming up to maxNamedProblems of them with their reasons. A clean sweep sends
+// HealthSweepFinished sends ONE summary for a finished sweep that found any file corrupt, or
+// a file or folder it could not read, naming up to maxNamedProblems of them with their reasons. A clean sweep sends
 // nothing. It is a report: the message says nothing was changed, because nothing was.
 func (n *Notifier) HealthSweepFinished(sw store.HealthSweep, problems []store.HealthCheck) {
 	bad := sw.Counts.Corrupt + sw.Counts.Unreadable
@@ -24,9 +24,10 @@ func (n *Notifier) HealthSweepFinished(sw store.HealthSweep, problems []store.He
 		return
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "holdfast health sweep: %d of %d file(s) did not pass a full decode (%d corrupt, %d unreadable). "+
+	fmt.Fprintf(&b, "holdfast health sweep: %d file(s) passed a full decode, %d corrupt file(s), "+
+		"%d file(s) or folder(s) that could not be read. "+
 		"Report only - no file was moved, renamed, repaired or deleted.",
-		bad, sw.Counts.Checked(), sw.Counts.Corrupt, sw.Counts.Unreadable)
+		sw.Counts.OK, sw.Counts.Corrupt, sw.Counts.Unreadable)
 	named := 0
 	for _, p := range problems {
 		if named == maxNamedProblems {

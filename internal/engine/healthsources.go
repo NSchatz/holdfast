@@ -2,6 +2,8 @@ package engine
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/NSchatz/holdfast/internal/health"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -33,7 +35,7 @@ func (e *Engine) HealthSources(stop func() bool, offer func(path string) bool) h
 	failed := map[string]string{}
 	observed := e.enumerateStream(newListings(nil), sink{offer: offer, stopped: stop, looked: func(dir string, err error) {
 		// A folder that is not there, on storage that is, was deleted.
-		if ask(dir) && err != nil && !notThere(err) {
+		if ask(dir) && err != nil && !notThere(err) && !e.madeBySystem(dir) {
 			failed[dir] = err.Error()
 		}
 	}})
@@ -42,7 +44,7 @@ func (e *Engine) HealthSources(stop func() bool, offer func(path string) bool) h
 		ask(dir)
 	}
 	for dir := range g.unread {
-		if !observed[dir] && g.unreadAtStart(dir) && !isGone(dir) {
+		if !observed[dir] && g.unreadAtStart(dir) && !e.madeBySystem(dir) && !isGone(dir) {
 			_, failed[dir] = e.whyUnread(dir, observed)
 		}
 	}
@@ -52,6 +54,22 @@ func (e *Engine) HealthSources(stop func() bool, offer func(path string) bool) h
 		}
 		return e.whyUnread(dir, observed)
 	}}}
+}
+
+// madeBySystem reports whether dir is, or is in, a folder that a system or a file manager makes
+// by itself, as litter and a leading dot tell it. Many are for root alone, lost+found on every
+// ext4 disk among them, so one that cannot be read is no news. It is still named where an
+// earlier sweep had results in it: HealthUnread.Why answers for those.
+func (e *Engine) madeBySystem(dir string) bool {
+	for d := filepath.Clean(dir); d != filepath.Dir(d); d = filepath.Dir(d) {
+		if slices.ContainsFunc(e.Cfg.LibraryRoots, func(root string) bool { return filepath.Clean(root) == d }) {
+			return false
+		}
+		if name := filepath.Base(d); strings.HasPrefix(name, ".") || litter[strings.ToLower(name)] {
+			return true
+		}
+	}
+	return false
 }
 
 const (

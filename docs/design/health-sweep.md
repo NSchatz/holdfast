@@ -182,7 +182,12 @@ library root or a mount that cannot be looked at counts as storage that is away.
   does not delete them. This lasts for as long as the folder is not read.
 - **The folder itself is reported as `unreadable`**, with the reason, and counts as one. It is the
   topmost folder that is the cause: one that nobody may enter is one entry, however many folders
-  are in it.
+  are in it. The reason says that results were kept only where some were.
+- **Folders that systems make by themselves are not reported**, unless there are earlier results in
+  them: those whose name begins with a dot, and the
+  [folders in this list](../filesystem.md#storage-that-goes-away), with all that is in them. Many are
+  for root alone, such as the `lost+found` of every ext4 disk, and would be a problem in every
+  sweep. Any other folder is reported whether or not it ever held a result.
 - **A notification says of a kept result** that this sweep did not read it, and when it was last
   checked.
 
@@ -215,7 +220,7 @@ from an encode, license one or move a gate.
 
 - **`GET /api/health`**, behind the read token like every other read: the sweep's state (`off`,
   `idle`, `running`, `waiting` with the reason), the sweep under way and the last finished one,
-  each with its counts and up to 500 of the files it found corrupt or unreadable. Times are Unix
+  each with its counts and up to 500 of the files it found corrupt and the files and folders it could not read. Times are Unix
   seconds, and a time that does not exist is `null`. See
   [`docs/api-reference.md`](../api-reference.md#health).
 - **Metrics:** `holdfast_health_sweep_files_checked_total{result}` counts results as they are
@@ -224,4 +229,4 @@ from an encode, license one or move a gate.
   are absent until one has finished, because a library nobody has swept is not a library with no
   corrupt files.
 - **One notification per finished sweep that found a problem**, through `notify_url`, naming up
-  to ten files with their reasons and counting the rest. A clean sweep sends nothing.
+  to ten files and folders with their reasons and counting the rest. A clean sweep sends nothing.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -214,6 +215,13 @@ func TestHealthSweep_AnInterruptedCopyIsNotACheck(t *testing.T) {
 		}
 	}
 	before := len(o.dec.got())
+	sources := o.Sources
+	o.Sources = func(stop func() bool, offer func(string) bool) Missed {
+		if c, err := o.st.HealthCountsOf(ctx, half.ID); err != nil || c != (store.HealthCounts{}) {
+			t.Errorf("the resumed sweep counts %+v before it has checked anything (%v)", c, err)
+		}
+		return sources(stop, offer)
+	}
 	if _, err := o.RunDue(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -277,5 +285,45 @@ func TestLedger_KeepsTheResultsOfAnUnreadFolderInBatches(t *testing.T) {
 	}
 	if last, _, _ := st.LastFinishedHealthSweep(ctx); last.Counts != (store.HealthCounts{OK: n, Unreadable: 1}) {
 		t.Errorf("the sweep counts %+v, want %d kept and the folder", last.Counts, n)
+	}
+}
+
+// A folder's entry says that results in it were kept only where some were.
+func TestLedger_AFolderSaysItsResultsAreKeptOnlyWhereSomeWere(t *testing.T) {
+	ctx := context.Background()
+	st := openLedger(t, filepath.Join(t.TempDir(), "jobs.db"))
+	defer func() { _ = st.Close() }()
+	t0 := time.Unix(1_790_000_000, 0)
+	unread := store.HealthUnread{
+		Dirs: map[string]string{"/lib/a": "x", "/lib/b": "y"},
+		Why:  func(string) (string, string) { return "/lib/a", "x" },
+	}
+	for i, want := range []map[string]string{
+		{"/lib/a": "this folder could not be read: x", "/lib/b": "this folder could not be read: y"},
+		{"/lib/a": "this folder could not be read, so the last results in it are kept: x", "/lib/b": "this folder could not be read: y"},
+		{"/lib/a": "this folder could not be read, so the last results in it are kept: x", "/lib/b": "this folder could not be read: y"},
+	} {
+		at := t0.Add(time.Duration(i) * time.Hour)
+		sw, err := st.StartHealthSweep(ctx, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			record(t, st, sw.ID, "/lib/a/sub/a.mkv", store.HealthOK, "", at)
+		}
+		if err := st.FinishHealthSweep(ctx, sw.ID, at, unread); err != nil {
+			t.Fatal(err)
+		}
+		problems, err := st.HealthProblems(ctx, sw.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, p := range problems {
+			got[p.Path] = p.Reason
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("sweep %d reports %v, want %v", i+1, got, want)
+		}
 	}
 }

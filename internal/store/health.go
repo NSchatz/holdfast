@@ -106,8 +106,12 @@ type HealthUnread struct {
 }
 
 // unreadFolder begins the reason of a folder's own entry. An entry with it says something of
-// one sweep, not of a file, so it is never carried into another.
-const unreadFolder = "this folder could not be read, so the last results in it are kept: "
+// one sweep, not of a file, so it is never carried into another. lastKept follows it where
+// earlier results of files in the folder were kept.
+const (
+	unreadFolder = "this folder could not be read"
+	lastKept     = ", so the last results in it are kept"
+)
 
 // keepBatch is how many results one transaction copies. The ledger has one connection, so
 // everything else that uses it waits for the length of one.
@@ -126,16 +130,8 @@ const keepBatch = 1000
 // dropped and copied again by the next call. A copy is told from a check of this sweep by its
 // time, which is before the sweep started.
 func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time, unread HealthUnread) error {
-	for n := int64(keepBatch); n == keepBatch; {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM health_checks WHERE rowid IN (SELECT c.rowid FROM health_checks AS c
-			JOIN health_sweeps AS w ON w.id = c.sweep_id
-			WHERE w.id = ? AND w.finished_at IS NULL AND c.checked_at < w.started_at LIMIT ?)`, id, keepBatch)
-		if err != nil {
-			return fmt.Errorf("store: drop an interrupted copy of health checks: %w", err)
-		}
-		if n, err = res.RowsAffected(); err != nil {
-			return fmt.Errorf("store: drop an interrupted copy of health checks rows affected: %w", err)
-		}
+	if err := s.DropKeptHealthChecks(ctx, id); err != nil {
+		return err
 	}
 	dirs, keep, err := s.healthUnread(ctx, id, unread)
 	if err != nil {
@@ -153,7 +149,7 @@ func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time, 
 	defer func() { _ = tx.Rollback() }() // no-op if already committed
 	for dir, why := range dirs {
 		if err := recordHealthCheck(ctx, tx, HealthCheck{SweepID: id, Path: dir, CheckedAt: at,
-			Result: HealthUnreadable, Reason: unreadFolder + why}); err != nil {
+			Result: HealthUnreadable, Reason: why}); err != nil {
 			return err
 		}
 	}
@@ -174,6 +170,23 @@ func (s *SQLite) FinishHealthSweep(ctx context.Context, id int64, at time.Time, 
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: finish health sweep commit: %w", err)
+	}
+	return nil
+}
+
+// DropKeptHealthChecks drops what an interrupted FinishHealthSweep had copied into an unfinished
+// sweep. Until then the sweep's counts include results it did not take.
+func (s *SQLite) DropKeptHealthChecks(ctx context.Context, id int64) error {
+	for n := int64(keepBatch); n == keepBatch; {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM health_checks WHERE rowid IN (SELECT c.rowid FROM health_checks AS c
+			JOIN health_sweeps AS w ON w.id = c.sweep_id
+			WHERE w.id = ? AND w.finished_at IS NULL AND c.checked_at < w.started_at LIMIT ?)`, id, keepBatch)
+		if err != nil {
+			return fmt.Errorf("store: drop an interrupted copy of health checks: %w", err)
+		}
+		if n, err = res.RowsAffected(); err != nil {
+			return fmt.Errorf("store: drop an interrupted copy of health checks rows affected: %w", err)
+		}
 	}
 	return nil
 }
@@ -202,8 +215,8 @@ func (s *SQLite) keepHealthChecks(ctx context.Context, id int64, paths []string)
 	return nil
 }
 
-// healthUnread is the topmost folders that kept the sweep from reading something, each with
-// why, and the paths the last finished sweep has a result for that this one has none for
+// healthUnread is the topmost folders that kept the sweep from reading something, each with the
+// reason for its entry, and the paths the last finished sweep has a result for that this one has none for
 // because of them. It asks about folders, so it holds no transaction: storage can be slow.
 func (s *SQLite) healthUnread(ctx context.Context, id int64, unread HealthUnread) (map[string]string, []string, error) {
 	whys := maps.Clone(unread.Dirs)
@@ -211,12 +224,12 @@ func (s *SQLite) healthUnread(ctx context.Context, id int64, unread HealthUnread
 		whys = map[string]string{}
 	}
 	var keep []string
+	kept := map[string]bool{} // by folder, whether what is missing from it is kept
 	if unread.Why != nil {
 		missing, err := s.healthNotChecked(ctx, id)
 		if err != nil {
 			return nil, nil, err
 		}
-		kept := map[string]bool{}
 		for _, path := range missing {
 			dir := filepath.Dir(path)
 			unreadDir, asked := kept[dir]
@@ -244,7 +257,15 @@ func (s *SQLite) healthUnread(ctx context.Context, id int64, unread HealthUnread
 		for ; whys[above] == "" && above != filepath.Dir(above); above = filepath.Dir(above) {
 		}
 		if whys[above] == "" || above == dir {
-			top[dir] = why
+			top[dir] = unreadFolder + ": " + why
+		}
+	}
+	for dir, unreadDir := range kept {
+		for ; unreadDir && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if top[dir] != "" {
+				top[dir] = unreadFolder + lastKept + ": " + whys[dir]
+				break
+			}
 		}
 	}
 	return top, keep, nil

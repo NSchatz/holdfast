@@ -39,7 +39,7 @@ func TestNotify_HealthSweep_OneSummaryWhenAFileFailsNoneWhenClean(t *testing.T) 
 	if !ok {
 		t.Fatal("no summary for a sweep that found problems")
 	}
-	want := "holdfast health sweep: 2 of 10 file(s) did not pass a full decode (1 corrupt, 1 unreadable). " +
+	want := "holdfast health sweep: 8 file(s) passed a full decode, 1 corrupt file(s), 1 file(s) or folder(s) that could not be read. " +
 		"Report only - no file was moved, renamed, repaired or deleted.\n" +
 		"corrupt /lib/b.mkv: File ended prematurely\nunreadable /lib/c.mkv: not a regular file"
 	if msg != want {

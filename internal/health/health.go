@@ -266,6 +266,9 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 		sw = started
 		s.Log.Info("health sweep started", "sweep", sw.ID)
 	} else {
+		if err := s.Ledger.DropKeptHealthChecks(ctx, sw.ID); err != nil {
+			return err
+		}
 		s.Log.Info("health sweep resumed: files it already checked are not decoded again unless they changed",
 			"sweep", sw.ID, "started_at", sw.StartedAt.UTC().Format(time.RFC3339))
 	}

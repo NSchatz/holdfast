@@ -412,3 +412,36 @@ func TestStorage_AHealthSweepKnowsWhatItDidNotRead(t *testing.T) {
 		}
 	})
 }
+
+// A folder that a system makes for itself is no problem to report, however it fails, until an
+// earlier sweep has results in it. Any other folder is one from the start.
+func TestStorage_AHealthSweepDoesNotReportWhatSystemsMake(t *testing.T) {
+	made := []string{"lost+found", ".Trash-1000", "$RECYCLE.BIN/S-1-5-18"}
+	f := newStorageFixture(t, 0, func(f *storageFixture, _ *config.Config) {
+		for _, name := range append([]string{"locked"}, made...) {
+			mustWrite(t, filepath.Join(f.root, name, "a.mkv"))
+			chmod(t, filepath.Join(f.root, name), 0)
+		}
+	})
+	locked := filepath.Join(f.root, "locked")
+	_, missed := f.sweepAll(nil)
+	if len(missed.Unread.Dirs) != 1 || missed.Unread.Dirs[locked] == "" || missed.Away != nil {
+		t.Errorf("missed %+v, want %s alone", missed, locked)
+	}
+	for _, name := range made {
+		dir := filepath.Join(f.root, name)
+		if at, why := missed.Unread.Why(dir); at != dir || why == "" {
+			t.Errorf("%s has earlier results, and is unread at %q because %q", dir, at, why)
+		}
+	}
+	// Covered at the start, and failing since.
+	f.eng.SetCoverage(append(slices.Clone(f.walk.Coverage), locked, filepath.Join(f.root, "lost+found")), nil)
+	if _, missed = f.sweepAll(nil); len(missed.Unread.Dirs) != 1 || missed.Unread.Dirs[locked] == "" {
+		t.Errorf("unread %v once they are in the coverage, want %s alone", missed.Unread.Dirs, locked)
+	}
+	// A library somebody keeps in such a folder is a library.
+	f.eng.Cfg.LibraryRoots = []string{filepath.Join(f.root, "lost+found")}
+	if f.eng.madeBySystem(filepath.Join(f.root, "lost+found", "films")) {
+		t.Error("a folder in a library root counts as made by a system because of the root's own name")
+	}
+}
