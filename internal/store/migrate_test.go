@@ -1236,6 +1236,20 @@ func TestMigrations_ShippedTextIsNeverEdited(t *testing.T) {
 		{"scored video stream", "7008f2ffddfebe1e635bb7be29271994ac7ba8299432aa6c6022ce346a1ab2f2"},
 		{"deciding library profile", "e00b0e0b2b03c8a227374129473c3eab001985ac7058901aed5769e9df29a3ea"},
 		{"record version stamp", "e45ec375c0800d37ea3ce46599d13304f4307ddca2f0e43200dcb3aa72814a0e"},
+		{"transcode profile column", "121561cd1bf3382067daf8c61a09d9214427eaafc2e1ea304e6f4dc6c118e3ec"},
+		{"withheld paths", "9a38349efe5506dcf75de35384566422fdad8128e4aa7c3ede631fbb6b9b3a17"},
+		{"dry-run target path", "20e84a955047550c9413daf9646c6ae165c8fd25889ec94f145d4ac02901241f"},
+		{"stream selection record", "90049d9dafe211b486bf3aeae50bbe2e71cd63ec949c4cae57980ef1a018434b"},
+		{"source and output resolution", "bc5e4438089a0ae2ee201186772d1db8a8850b43f94a129f68b8d85151d452e2"},
+		{"applied deinterlace", "54b45e37c46cc20611e6ac03f9113302acdf42b75b620f8555cd35b07d204beb"},
+		{"applied downscale", "06af054d2813fe8cd89553bd212e0d9967cf6f02e0571f985a14c2cf4a7fea8b"},
+		{"subtitle sidecars", "3b2d9e586ba3ac7fd818d413b832e9c69c52508c7a98b07918156d90c79a7f5d"},
+		{"audio tracks", "e8e5ca17ae6be4e6c49860fc12e9884ada338c3350b82e597fe7da6c179ddf67"},
+		{"crop", "b72c0a466e0fd69680881f252b3d0d7ac9780131f591d0b59182a235b6678643"},
+		{"health sweep", "50746c916eec2c828c6259a4ae61fbb68321a3c28f62fc488bf77a09df6cdfb8"},
+		{"node leases", "086cefc6b3e841922fa381d2275b06714b4ed0a4c9c31943973c218036e547fc"},
+		{"playback evidence", "5c0b869c4f1b48943cf792023358912ff4b4df8e2083035633f9bbb43eb17a43"},
+		{"paged ledger read index", "b3c0a37b085b209308cfd7a0046b857965f251eaed69f5ec9f954d5d9e920587"},
 	}
 	if len(migrations) < len(shipped) {
 		t.Fatalf("migrations has %d entries, fewer than the %d that have shipped - an entry was "+
@@ -1306,11 +1320,11 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 	// A fixture below this build's version must be recognisably an OLDER database rather
 	// than this one wearing an older number, and what says so is the shape the NEWEST step
-	// adds. That shape is a whole TABLE again (playback evidence's), so the question is
-	// asked of sqlite_master.
-	if version < len(migrations) && hasTable(t, db, newestStepTable) {
-		t.Fatalf("a v%d fixture already carries the %s table, which the newest step creates - it is not an older database",
-			version, newestStepTable)
+	// adds. That shape is an INDEX (the paged read's), so the question is asked of
+	// sqlite_master.
+	if version < len(migrations) && hasIndex(t, db, newestStepIndex) {
+		t.Fatalf("a v%d fixture already carries the %s index, which the newest step creates - it is not an older database",
+			version, newestStepIndex)
 	}
 	// The stamp column arrives AT stampedFromVersion and every version from there on
 	// legitimately has it, so this sanity check is against THAT step and not against the end
@@ -1321,11 +1335,11 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 }
 
-// newestStepTable is a table the LAST migration creates. It tracks the END of the
+// newestStepIndex is the index the LAST migration creates. It tracks the END of the
 // migrations slice: a step appended after this one moves it, along with the wind-back
-// fixtures. Where that step adds a column instead, this becomes a column name and the two
-// readers ask pragma_table_info rather than sqlite_master.
-const newestStepTable = "playback_sessions"
+// fixtures. Where that step adds a table or a column instead, this names that and the two
+// readers ask hasTable or hasColumn.
+const newestStepIndex = "idx_jobs_page"
 
 // stampedFromVersion is the step that added the per-record version stamp. It is looked up
 // in the history rather than written out, so appending a step cannot move it by accident.
@@ -1506,8 +1520,8 @@ func TestMigrate_AStepMatchingItsDeclarationCommitsAndAdvancesTheStampedVersion(
 			step.Version, step.Name, schemaVersion(), last.name)
 	}
 	// Committed, not merely attempted: the shape the step adds is there afterwards.
-	if !hasTable(t, s.db, newestStepTable) {
-		t.Errorf("the step was reported applied and the %s table is not there", newestStepTable)
+	if !hasIndex(t, s.db, newestStepIndex) {
+		t.Errorf("the step was reported applied and the %s index is not there", newestStepIndex)
 	}
 }
 
