@@ -50,6 +50,10 @@ type SubmissionResult struct {
 	// re-derived, so this package holds no second copy of the re-opening rule.
 	Claimed bool
 
+	// StorageRefused reports that the file was refused at the door for the storage it is on,
+	// so nobody asked what a row says. The refusal has its own log line.
+	StorageRefused bool
+
 	// Err is whatever ProcessFile returned - a cancellation, in practice, since every
 	// per-file outcome is recorded rather than returned.
 	Err error
@@ -59,7 +63,9 @@ type SubmissionResult struct {
 // whose terminal row still holds under the configuration in force, so nothing was
 // re-encoded and the row was left exactly as it was. It is "a terminal row was there, and
 // the claim was refused" - which is the store's own answer, not a second reading of it.
-func (r SubmissionResult) HeldByTerminalRow() bool { return r.Before.Terminal() && !r.Claimed }
+func (r SubmissionResult) HeldByTerminalRow() bool {
+	return r.Before.Terminal() && !r.Claimed && !r.StorageRefused
+}
 
 // DefaultSubmissionQueue is how many accepted paths may wait at once. It is a bound on
 // MEMORY and on how far behind the queue may fall, never a bound on what an operator may
@@ -266,14 +272,15 @@ func (s *Submissions) process(ctx context.Context, worker, path string) {
 	}
 	key := claimKey{worker: worker, path: path}
 	s.arm(key)
-	perr := s.eng.ProcessFile(ctx, worker, path)
+	var refused bool
+	perr := s.eng.ProcessFile(context.WithValue(ctx, storageRefusedKey{}, &refused), worker, path)
 	if perr != nil {
 		s.eng.Log.Warn("targeted submission ended with an error", "file", path, "err", perr)
 	}
 	s.mu.Lock()
 	claimed := s.claims[key]
 	delete(s.claims, key)
-	res := SubmissionResult{Path: path, Before: before, Claimed: claimed, Err: perr}
+	res := SubmissionResult{Path: path, Before: before, Claimed: claimed, StorageRefused: refused, Err: perr}
 	s.results = append(s.results, res)
 	// The report is a tail: drop from the front so the slice is bounded for the life of a
 	// process that never scans and is fed by every import (MaxSubmissionResults).

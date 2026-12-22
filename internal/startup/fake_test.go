@@ -322,6 +322,10 @@ func (f *fakeFS) MountPoint(p string) (bool, error) {
 	if f.noTable {
 		return false, ErrMountInfoUnavailable
 	}
+	// Keyed by the resolved path, as the real mount table is.
+	if res, err := f.resolveLinks(p, 0); err == nil {
+		return f.table[res], nil
+	}
 	return f.table[cleanPath(p)], nil
 }
 

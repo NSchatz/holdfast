@@ -1097,6 +1097,9 @@ func startupDecisionScoped(cfg *config.Config, scope classifyScope) startup.Resu
 		ScratchDirs:      cfg.ScratchDirs(),
 		ScratchMinFreeGB: cfg.ScratchMinFreeGB,
 		Platform:         startupPlatform(),
+		// What the engine asks about storage after the start (Storage.Admit), through a
+		// view built per question: this one caches the mount table.
+		Fresh: startupPlatform,
 	})
 }
 

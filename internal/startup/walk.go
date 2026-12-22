@@ -78,7 +78,9 @@ func (r *checkRun) walkRoot(root string, info Info) {
 // the walk met this storage first under a spelling an exclude pattern reaches and
 // did not list it, so a later spelling of it is declined rather than descended.
 type regionEntry struct {
-	path   string
+	path string
+	// info is what was entered, zero where it was pruned instead, which is no directory's Info.
+	info   Info
 	err    error
 	denied bool
 	pruned bool
@@ -139,7 +141,7 @@ func unlistableCause(root string, err error, denied bool) Cause {
 // so a directory whose listing fails partway has still had its region entered
 // and no failure can cost termination.
 func (r *checkRun) descend(dir string, info Info, isRoot bool) {
-	r.entered[info.Region] = regionEntry{path: dir}
+	r.entered[info.Region] = regionEntry{path: dir, info: info}
 
 	entries, err := r.c.Platform.ReadDir(dir)
 	if err != nil {
@@ -151,7 +153,7 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		// happened here, and a configured ROOT exposing it is refused (AC4b)
 		// rather than declined.
 		denied := errors.Is(err, fs.ErrPermission)
-		r.entered[info.Region] = regionEntry{path: dir, err: err, denied: denied}
+		r.entered[info.Region] = regionEntry{path: dir, info: info, err: err, denied: denied}
 		kind := NoticeListingFailed
 		if denied {
 			kind = NoticeUnreadable
@@ -176,6 +178,7 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		e := entries[i]
 		child := filepath.Join(dir, e.Name)
 
+		target := ""
 		if e.IsLink {
 			// A symbolic link is met only because this is a DIRECTORY
 			// TRAVERSAL: a startup that read the mount table alone would never
@@ -184,8 +187,8 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 			// applied to the root as well as to the target, so under a
 			// symlinked root an interior link onto another directory of that
 			// same library is descended.
-			target, terr := r.resolvedForm(child)
-			if terr != nil {
+			var terr error
+			if target, terr = r.resolvedForm(child); terr != nil {
 				r.notice(NoticeUnresolvable, child, fmt.Sprintf(
 					"not descended: the resolved target could not be established: %v", terr))
 				continue
@@ -257,12 +260,25 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		}
 		entries[i].ResolvesToDir = true
 		r.considerDirectory(child, ci, info)
+		if _, covered := r.covered[child]; covered && e.IsLink {
+			r.linked[target] = child
+		}
 	}
 }
 
-// considerDirectory classifies a directory the walk met, records it when it is a
-// distinct mount point, and descends it unless its region was already walked.
+// considerDirectory descends a directory the walk met, unless meet declines it.
 func (r *checkRun) considerDirectory(child string, ci, parent Info) {
+	if r.meet(child, ci, parent) {
+		r.descend(child, ci, false)
+	}
+}
+
+// meet takes every decision about one directory beneath a root short of listing it: it
+// records the directory when it is a distinct mount point, and reports whether it may be
+// descended. It may not when an exclude pattern reaches it or its region was already
+// entered, and the LAST notice then says why. The walk asks it of what it traverses, and
+// Storage.Admit of a path that appeared since, so both reach one answer.
+func (r *checkRun) meet(child string, ci, parent Info) bool {
 	if r.isMountPoint(child, ci, parent) {
 		// Distinctness is by resolved MOUNT POINT, never by backing device: one
 		// filesystem mounted at two paths beneath a root gets a record for EACH
@@ -293,7 +309,7 @@ func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 	// lies beneath pruned directories holds none this run would enumerate.
 	if r.excluded(child) {
 		r.prune(child, ci.Region)
-		return
+		return false
 	}
 
 	r.regionKids[parent.Region] = append(r.regionKids[parent.Region], ci.Region)
@@ -305,7 +321,7 @@ func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 			// enumerate, under this name, exactly the files the excluded name
 			// keeps out of the run.
 			r.notice(NoticeRegionExcluded, child, prev.describeExcluded("this path"))
-			return
+			return false
 		}
 		// Never enter a region entered earlier in THIS run, and skip exactly the
 		// already-walked PART: a mount exposing a region the walk covered only
@@ -319,13 +335,13 @@ func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 			r.notice(NoticeRegionWalked, child, fmt.Sprintf(
 				"not descended: this path exposes storage this run already entered under %s, where the listing failed (%v); no source is enumerated from it under either spelling",
 				prev.path, prev.err))
-			return
+			return false
 		}
 		r.notice(NoticeRegionWalked, child, fmt.Sprintf(
 			"not descended: this path exposes storage this run already walked under %s; its sources are enumerated exactly once, from there", prev.path))
-		return
+		return false
 	}
-	r.descend(child, ci, false)
+	return true
 }
 
 // excluded reports whether the path filters exclude dir whole (Check.Excluded).
