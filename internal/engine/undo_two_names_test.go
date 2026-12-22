@@ -223,7 +223,7 @@ func TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses(t *testi
 	if !exists(link) || sha256f(t, real) != sum || encoded(r.rec, real) {
 		t.Fatalf("link there = %v; an original a record may promise was removed or swapped away", exists(link))
 	}
-	if logs := r.logs.String(); !strings.Contains(logs, linked) || !strings.Contains(logs, "when its undo window closes") {
+	if logs := r.logs.String(); !strings.Contains(logs, linked) || !strings.Contains(logs, "after its undo window closes") {
 		t.Errorf("the log names neither the record nor what ends the wait:\n%s", logs)
 	}
 	r.eng.undoNow = func() time.Time { return expires }
@@ -234,6 +234,47 @@ func TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses(t *testi
 	r.process(t, real)
 	if codecOf(t, r.ffprobe, real) != "hevc" {
 		t.Error("the film was held after its window closed")
+	}
+}
+
+// With the window on, a leftover under an earlier build's name raises the same doubt. It is found
+// before the encode, not after one on every scan.
+func TestUndoTwoNames_DoubtAboutAnEarlierBuildsLinkCostsNoEncode(t *testing.T) {
+	r, linked, real := twoNames(t)
+	key := probe.Fingerprint(real)
+	link := legacyRetainedPathFor(real, key)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(real, link),
+		r.eng.undo().record(context.Background(), linked, linked, legacyRetainedPathFor(linked, key), 1),
+		os.Remove(filepath.Dir(linked))); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t, nil)
+	r.process(t, real)
+	if encoded(r.rec, real) || !exists(link) {
+		t.Errorf("encoded = %v, link there = %v; want no encode and the link kept", encoded(r.rec, real), exists(link))
+	}
+	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+	}
+}
+
+// An operator can make the retention area a link to another folder. Tidying up must not remove it:
+// it is the way to every original behind it.
+func TestUndoLeftover_AnAreaThatIsALinkIsNotTidiedAway(t *testing.T) {
+	r := newUndoRig(t, nil, "tv", "originals")
+	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	area := filepath.Join(filepath.Dir(src), UndoDirName)
+	if err := os.Symlink(filepath.Join(r.root, "originals"), area); err != nil {
+		t.Fatal(err)
+	}
+	link := ""
+	r.eng.hookAfterRetain = func(l string) error { link = l; return errors.New("given up") }
+	r.process(t, src)
+	if link == "" || exists(link) {
+		t.Fatalf("the fixture's job left its link %q", link)
+	}
+	if fi, err := os.Lstat(area); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the operator's link is gone: %v", err)
 	}
 }
 
