@@ -243,10 +243,11 @@ func freeName(want string) string {
 // 1,023 bytes of a line, so each path has a line of its own and a longer one is refused. And each
 // command is one ( ... ) in which every line opens one { that only the last line closes: without
 // any of its lines, or without the end of any, the braces do not match, so the shell has a syntax
-// error or waits for more, and runs nothing. A loss inside a line can leave its brace. So a path
-// that names a file to move or to write is given twice and compared, each mv has a line of its own,
-// and what is said of them is looked up on another. No line but a path's has a single
-// quote in it, so that a quote lost with a path stays open.
+// error or waits for more, and runs nothing. No other { is in a line, or its end could be lost
+// after that one. A loss inside a line can leave its brace. So each path is given twice and
+// compared, each mv has a line of its own, and what is said of them is looked up on another. No && is
+// after an mv: it could become an &, and the rest go on beside the mv. No line but a path's has a
+// single quote in it, so that a quote lost with a path stays open.
 
 // typedLine is the longest line of a command, in bytes, with its indentation.
 const typedLine = 1000
@@ -342,7 +343,7 @@ func asReported(u engine.UnrecordedOriginal, aside string) (paths []pathVar, now
 		twice("now", u.Output)
 		tests = append(tests, present("from"))
 	}
-	paths = append(paths, pathVar{"aside", aside})
+	twice("aside", aside)
 	return paths, now, strings.Join(append(tests, notPlain(now), present("aside")), " || ")
 }
 
@@ -356,27 +357,27 @@ func putBack(u engine.UnrecordedOriginal, aside string) []string {
 		after = "mv reported an error, or a part of this command was lost, but "
 	)
 	paths, now, changed := asReported(u, aside)
-	gone := func(v string) string { return "! { " + present(v) + "; }" }
+	gone := func(v string) string { return `! [ -e "$` + v + `" ] && ! [ -L "$` + v + `" ]` }
 	steps := []string{inCase(changed, refuse("NOTHING WAS PUT BACK: what is on disk is not what was reported, "+
 		"or a part of a path was lost."+again))}
 
 	if now == "" {
 		steps = append(steps,
-			`step=2; mv -n -- "$original" "$from" && step=3; {`,
+			`step=2; if mv -n -- "$original" "$from"; then step=3; fi; {`,
 			inCase(`[ "$step" = 3 ] && `+gone("original")+` && [ -f "$from" ]`, say("put back: $from")),
 			inCase(present("original"), refuse("NOTHING WAS PUT BACK: the original is still at $original. "+
 				"If a file is at $from now, it may be an incomplete copy."+again)))
 	} else {
 		steps = append(steps,
-			`step=1; mv -n -- "$`+now+`" "$aside" && `+gone(now)+` && [ -f "$aside" ] && step=2; {`,
-			`[ "$step" = 2 ] && mv -n -- "$original" "$from" && step=3; {`,
+			`step=1; if mv -n -- "$`+now+`" "$aside"; then if `+gone(now)+` && [ -f "$aside" ]; then step=2; fi; fi; {`,
+			`if [ "$step" = 2 ] && mv -n -- "$original" "$from"; then step=3; fi; {`,
 			inCase(`[ "$step" = 3 ] && `+gone("original")+` && [ -f "$from" ] && [ -f "$aside" ]`,
 				say("put back: $from (what was there is now at $aside)")),
-			inCase(`[ "$step" = 1 ] && { `+present(now)+`; }`, refuse("NOTHING WAS PUT BACK: $"+now+
+			inCase(present(now)+` && [ "$step" = 1 ]`, refuse("NOTHING WAS PUT BACK: $"+now+
 				" could not be moved aside. If a file is at $aside now, it may be an incomplete copy."+again)),
 			inCase(`[ "$step" = 1 ] && [ -f "$aside" ]`, refuse("NOT EVERYTHING WAS PUT BACK: "+after+"what was at $"+now+
 				" is at $aside now. Do not delete it. The original is still at $original."+again)),
-			inCase(`[ -f "$aside" ] && { `+present("original")+`; }`, refuse("NOT EVERYTHING WAS PUT BACK: what was there is now at $aside, "+
+			inCase(present("original")+` && [ -f "$aside" ]`, refuse("NOT EVERYTHING WAS PUT BACK: what was there is now at $aside, "+
 				"and the original is still at $original. If a file is at $from now, it may be an incomplete copy."+again)))
 	}
 	steps = append(steps, inCase(gone("original")+` && [ -f "$from" ]`, refuse("NOT CONFIRMED: "+after+

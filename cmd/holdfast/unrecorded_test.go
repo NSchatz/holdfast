@@ -652,7 +652,7 @@ func TestRestoreUnrecordedSteps_AGapInALineOverwritesNothingAndClaimsNothingFals
 					b, err := os.ReadFile(p)
 					return err == nil && string(b) == body
 				}
-				n := 0
+				n, bad := 0, 0
 				for i, line := range mine {
 					for from := len(indent); from < len(line); from++ {
 						for to := from + 1; to <= len(line); to++ {
@@ -689,7 +689,9 @@ func TestRestoreUnrecordedSteps_AGapInALineOverwritesNothingAndClaimsNothingFals
 							}
 							if !ok {
 								t.Errorf("line %d as\n%s\nleft %v, and it said:\n%s", i, damaged, found, out)
-								return
+								if bad++; bad == 20 {
+									return
+								}
 							}
 							restore()
 						}
