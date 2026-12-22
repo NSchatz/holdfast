@@ -115,16 +115,18 @@ func (s *Server) SetUI(site *ui.Site) {
 // be one no test could enumerate - and answers 503 until this is called.
 func (s *Server) SetSubmissions(subs Submissions) { s.subs = subs }
 
-// Wait joins the background work this server started: the scan goroutine and any
-// in-flight targeted submission. Call it during shutdown, after the base ctx is cancelled
-// and BEFORE the store handle is closed, so neither can issue a store call against a
-// closed handle. Submissions still waiting in the queue are dropped unprocessed and
-// unrecorded - nothing looked at them, so there is no decision to record.
+// Wait joins the background work this server started: the scan goroutine, any in-flight
+// targeted submission and any refresh of the whole-ledger figures, and admits no further
+// refresh. Call it during shutdown, after the base ctx is cancelled and BEFORE the store
+// handles are closed, so none of them can issue a store call against a closed handle.
+// Submissions still waiting in the queue are dropped unprocessed and unrecorded - nothing
+// looked at them, so there is no decision to record.
 func (s *Server) Wait() {
 	s.ctrl.Wait()
 	if s.subs != nil {
 		s.subs.Wait()
 	}
+	s.hub.refresher.wait()
 }
 
 // New builds the Server and its router. baseCtx bounds long-lived handlers (the SSE
@@ -431,6 +433,11 @@ type controlState struct {
 	BytesHeldByUndoWindow *int64                `json:"bytes_held_by_undo_window"`
 	Roots                 []rootTotalsDTO       `json:"roots"`
 	RootsUnattributed     unattributedTotalsDTO `json:"roots_unattributed"`
+	// RootsAgeSeconds is how old the candidate and projection figures of Roots and
+	// RootsUnattributed are, on the terms spreadDTO states for age_seconds: 0 is a real
+	// age, and null says no value is being served. The held and free figures beside them
+	// are read for the response.
+	RootsAgeSeconds *int64 `json:"roots_age_seconds"`
 
 	// UndoRetention is what undo_retain_until_played holds past the undo window (undoretain.go),
 	// null while that key is not written.
@@ -443,7 +450,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "summary", err)
 		return
 	}
-	held, roots, unattributed := s.rootSizing(r.Context())
+	held, roots, unattributed, rootsAge := s.rootSizing(r.Context())
 	// The same whole-ledger figure set the stream publishes, from the same cache and
 	// under the same refresh interval: a client that polls sees what a client that
 	// subscribes sees, and polling this endpoint cannot make the figures cost more than
@@ -454,10 +461,11 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		BytesReclaimedLifetime: s.hub.ReclaimedLifetime(),
 		Paused:                 s.ctrl.Paused(),
 		Scanning:               s.ctrl.Scanning(),
-		Aggregates:             aggregatesOf(s.hub.ledgerFigures(r.Context(), true)),
+		Aggregates:             aggregatesOf(s.hub.ledgerFigures(true)),
 		BytesHeldByUndoWindow:  held,
 		Roots:                  roots,
 		RootsUnattributed:      unattributed,
+		RootsAgeSeconds:        rootsAge,
 		UndoRetention:          s.undoRetention(r.Context(), time.Now()),
 	})
 }
@@ -522,7 +530,7 @@ func (s *Server) handleQueue(w http.ResponseWriter, r *http.Request) {
 	s.writeRead(w, r, "queue", queueResponse{
 		Now:        time.Now().Unix(),
 		Queue:      s.hub.queueDTOs(jobs),
-		QueueTotal: rowTotalOf(s.hub.ledgerFigures(r.Context(), true).QueueTotal, queueLimit),
+		QueueTotal: rowTotalOf(s.hub.ledgerFigures(true).QueueTotal, queueLimit),
 	})
 }
 

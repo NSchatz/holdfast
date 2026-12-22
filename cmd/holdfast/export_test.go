@@ -663,12 +663,12 @@ func bumpSchemaVersion(t *testing.T, dbPath string, version int) {
 
 // olderSchemaVersion is the schema this repository shipped immediately before the NEWEST
 // migration appended its own step: the shape a database written by the previous holdfast
-// has. That newest step is now the paged read's index, so the version below
+// has. That newest step is now the per-root totals' index, so the version below
 // and the object seedOlderLedger removes both moved with it. It is a literal because
 // cmd/holdfast cannot see the store's unexported version counter - and
 // TestExport_TheDaemonsDoorIsWhatMigratesAndThatIsWhyTheExportDoesNotUseIt keeps the literal
 // honest by asserting store.Open really does move a fixture built from it.
-const olderSchemaVersion = 26
+const olderSchemaVersion = 27
 
 // seedOlderLedger builds a real ledger with rows and then removes exactly what the NEWEST
 // migration added, restoring the previous version stamp. Not a current database wearing an
@@ -695,7 +695,7 @@ func seedOlderLedger(t *testing.T, stateDir string) {
 	}
 	defer func() { _ = db.Close() }()
 	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS idx_jobs_page`,
+		`DROP INDEX IF EXISTS idx_jobs_root_totals`,
 		fmt.Sprintf(`PRAGMA user_version = %d`, olderSchemaVersion),
 	} {
 		if _, err := db.Exec(stmt); err != nil {

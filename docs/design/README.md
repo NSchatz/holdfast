@@ -18,6 +18,9 @@ reasoning lives in the document, not in this index.
   [`docs/design/quality-gate.md`](quality-gate.md#vmaf-pooling).
 - **An unreadable figure is reported as null, never as a zero** -
   [`docs/design/ledger-totals.md`](ledger-totals.md#null-is-not-zero).
+- **Expired whole-ledger figures are answered at once with their true age and read again behind the
+  answer; past a stated maximum age the reader waits** -
+  [`docs/design/ledger-totals.md`](ledger-totals.md#refresh).
 - **Every job's encode is declared once, and the command line and every gate read that one
   plan** - [`docs/design/encode-plan.md`](encode-plan.md#encode-plan).
 - **An output replaces its source only when it carries the bit depth, chroma, colour tags and
