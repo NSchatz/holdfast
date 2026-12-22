@@ -7,8 +7,10 @@
 # Dealing is by expected duration: scripts/pr-shard-weights.tsv holds `<import path>\t<TestName>\t
 # <seconds>` per test; a name's weight is the sum over the in-scope packages that define it (a
 # test missing from the file weighs the file's median), and the names go heaviest first, each to
-# the currently lightest shard (ties by name, then by the lower shard), so the same inputs always
-# deal the same shards. A missing or malformed weights file deals round-robin by name and says so;
+# the shard where its own package has the least to do so far (then the lightest shard, then the
+# lower one), so the same inputs always deal the same shards. Each package is balanced on its own
+# because go test runs packages in parallel and a package's tests mostly one after another: a
+# shard lasts as long as its longest package, not as long as the sum. A missing or malformed weights file deals round-robin by name and says so;
 # it never fails the shard or drops a test. scripts/pr-shard-weights-refresh.sh rebuilds the file.
 #
 # Fail-safe: shard k < n-1 runs `-run` of the names dealt to it; the LAST shard runs `-skip` of
@@ -62,9 +64,10 @@ plan() {
     awk -F'\t' -v median="$median" '
       NR == FNR { if ($0 !~ /^#/ && NF == 3) w[$1 FS $2] = $3; next }
       $2 == "" { next }
-      { k = $1 FS $2; if (k in w) sum[$2] += w[k]; else { sum[$2] += median; miss[$2] = 1 } }
+      { k = $1 FS $2; if (k in w) v = w[k]; else { v = median; miss[$2] = 1 }
+        sum[$2] += v; parts[$2] = parts[$2] " " $1 " " v }
       END {
-        for (n in sum) printf "%s\t%.3f\n", n, sum[n]
+        for (n in sum) printf "%s\t%.3f\t%s\n", n, sum[n], substr(parts[n], 2)
         m = 0; for (n in miss) m++; t = 0; for (n in sum) t++
         printf "pr-shard: dealing %d tests by weight, %d not in the weights file (each %s s)\n", t, m, median > "/dev/stderr"
       }
@@ -72,8 +75,16 @@ plan() {
       sort -t"$tab" -k2,2gr -k1,1 |
       awk -F'\t' -v n="$n" '
         BEGIN { for (s = 0; s < n; s++) load[s] = 0 }
-        { best = 0; for (s = 1; s < n; s++) if (load[s] < load[best]) best = s
-          load[best] += $2; printf "%d\t%s\t%s\n", best, $1, $2 }
+        # parts: "<package> <seconds>" for each package that defines the name. chain is the longest
+        # of those packages on shard s once the name is there.
+        { m = split($3, part, " "); best = -1
+          for (s = 0; s < n; s++) {
+            chain = 0
+            for (i = 1; i < m; i += 2) { c = pkg[s, part[i]] + part[i + 1]; if (c > chain) chain = c }
+            if (best < 0 || chain < least || (chain == least && load[s] < load[best])) { best = s; least = chain }
+          }
+          load[best] += $2; for (i = 1; i < m; i += 2) pkg[best, part[i]] += part[i + 1]
+          printf "%d\t%s\t%s\n", best, $1, $2 }
       '
   else
     awk -v n="$n" '{ printf "%d\t%s\t1\n", (NR - 1) % n, $0 }' <<<"$names"
@@ -157,10 +168,14 @@ status=("${PIPESTATUS[@]}")
 set -e
 rc="${status[0]}"
 
-# Every failed test's (and subtest's) own output, in order, then this shard's slowest tests.
+# Every failed or unfinished test's (and subtest's) own output, in order, then this shard's slowest tests.
 jq -Rrsj '
   [split("\n")[] | (try fromjson catch null) | objects] as $ev
-  | ($ev | map(select(.Action == "fail" and .Test) | "\(.Package) \(.Test)") | unique) as $failed
+  | ($ev | map(select(.Action == "fail" and .Test) | "\(.Package) \(.Test)")) as $reds
+  # A test that hung has no result of its own, and the goroutines -timeout prints are its output.
+  | (($ev | map(select(.Action == "run") | "\(.Package) \(.Test)"))
+     - ($ev | map(select(.Action | IN("pass", "fail", "skip")) | "\(.Package) \(.Test)"))) as $unfinished
+  | ($reds + $unfinished | unique) as $failed
   | if ($failed | length) > 0 then
       "\n--- the failed tests output ---\n",
       ($ev[] | select(.Action == "output" and .Test and ("\(.Package) \(.Test)" | IN($failed[]))) | .Output)

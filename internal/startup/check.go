@@ -681,10 +681,15 @@ func deniedCause(path string) Cause {
 
 // addRecord adds a classification record, deduplicated in RESOLVED FORM: a path
 // configured twice, or reached by two spellings that resolve to one path, is
-// reported once, under the first spelling that reached it.
+// reported once, under the first spelling that reached it. The same path classified again
+// replaces what was said of it (meetOpened).
 func (r *checkRun) addRecord(rec Record) {
 	if rec.Resolved != "" {
-		if _, dup := r.byResolved[rec.Resolved]; dup {
+		if i, dup := r.byResolved[rec.Resolved]; dup {
+			if was := r.res.Records[i]; was.Path == rec.Path {
+				rec.Kind = was.Kind
+				r.res.Records[i] = rec
+			}
 			return
 		}
 	} else if _, dup := r.byPath[rec.Path]; dup {

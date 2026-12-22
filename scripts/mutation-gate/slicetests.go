@@ -3,12 +3,14 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/NSchatz/holdfast/scripts/mutation"
 )
@@ -26,11 +28,12 @@ func cmdSlice(args []string, stdout, stderr io.Writer) int {
 	root := fs.String("root", ".", "the module root")
 	pkg := fs.String("package", "", "the sliced package, module-relative")
 	race := fs.Bool("race", false, "run the tests under the race detector")
+	lanes := fs.Int("lanes", 1, "how many go test processes share the list, side by side")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	if *pkg == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "mutation-gate slice: needs --package <module-relative package> and nothing after the flags")
+	if *pkg == "" || *lanes < 1 || fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "mutation-gate slice: needs --package <module-relative package>, at least one lane and nothing after the flags")
 		return exitUsage
 	}
 	cfg, err := mutation.ReadConfig(*root)
@@ -51,25 +54,78 @@ func cmdSlice(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	goArgs := append(append([]string{"test"}, flags...), "-count=1", "-json", "-run", s.RunPattern(), "./"+s.Package)
+	// The tests run one after another and mostly wait for ffmpeg, so several processes finish the
+	// list sooner. Whatever the lanes ran, the whole list is judged below: a name no lane was dealt
+	// is a test that did not run, which is red.
+	out, errOut := &lockedWriter{w: stdout}, &lockedWriter{w: stderr}
+	dealt := dealLanes(s, *lanes)
+	results := make([]laneResult, len(dealt))
+	var wg sync.WaitGroup
+	for i, lane := range dealt {
+		wg.Go(func() { results[i] = runLane(*root, lane, flags, out, errOut) })
+	}
+	wg.Wait()
+
+	verdicts := map[string]string{}
+	var readErrs, runErrs []error
+	for _, r := range results {
+		for name, v := range r.verdicts {
+			verdicts[name] = v
+		}
+		readErrs = append(readErrs, r.readErr)
+		runErrs = append(runErrs, r.runErr)
+	}
+	return judgeSlice(s, verdicts, errors.Join(readErrs...), errors.Join(runErrs...), stdout, stderr)
+}
+
+// dealLanes splits a slice's tests over at most n slices of the same package, in turn, so a
+// neighbourhood of slow tests in the list is shared out. No lane is empty.
+func dealLanes(s mutation.Slice, n int) []mutation.Slice {
+	lanes := make([]mutation.Slice, min(n, len(s.Tests)))
+	for i, t := range s.Tests {
+		lane := &lanes[i%len(lanes)]
+		lane.Package, lane.Files = s.Package, s.Files
+		lane.Tests = append(lane.Tests, t)
+	}
+	return lanes
+}
+
+// laneResult is what one go test process of the slice reported.
+type laneResult struct {
+	verdicts        map[string]string
+	readErr, runErr error
+}
+
+func runLane(root string, lane mutation.Slice, flags []string, stdout, stderr io.Writer) laneResult {
+	goArgs := append(append([]string{"test"}, flags...), "-count=1", "-json", "-run", lane.RunPattern(), "./"+lane.Package)
 	fmt.Fprintf(stdout, "slice tests: go %s\n", strings.Join(goArgs, " "))
 	cmd := exec.Command("go", goArgs...)
-	cmd.Dir = *root
+	cmd.Dir = root
 	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "::error::slice tests: could not start go test: %v\n", err)
-		return exitBaseline
+		return laneResult{runErr: fmt.Errorf("could not start go test: %w", err)}
 	}
 	verdicts, readErr := readVerdicts(pipe, stdout)
 	if readErr != nil {
 		_, _ = io.Copy(io.Discard, pipe) // so go test can finish and Wait returns
 	}
-	runErr := cmd.Wait()
-	return judgeSlice(s, verdicts, readErr, runErr, stdout, stderr)
+	return laneResult{verdicts: verdicts, readErr: readErr, runErr: cmd.Wait()}
+}
+
+// lockedWriter keeps each line the lanes print whole.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // readVerdicts reads a `go test -json` stream and returns each top-level test's final action

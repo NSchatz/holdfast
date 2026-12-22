@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -161,6 +162,10 @@ func TestGrowth_TheGaugeFollowsTheTableDownWhenRetentionIsEnabled(t *testing.T) 
 	seedSkipped(t, st, root, 0, 400)
 	if got := queueDepth(t, scrape(t, m), "skipped"); got != 400 {
 		t.Fatalf("holdfast_queue_depth{state=\"skipped\"} reads %d before the prune, want 400", got)
+	}
+	// An empty folder would prove nothing about the files missing from it.
+	if err := os.WriteFile(filepath.Join(root, "kept.nfo"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	scanWithRetention(t, st, root, 25)
 	if got := queueDepth(t, scrape(t, m), "skipped"); got != 25 {

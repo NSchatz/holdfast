@@ -89,6 +89,13 @@ else bad "weighted deal's heaviest shard ${lw} s does not beat round-robin's ${l
 heavy="$(awk -F'\t' '$1 == "deal" && $3 ~ /^TestAHeavy/ { print $2 }' <<<"$weighted" | sort -u | wc -l)"
 [ "$heavy" -eq 4 ] && ok "the four heaviest tests go to four shards" || bad "the four heaviest tests share shards ($heavy distinct)"
 
+# Each package is spread over every shard, even where that leaves the sums uneven: package a's four
+# equal tests go to four shards although one of them already holds package b's long test.
+printf '%s\tTestLong\t30\n%s\tTestP1\t10\n%s\tTestP2\t10\n%s\tTestP3\t10\n%s\tTestP4\t10\n' "$q" "$p" "$p" "$p" "$p" > "$tmp/chains"
+spread="$(cut -f1,2 "$tmp/chains" | PR_SHARD_WEIGHTS="$tmp/chains" "$script" --plan "$n" 2>/dev/null |
+  awk -F'\t' '$1 == "deal" && $3 ~ /^TestP/ { print $2 }' | sort -u | wc -l)"
+[ "$spread" -eq 4 ] && ok "a package's tests are spread over every shard" || bad "a package's four equal tests share shards ($spread distinct)"
+
 # 2. Determinism: the same inputs deal the same shards, whatever order the names arrive in.
 again="$(sort -r "$tmp/names" | PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" 2>/dev/null)"
 [ "$again" = "$weighted" ] && ok "the weighted deal is deterministic" || bad "the weighted deal changed between two runs"
@@ -166,6 +173,26 @@ cp "$tmp/weights" "$tmp/untouched"
 if PR_SHARD_WEIGHTS="$tmp/untouched" "$refresh" --from-dir "$tmp/empty" 2>/dev/null; then bad "refresh of no timings succeeded"
 elif cmp -s "$tmp/weights" "$tmp/untouched"; then ok "refresh of no timings fails and leaves the file alone"
 else bad "refresh of no timings changed the file"; fi
+
+# 6. The JSON run's log: a test that hung has no result event, and Go's -timeout dump, its output,
+#    must be in the log; a passing test's output must not. `go` is a fake that replays the stream.
+mkdir -p "$tmp/bin"
+cat > "$tmp/stream" <<'EOF'
+{"Action":"run","Package":"m/p","Test":"TestQuiet"}
+{"Action":"output","Package":"m/p","Test":"TestQuiet","Output":"quiet detail\n"}
+{"Action":"pass","Package":"m/p","Test":"TestQuiet","Elapsed":1}
+{"Action":"run","Package":"m/p","Test":"TestHung"}
+{"Action":"output","Package":"m/p","Test":"TestHung","Output":"panic: test timed out after 6m0s\n"}
+{"Action":"output","Package":"m/p","Test":"TestHung","Output":"goroutine 7 [chan receive]:\n"}
+{"Action":"output","Package":"m/p","Output":"FAIL\tm/p\t360.0s\n"}
+{"Action":"fail","Package":"m/p","Elapsed":360}
+EOF
+printf '#!/bin/sh\nif [ "$1" = list ]; then echo m; exit 0; fi\ncat "%s"\nexit 1\n' "$tmp/stream" > "$tmp/bin/go"
+chmod +x "$tmp/bin/go"
+if out="$(PATH="$tmp/bin:$PATH" PR_SHARD_JSON="$tmp/hung.json" "$script" 0 1 m/p 2>/dev/null)"; then bad "a timed-out go test passed the shard"
+elif grep -qx 'goroutine 7 \[chan receive\]:' <<<"$out" && ! grep -q 'quiet detail' <<<"$out"; then
+  ok "a hung test's goroutines are in the log, a passing test's output is not"
+else bad "the log of a hung test lacks its goroutines or has a passing test's output: $out"; fi
 
 if [ -s "$tmp/crashes" ]; then while read -r line; do bad "$line"; done < "$tmp/crashes"
 else ok "--plan never failed"; fi

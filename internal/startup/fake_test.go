@@ -37,7 +37,8 @@ type fakeFS struct {
 	statErr     map[string]error
 	free        map[string]uint64 // free space per path, for the scratch floor
 	freeErr     map[string]error
-	writeErr    map[string]error // what the writability probe reports
+	writeErr    map[string]error  // what the writability probe reports
+	automount   map[string]func() // what opening an idle automount mounts there, once
 	ino         int
 
 	// call counts, so a test can show what the walk's cost is bounded BY. There
@@ -234,9 +235,14 @@ func (f *fakeFS) Inspect(p string) (Info, error) {
 	if err := f.statErr[res]; err != nil {
 		return Info{}, &fs.PathError{Op: "stat", Path: res, Err: err}
 	}
+	return f.identify(res)
+}
+
+// identify answers what is at an already resolved path.
+func (f *fakeFS) identify(res string) (Info, error) {
 	n, dev, ok := f.lookup(res)
 	if !ok {
-		return Info{}, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
+		return Info{}, &fs.PathError{Op: "stat", Path: res, Err: fs.ErrNotExist}
 	}
 	if dev == "" {
 		dev = n.dev
@@ -244,12 +250,25 @@ func (f *fakeFS) Inspect(p string) (Info, error) {
 	return Info{IsDir: n.dir, DevID: dev, Region: Region{FS: n.fsID, Node: n.ino}}, nil
 }
 
-func (f *fakeFS) ReadDir(p string) ([]Entry, error) {
+func (f *fakeFS) ReadDir(p string) (Info, []Entry, error) {
 	f.readDirs++
+	if mount := f.automount[cleanPath(p)]; mount != nil {
+		delete(f.automount, cleanPath(p))
+		mount()
+	}
 	res, err := f.resolveLinks(p, 0)
 	if err != nil {
-		return nil, err
+		return Info{}, nil, err
 	}
+	at, err := f.identify(res)
+	if err != nil {
+		return Info{}, nil, err
+	}
+	ents, err := f.list(p, res)
+	return at, ents, err
+}
+
+func (f *fakeFS) list(p, res string) ([]Entry, error) {
 	n, _, ok := f.lookup(res)
 	if !ok {
 		return nil, &fs.PathError{Op: "readdir", Path: p, Err: fs.ErrNotExist}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/crop"
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/downscale"
 	"github.com/NSchatz/holdfast/internal/probe"
@@ -736,7 +737,7 @@ func TestVmafGate_FloorsAreFinalAndAnUnmeasurableRunIsNot(t *testing.T) {
 				}
 				return tc.result, nil
 			}
-			_, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, downscale.Scale{})
+			_, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, crop.Rect{}, downscale.Scale{})
 			if err == nil {
 				t.Fatal("the gate accepted this measurement; the case proves nothing about a rejection")
 			}
@@ -761,7 +762,7 @@ func TestVmafGate_FloorsAreFinalAndAnUnmeasurableRunIsNot(t *testing.T) {
 		c.MinVmaf, c.VmafMinPool, c.VmafMinChroma = 95, 60, 30
 	})
 	eng.vmafScore = func(context.Context, vmaf.Request) (vmaf.Result, error) { return passing(), nil }
-	if _, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, downscale.Scale{}); err != nil || class != "" || gate != "" {
+	if _, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, crop.Rect{}, downscale.Scale{}); err != nil || class != "" || gate != "" {
 		t.Errorf("a passing measurement produced err=%v class=%q gate=%q, want no rejection, no class and no gate",
 			err, class, gate)
 	}
@@ -818,7 +819,7 @@ func TestVmafGate_UnnameableComparisonFormatIsARejection(t *testing.T) {
 		return passing(), nil
 	}
 
-	proof, _, class, err := eng.vmafGate(context.Background(), normal, exotic, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, downscale.Scale{})
+	proof, _, class, err := eng.vmafGate(context.Background(), normal, exotic, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, crop.Rect{}, downscale.Scale{})
 	if err == nil {
 		t.Fatal("vmafGate accepted a pair whose comparison format cannot be named")
 	}
@@ -842,7 +843,7 @@ func TestVmafGate_UnnameableComparisonFormatIsARejection(t *testing.T) {
 
 	// Anti-vacuity: the SAME gate over a nameable pair reaches the scorer and passes.
 	called = false
-	if _, _, _, err := eng.vmafGate(context.Background(), normal, normal, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, downscale.Scale{}); err != nil {
+	if _, _, _, err := eng.vmafGate(context.Background(), normal, normal, eng.Cfg.TopLevelProfile(), deinterlace.Filter{}, crop.Rect{}, downscale.Scale{}); err != nil {
 		t.Fatalf("the nameable-pair control failed (%v) - the case above proves nothing", err)
 	}
 	if !called {
@@ -1415,7 +1416,7 @@ func TestS0162_AC8_ScorePassErrorIsUnmeasuredAndSourceIntact(t *testing.T) {
 
 // TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects pins the three VMAF floors at
 // their exact values. A measurement EQUAL to every floor passes; one ULP below any one of
-// them is rejected by that floor's own gate. Kills, in verify.go vmafGateCropped:
+// them is rejected by that floor's own gate. Kills, in verify.go vmafGate:
 //
 //   - `res.HarmonicMean < prof.MinVmaf`, CONDITIONALS_BOUNDARY (`<` to `<=`): the equal
 //     mean would be rejected;
@@ -1454,7 +1455,7 @@ func TestVmafGate_EachFloorIsInclusiveAndOneULPBelowItRejects(t *testing.T) {
 			})
 			eng.vmafScore = func(context.Context, vmaf.Request) (vmaf.Result, error) { return tc.result, nil }
 			_, gate, class, err := eng.vmafGate(context.Background(), src, src, eng.Cfg.TopLevelProfile(),
-				deinterlace.Filter{}, downscale.Scale{})
+				deinterlace.Filter{}, crop.Rect{}, downscale.Scale{})
 			if tc.wantGate == "" {
 				if err != nil || gate != "" || class != "" {
 					t.Fatalf("a measurement exactly at every floor (%+v) was rejected: gate=%q class=%q err=%v - "+

@@ -78,3 +78,13 @@ func TestOtherNames_IncludeARootWalkedUnderAnotherPath(t *testing.T) {
 		}
 	}
 }
+
+// So can an automount that was idle until the walk opened it.
+func TestOtherNames_IncludeAnAutomountOfAWalkedFolder(t *testing.T) {
+	const at = "/srv/media/z-auto"
+	f := newFS().mkfile("/srv/media/films/a.mkv")
+	f.idleAutomount(at, func() { delete(f.nodes, at); f.bind(at, "/srv/media/films") })
+	if got, _ := startOf(f, nil, "/srv/media").Storage.OtherNames(at + "/a.mkv"); !slices.Equal(got, []string{"/srv/media/films/a.mkv"}) {
+		t.Errorf("the automount's film is also known as %v, want the name it was walked under", got)
+	}
+}
