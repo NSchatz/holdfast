@@ -531,7 +531,12 @@ func TestTwoNames_TheOtherNamesRowIsReadAsItsOwnWouldBe(t *testing.T) {
 	}
 	t.Run("a condition that has passed", func(t *testing.T) {
 		eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
-			if _, err := r.ts.RecordSkip(context.Background(), written, probe.Fingerprint(written), SkipHardlinked, store.Decision{}, "", store.SourceFacts{}); err != nil {
+			ctx, key := context.Background(), probe.Fingerprint(written)
+			if ok, err := r.ts.Claim(ctx, written, key, "w0", r.eng.Cfg.MaxFailures, store.DecisionInputs{}); !ok || err != nil {
+				t.Fatalf("claim: %v %v", ok, err)
+			}
+			if err := r.ts.Finish(ctx, written, key, store.Skipped,
+				&store.Outcome{Reason: SkipHardlinked, DecisionInputs: DecisionInputsFor(r.eng.Cfg)}, 0); err != nil {
 				t.Fatal(err)
 			}
 			taken(t, r, offered, "a seed that has finished")
@@ -602,6 +607,11 @@ func TestTwoNames_ANameThatCannotBeLookedAtStillHolds(t *testing.T) {
 			}
 			r.p.unmount(links)
 		}, true},
+		{"other storage is in its place", func(t *testing.T, r *undoRig, links string) {
+			moveOut(t, links)
+			r.p.mount(links, "ext4")
+			mustWrite(t, filepath.Join(links, "other.txt"))
+		}, true},
 		{"its link was the last thing in the folder", func(t *testing.T, r *undoRig, links string) {
 			mustRemove(t, filepath.Join(links, "tv"))
 			mustRemove(t, filepath.Join(links, "notes.txt"))
@@ -644,9 +654,16 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	if g := r.eng.storageGuard(); !g.nameGone(linked) {
 		t.Fatal("the fixture's link is not gone")
 	}
-	r.eng.storageGuard().mounted[filepath.Dir(linked)] = true
-	if r.eng.storageGuard().nameGone(linked) {
+	g := r.eng.storageGuard()
+	g.mounted[filepath.Dir(linked)] = true
+	if g.nameGone(linked) {
 		t.Error("a name on a mount that is away was taken for a removed one")
+	}
+	// One that appeared after the start is known as a point.
+	delete(g.mounted, filepath.Dir(linked))
+	g.update(filepath.Dir(linked), func(p *storagePoint) { p.changed = true })
+	if g.nameGone(linked) {
+		t.Error("a name on a mount that came after the start and is away was taken for a removed one")
 	}
 }
 

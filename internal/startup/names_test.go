@@ -26,8 +26,8 @@ func TestOtherNames_AreEveryPathTheWalkMetAFolderBy(t *testing.T) {
 		"/srv/media/films/b.mkv":  {"/srv/media/films/b.mkv"},
 		"/srv/media/tvs/b.mkv":    {"/srv/media/tvs/b.mkv"},
 	} {
-		got, all := res.Storage.OtherNames(path)
-		if !all {
+		got, whole := res.Storage.OtherNames(path)
+		if !whole {
 			t.Errorf("%s: names were cut off", path)
 		}
 		got = append(got, path)
