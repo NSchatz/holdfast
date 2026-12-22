@@ -229,7 +229,8 @@ Flags:
                          The path must be one an ordinary scan of the configured roots
                          would act on. It wins over both counts below
   -limit <n>             stop offering files once n have reached a terminal outcome, where
-                         a skip with a reason counts and a file merely enumerated does not
+                         a skip with a reason counts and a file merely enumerated does not.
+                         A file sent back to the queue without one counts too
   -limit-encodes <n>     stop offering files once n have reached an encode: a skip does not
                          count, and an encode counts whatever its outcome (done, failed, or
                          a swap incident). Under dry_run a would-transcode decision counts.

@@ -534,7 +534,7 @@ func TestResolve_NamesTheUndoWindowsLinkToTheOriginal(t *testing.T) {
 		if _, out, _ := resolveCmd(t, "--config", f.cfg, "--id", itoa(id)); strings.Contains(out, link) {
 			t.Errorf("a recorded original is reported as having no record:\n%s", out)
 		}
-		if err := f.st.DropRetained(context.Background(), f.source); err != nil {
+		if err := f.st.DropRetained(context.Background(), f.source, link); err != nil {
 			t.Fatal(err)
 		}
 		if suffix == "" {

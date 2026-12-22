@@ -41,6 +41,9 @@ var mutableSkipGuards = map[string]bool{
 	// restoring that original or letting its window close, and the next pass re-asks whatever a
 	// requeue does.
 	"SkipEarlierOriginalHeld": true,
+	// A condition of this host: a leftover undo link that cannot be removed. The lever is the
+	// directory it is in, and the next pass tries again whatever a requeue does.
+	"SkipUndoLeftoverNotRemoved": true,
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every

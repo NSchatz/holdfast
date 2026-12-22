@@ -121,6 +121,36 @@ func TestRecordRestored_KeepsTheReclaimedTotal(t *testing.T) {
 	}
 }
 
+// The caller names the record it read. Whatever stands at that source path by now is another's.
+func TestDropRetained_DropsOnlyTheLiveRecordItNames(t *testing.T) {
+	const film = "/lib/film.mkv"
+	ctx := context.Background()
+	s := openTest(t)
+	r := liveRecord(film, film, "/lib/.holdfast-undo/second")
+	if err := s.Retain(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropRetained(ctx, film, "/lib/.holdfast-undo/first"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ListRetained(ctx); err != nil || len(rows) != 1 {
+		t.Fatalf("records = %+v, %v: a sweep dropped the record of another original", rows, err)
+	}
+	// A restore is kept as history, and is no sweep's to drop.
+	if err := errors.Join(s.MarkRestored(ctx, film, 150), s.DropRetained(ctx, film, r.RetainedPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetRetained(ctx, film); err != nil || !ok {
+		t.Errorf("the restored record is gone (%v)", err)
+	}
+	if err := errors.Join(s.Retain(ctx, r), s.DropRetained(ctx, film, r.RetainedPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetRetained(ctx, film); err != nil || ok {
+		t.Errorf("the record it names is still there (%v)", err)
+	}
+}
+
 // The job that swapped a file writes its rows by path and fingerprint, and a restore can have put
 // its own row there meanwhile. The statement itself leaves that one alone.
 func TestARestoresRowIsNoJobsToWrite(t *testing.T) {
@@ -157,5 +187,53 @@ func TestARestoresRowIsNoJobsToWrite(t *testing.T) {
 	}
 	if rows, err := s.List(ctx, nil, 0); err != nil || len(rows) != 0 {
 		t.Errorf("rows = %+v, %v; want none", rows, err)
+	}
+}
+
+// Both writes act on the record as the caller read it, or not at all.
+func TestARetentionIsChangedOnlyAsItWasRead(t *testing.T) {
+	ctx := context.Background()
+	was := liveRecord("/lib/film.mkv", "/lib/film.mkv", "/lib/.holdfast-undo/one")
+	for name, change := range map[string]func(r *Retained){
+		"source": func(r *Retained) { r.SourcePath += "x" }, "swapped": func(r *Retained) { r.SwappedPath += "x" },
+		"retained": func(r *Retained) { r.RetainedPath += "x" }, "fingerprint": func(r *Retained) { r.SwappedFingerprint += "1" },
+		"retained at": func(r *Retained) { r.RetainedAt++ }, "expiry": func(r *Retained) { r.ExpiresAt++ },
+	} {
+		s := openTest(t)
+		stale := was
+		change(&stale)
+		set, err1 := func() (bool, error) {
+			if err := s.Retain(ctx, was); err != nil {
+				return false, err
+			}
+			return s.SetRetentionExpiry(ctx, stale, 7)
+		}()
+		dropped, err2 := s.DropRetentionAsRead(ctx, stale)
+		got, ok, err3 := s.GetRetained(ctx, was.SourcePath)
+		if err := errors.Join(err1, err2, err3); err != nil || set || dropped || !ok || got.ExpiresAt != was.ExpiresAt {
+			t.Errorf("another %s: set %v, dropped %v, record %+v (found %v), %v", name, set, dropped, got, ok, err)
+		}
+	}
+	s := openTest(t)
+	if err := errors.Join(s.Retain(ctx, was), s.MarkRestored(ctx, was.SourcePath, 9)); err != nil {
+		t.Fatal(err)
+	}
+	set, err1 := s.SetRetentionExpiry(ctx, was, 7)
+	dropped, err2 := s.DropRetentionAsRead(ctx, was)
+	if err := errors.Join(err1, err2); err != nil || set || dropped {
+		t.Errorf("a restored record: set %v, dropped %v, %v", set, dropped, err)
+	}
+	if err := s.Retain(ctx, was); err != nil {
+		t.Fatal(err)
+	}
+	if set, err := s.SetRetentionExpiry(ctx, was, 7); err != nil || !set {
+		t.Fatalf("set = %v, %v", set, err)
+	}
+	was.ExpiresAt = 7
+	if dropped, err := s.DropRetentionAsRead(ctx, was); err != nil || !dropped {
+		t.Fatalf("dropped = %v, %v", dropped, err)
+	}
+	if rows, err := s.ListRetained(ctx); err != nil || len(rows) != 0 {
+		t.Errorf("records = %+v, %v; want none", rows, err)
 	}
 }
