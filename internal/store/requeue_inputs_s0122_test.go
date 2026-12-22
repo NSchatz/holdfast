@@ -26,7 +26,8 @@ var stepsSinceDecisionInputs = []struct {
 	version int
 	undo    []string
 }{
-	// v27 creates one index over columns that were already there.
+	// v28 and v27 each create one index over columns that were already there.
+	{28, []string{`DROP INDEX IF EXISTS idx_jobs_root_totals`}},
 	{27, []string{`DROP INDEX IF EXISTS idx_jobs_page`}},
 	// v26 creates three TABLES and one index, so its reverse drops them, the index first.
 	{26, []string{

@@ -70,49 +70,53 @@ type unattributedTotalsDTO struct {
 	BytesHeldByUndoWindow *int64 `json:"bytes_held_by_undo_window"`
 }
 
-// rootLedgerCache holds the per-root ledger read between refreshes.
+// rootLedgerCache holds the per-root ledger read between refreshes. figureRefresher.mu
+// guards it.
 //
-// The read is whole-ledger work, so it is bounded exactly as the aggregates are: at most
+// The read is whole-ledger work, so it is scheduled exactly as the aggregates are: at most
 // one read per ledgerFigureInterval however often the summary is polled. It is its own
 // cache, refreshed only when a summary asks, because the SSE snapshot does not carry the
 // per-root block and a frame must not pay for a figure it does not ship.
 //
-// A refresh that FAILS leaves nothing to serve for that interval: the figures go out as
-// null until a later refresh reads them. The wire shape carries no age for these figures,
-// so an older value republished after a failed read would be a value stated as current.
+// A refresh that fails keeps the totals the last clean one read, as the aggregates do. That
+// is honest only because the summary states their age (roots_age_seconds).
 type rootLedgerCache struct {
-	mu          sync.Mutex
-	refreshedAt time.Time
-	refreshed   bool
-	totals      []store.RootTotal
-	ok          bool
+	schedule figureSchedule
+	totals   figureAt[[]store.RootTotal]
 }
 
-// rootLedger returns the per-root ledger figures and whether they could be read,
-// refreshing them at most once per ledgerFigureInterval. The interval is measured from the
-// ATTEMPT, so a ledger that cannot be read is retried once per interval, not per request.
-func (h *Hub) rootLedger(ctx context.Context) ([]store.RootTotal, bool) {
-	now := h.now()
+// rootLedger returns the per-root ledger figures as this response publishes them: the
+// totals, whether there are any to serve, and their age. refreshFigures decides whether they
+// are read again and whether this response waits for it.
+func (h *Hub) rootLedger() figureReading[[]store.RootTotal] {
 	c := &h.rootFigures
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.refreshed && now.Sub(c.refreshedAt) < ledgerFigureInterval {
-		return c.totals, c.ok
+	h.refreshFigures(figureSet{
+		schedule: &c.schedule,
+		oldest:   func() (time.Time, bool) { return c.totals.at, c.totals.good },
+		read:     h.readRootLedger,
+	}, true)
+	h.refresher.mu.Lock()
+	defer h.refresher.mu.Unlock()
+	return c.totals.read(h.now())
+}
+
+// readRootLedger runs the per-root read once and returns the fold that records it.
+func (h *Hub) readRootLedger(ctx context.Context) func(at time.Time) bool {
+	totals, err := h.store.RootTotals(ctx)
+	return func(at time.Time) bool {
+		c := &h.rootFigures
+		if err != nil {
+			next := "so they are reported unavailable (null) until a later refresh reads them"
+			if c.totals.good {
+				next = "so the last ones that read cleanly are served, published with their age"
+			}
+			h.log.Warn("the job store could not be read for the per-root candidate and projection "+
+				"figures, "+next+"; the rest of the summary still ships",
+				"dependency", "job store", "read", "RootTotals", "err", err)
+		}
+		c.totals.record(totals, err != nil, at)
+		return err == nil
 	}
-	c.refreshedAt, c.refreshed = now, true
-	// The read outlives the request that started it: its answer is cached for every caller
-	// of the interval, so one client hanging up mid-read must not blank the figures for all.
-	totals, err := h.store.RootTotals(context.WithoutCancel(ctx))
-	if err != nil {
-		h.log.Warn("the job store could not be read for the per-root candidate and projection "+
-			"figures, so they are reported unavailable (null) until a later refresh reads them; "+
-			"the rest of the summary still ships",
-			"dependency", "job store", "read", "RootTotals", "err", err)
-		c.totals, c.ok = nil, false
-		return nil, false
-	}
-	c.totals, c.ok = totals, true
-	return totals, true
 }
 
 // freeSpaceTimeout bounds one root's free-space read. statfs(2) on a hung network mount
@@ -261,7 +265,10 @@ func zero() *int64 { return new(int64) }
 // read fills. The top-level held figure is the SUM of the same per-retention read the
 // per-root split is made from, over the predicate the gauge sums over, so the parts always
 // add up to the whole and the whole is what the gauge reports.
-func (s *Server) rootSizing(ctx context.Context) (held *int64, roots []rootTotalsDTO, unattributed unattributedTotalsDTO) {
+//
+// ledgerAge is the age of the candidate and projection figures, nil where they are null. The
+// held and free figures are read for this response and have none to state.
+func (s *Server) rootSizing(ctx context.Context) (held *int64, roots []rootTotalsDTO, unattributed unattributedTotalsDTO, ledgerAge *int64) {
 	profiles := s.cfg.RootProfiles()
 	roots = make([]rootTotalsDTO, len(profiles))
 	// A root is found by its cleaned path, the spelling a row records. Nested roots are
@@ -275,13 +282,14 @@ func (s *Server) rootSizing(ctx context.Context) (held *int64, roots []rootTotal
 		}
 	}
 
-	if ledger, ok := s.hub.rootLedger(ctx); ok {
+	if ledger := s.hub.rootLedger(); ledger.served {
+		ledgerAge = &ledger.ageSec
 		for i := range roots {
 			roots[i].CandidateFiles, roots[i].CandidateExcluded, roots[i].CandidateBytes = zero(), zero(), zero()
 			roots[i].ProjectionBasisFiles = zero()
 		}
 		unattributed.CandidateFiles, unattributed.CandidateExcluded, unattributed.CandidateBytes = zero(), zero(), zero()
-		for _, t := range ledger {
+		for _, t := range ledger.value {
 			i, configured := index[t.LibraryRoot]
 			if !configured {
 				*unattributed.CandidateFiles += t.CandidateFiles
@@ -324,5 +332,5 @@ func (s *Server) rootSizing(ctx context.Context) (held *int64, roots []rootTotal
 	for i, free := range s.freeByRoot(ctx, profiles) {
 		roots[i].FreeBytes = free
 	}
-	return held, roots, unattributed
+	return held, roots, unattributed, ledgerAge
 }

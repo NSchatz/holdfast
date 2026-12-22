@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/store"
@@ -35,8 +34,8 @@ import (
 // 30s is a BOUND STATED IN THE CODE and not an operator knob: it is the interval a
 // reporting figure over the whole ledger is allowed to cost a scan, and an installation
 // that could set it to zero would be able to put the per-second rebuild back without
-// changing a line. An operator watching the page sees a figure at most this stale, and
-// the page is told exactly how stale it is.
+// changing a line. A figure this old is still answered while it is read again, up to
+// ledgerFigureMaxAge, and the page is told exactly how old it is.
 const ledgerFigureInterval = 30 * time.Second
 
 // figureAt is the cache's hold on ONE whole-ledger figure: the last value that read
@@ -96,19 +95,10 @@ type figureReading[T any] struct {
 	served bool
 }
 
-// ledgerCache holds the whole-ledger figure set between refreshes.
+// ledgerCache holds the whole-ledger figure set between refreshes. figureRefresher.mu
+// guards it.
 type ledgerCache struct {
-	// mu is held across a refresh as well as a read, which is what makes "at most one
-	// refresh per interval" hold under concurrent frames: a second builder arriving
-	// mid-refresh waits and then finds the set fresh, rather than starting its own.
-	mu sync.Mutex
-
-	// refreshedAt is when the last refresh ATTEMPT ran, and refreshed says whether one
-	// ever has. The interval is measured from the attempt and not from the last clean
-	// read, so a ledger that cannot be read is retried once per interval rather than
-	// once per frame.
-	refreshedAt time.Time
-	refreshed   bool
+	schedule figureSchedule
 
 	outcomes     figureAt[store.Breakdown]
 	skipsByGuard figureAt[store.Breakdown]
@@ -132,22 +122,31 @@ type ledgerSet struct {
 	HistoryTotal figureReading[store.RowTotal]
 }
 
-// due decides whether this frame refreshes the set.
-//
-// A COLD cache always refreshes, whatever the frame is. That is not an exception to the
-// progress-tick rule so much as the floor under it: with nothing ever read there is no
-// value to serve, and a frame that refused to read one would publish eight unavailable
-// figures for a ledger that is perfectly readable - which is exactly what AC-6's second
-// clause forbids a progress frame from doing. In the daemon it is unreachable anyway,
-// because a subscriber's own first frame warms the set before any broadcast can happen.
-func (c *ledgerCache) due(now time.Time, mayRefresh bool) bool {
-	if !c.refreshed {
-		return true
+// oldest is when the oldest figure being served was read, and false while any figure has
+// never read cleanly: that one has no value to be served in the meantime.
+func (c *ledgerCache) oldest() (time.Time, bool) {
+	var oldest time.Time
+	for i, f := range []struct {
+		at   time.Time
+		good bool
+	}{
+		{c.outcomes.at, c.outcomes.good},
+		{c.skipsByGuard.at, c.skipsByGuard.good},
+		{c.sizeRatio.at, c.sizeRatio.good},
+		{c.encodeMs.at, c.encodeMs.good},
+		{c.vmafMean.at, c.vmafMean.good},
+		{c.vmafMin.at, c.vmafMin.good},
+		{c.queueTotal.at, c.queueTotal.good},
+		{c.historyTotal.at, c.historyTotal.good},
+	} {
+		if !f.good {
+			return time.Time{}, false
+		}
+		if i == 0 || f.at.Before(oldest) {
+			oldest = f.at
+		}
 	}
-	if !mayRefresh {
-		return false
-	}
-	return now.Sub(c.refreshedAt) >= ledgerFigureInterval
+	return oldest, true
 }
 
 // read projects every figure in the set as of now.
@@ -164,49 +163,52 @@ func (c *ledgerCache) read(now time.Time) ledgerSet {
 	}
 }
 
-// ledgerFigures returns the whole-ledger figure set for this frame, refreshing it at most
-// once per ledgerFigureInterval. mayRefresh false means this frame may not read the
-// ledger at all (a progress tick), and it is honoured except over a cache that has never
-// been read - see due.
-func (h *Hub) ledgerFigures(ctx context.Context, mayRefresh bool) ledgerSet {
-	now := h.now()
-	h.figures.mu.Lock()
-	defer h.figures.mu.Unlock()
-	if h.figures.due(now, mayRefresh) {
-		h.refreshLedgerFigures(ctx, now)
-	}
-	return h.figures.read(now)
+// ledgerFigures returns the whole-ledger figure set for this frame, each figure with its
+// age. refreshFigures decides whether the set is read again and whether this frame waits
+// for it. mayRefresh false means this frame may not read the ledger at all (a progress
+// tick), and it is honoured except over a cache that has never been read.
+func (h *Hub) ledgerFigures(mayRefresh bool) ledgerSet {
+	c := &h.figures
+	h.refreshFigures(figureSet{schedule: &c.schedule, oldest: c.oldest, read: h.readLedgerFigures}, mayRefresh)
+	h.refresher.mu.Lock()
+	defer h.refresher.mu.Unlock()
+	// The clock is read here and not before the wait, so a figure that took seconds to read
+	// is not published as read this instant.
+	return c.read(h.now())
 }
 
-// refreshLedgerFigures runs the whole set's reads once. Call with the cache locked.
-//
-// The refresh timestamp is stamped BEFORE the reads, so a refresh that fails still spends
-// its interval: a ledger that cannot be read is retried once per interval and not once
-// per frame, which is what keeps a broken store from costing more than a working one.
-func (h *Hub) refreshLedgerFigures(ctx context.Context, now time.Time) {
-	c := &h.figures
-	c.refreshedAt, c.refreshed = now, true
-
+// readLedgerFigures runs the whole set's reads once and returns the fold that records them.
+func (h *Hub) readLedgerFigures(ctx context.Context) func(at time.Time) bool {
 	a := h.store.Aggregates(ctx)
-	recordFigure(h.log, &c.outcomes, "outcomes",
-		"the per-status count over every terminal row", a.Outcomes, a.Outcomes.Err, now)
-	recordFigure(h.log, &c.skipsByGuard, "skips_by_guard",
-		"the per-guard count over every skipped row", a.SkipsByGuard, a.SkipsByGuard.Err, now)
-	recordFigure(h.log, &c.sizeRatio, "size_ratio",
-		"the output/source size spread over every done row", a.SizeRatio, a.SizeRatio.Err, now)
-	recordFigure(h.log, &c.encodeMs, "encode_ms",
-		"the encode-duration spread over every done row", a.EncodeMs, a.EncodeMs.Err, now)
-	recordFigure(h.log, &c.vmafMean, "vmaf_mean",
-		"the pooled-mean VMAF spread over every done row", a.VmafMean, a.VmafMean.Err, now)
-	recordFigure(h.log, &c.vmafMin, "vmaf_min",
-		"the worst-frame VMAF spread over every done row", a.VmafMin, a.VmafMin.Err, now)
-
 	qt := h.store.CountRows(ctx, activeAndPending)
-	recordFigure(h.log, &c.queueTotal, "queue_total",
-		"the count of matching rows in the ledger", qt, qt.Err, now)
 	ht := h.store.CountRows(ctx, terminal)
-	recordFigure(h.log, &c.historyTotal, "history_total",
-		"the count of matching rows in the ledger", ht, ht.Err, now)
+
+	return func(at time.Time) bool {
+		c := &h.figures
+		recordFigure(h.log, &c.outcomes, "outcomes",
+			"the per-status count over every terminal row", a.Outcomes, a.Outcomes.Err, at)
+		recordFigure(h.log, &c.skipsByGuard, "skips_by_guard",
+			"the per-guard count over every skipped row", a.SkipsByGuard, a.SkipsByGuard.Err, at)
+		recordFigure(h.log, &c.sizeRatio, "size_ratio",
+			"the output/source size spread over every done row", a.SizeRatio, a.SizeRatio.Err, at)
+		recordFigure(h.log, &c.encodeMs, "encode_ms",
+			"the encode-duration spread over every done row", a.EncodeMs, a.EncodeMs.Err, at)
+		recordFigure(h.log, &c.vmafMean, "vmaf_mean",
+			"the pooled-mean VMAF spread over every done row", a.VmafMean, a.VmafMean.Err, at)
+		recordFigure(h.log, &c.vmafMin, "vmaf_min",
+			"the worst-frame VMAF spread over every done row", a.VmafMin, a.VmafMin.Err, at)
+		recordFigure(h.log, &c.queueTotal, "queue_total",
+			"the count of matching rows in the ledger", qt, qt.Err, at)
+		recordFigure(h.log, &c.historyTotal, "history_total",
+			"the count of matching rows in the ledger", ht, ht.Err, at)
+		for _, err := range []error{a.Outcomes.Err, a.SkipsByGuard.Err, a.SizeRatio.Err, a.EncodeMs.Err,
+			a.VmafMean.Err, a.VmafMin.Err, qt.Err, ht.Err} {
+			if err == nil {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // recordFigure folds one figure's refresh into the cache and, when it failed, records

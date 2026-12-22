@@ -695,6 +695,10 @@ type Hub struct {
 	// refreshes on the same interval (summary_roots.go). No frame carries it.
 	rootFigures rootLedgerCache
 
+	// refresher runs the refreshes of both sets, one at a time and off the request that
+	// found them expired (figurerefresh.go).
+	refresher figureRefresher
+
 	// live says this process runs with `dry_run: false` (SetLiveEngine). The zero value
 	// reports the per-status counts exactly as the ledger holds them.
 	live atomic.Bool
@@ -727,7 +731,13 @@ func NewHub(st store.Store, ctrl *Controller, log *slog.Logger) *Hub {
 		log.Warn("reclaimed baseline read failed (lifetime total starts from this run only)", "err", err)
 		baseline = 0
 	}
+	// The controller's base context is the server's lifetime: the one every scan is bound to.
+	base := context.Background()
+	if ctrl != nil && ctrl.baseCtx != nil {
+		base = ctrl.baseCtx
+	}
 	return &Hub{
+		refresher:         figureRefresher{base: base, landed: make(chan struct{}, 1)},
 		store:             st,
 		ctrl:              ctrl,
 		log:               log,
@@ -904,6 +914,11 @@ func (h *Hub) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-h.refresher.landed:
+			// The frame that found the figures expired went out with the previous ones, and
+			// no other may follow for hours. This one carries the new ones. It may not start
+			// a refresh itself: a stream nobody else feeds would then poll the ledger.
+			h.broadcast(ctx, true)
 		case ev := <-h.events:
 			// Coalesce: drain everything queued so a burst of transitions produces
 			// one broadcast, not one per event.
@@ -1026,7 +1041,7 @@ func (h *Hub) SnapshotJSON(ctx context.Context) ([]byte, error) {
 // state into a snapshot. Pure reads - it never mutates a row.
 //
 // The whole-ledger figure set comes from the cache, refreshed at most once per
-// ledgerFigureInterval, so the per-frame cost here is the summary, the two capped list
+// ledgerFigureInterval and usually behind the frame (refreshFigures), so the per-frame cost here is the summary, the two capped list
 // reads and the undo window's held bytes - work bounded by what the frame ships and by
 // what is currently retained, never by the ledger's history.
 //
@@ -1035,7 +1050,7 @@ func (h *Hub) SnapshotJSON(ctx context.Context) ([]byte, error) {
 // envelope, its availability and its value, and states its age exactly as it does on any
 // other frame.
 func (h *Hub) buildSnapshot(ctx context.Context, mayRefresh bool) (snapshot, error) {
-	figures := h.ledgerFigures(ctx, mayRefresh)
+	figures := h.ledgerFigures(mayRefresh)
 	sum, err := h.store.Summary(ctx)
 	if err != nil {
 		return snapshot{}, err

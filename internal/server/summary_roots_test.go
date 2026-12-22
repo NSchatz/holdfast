@@ -273,8 +273,11 @@ func TestS0169_AC1_RootsInConfigurationOrderBesideEveryOldField(t *testing.T) {
 	if _, ok := top["undo_retention"]; !ok {
 		t.Errorf("the summary no longer carries %q", "undo_retention")
 	}
-	if len(top) != 10 {
-		t.Errorf("the summary carries %d top-level fields, want the 6 it had, the 3 added here and undo_retention: %v", len(top), top)
+	if _, ok := top["roots_age_seconds"]; !ok {
+		t.Errorf("the summary does not carry %q", "roots_age_seconds")
+	}
+	if len(top) != 11 {
+		t.Errorf("the summary carries %d top-level fields, want the 6 it had, the 3 added here, undo_retention and roots_age_seconds: %v", len(top), top)
 	}
 }
 
@@ -605,8 +608,8 @@ func TestS0169_AC8_AFailedLedgerReadNullsOnlyTheCandidateAndProjectionFigures(t 
 
 // TestS0169_AC8_TheLedgerReadIsBoundedByTheRefreshInterval grades the bound [AC-8]'s read
 // sits behind: the whole-ledger read is issued at most once per interval however often the
-// summary is polled, a failed read is retried once the interval has passed, and a failed
-// refresh never republishes an older value as current.
+// summary is polled, a failed read is retried once the interval has passed, and what a failed
+// refresh leaves being served states its real age, so it is never republished as current.
 func TestS0169_AC8_TheLedgerReadIsBoundedByTheRefreshInterval(t *testing.T) {
 	st, a, b := sizedFixture(t)
 	reads := &failingReads{SQLite: st}
@@ -631,13 +634,15 @@ func TestS0169_AC8_TheLedgerReadIsBoundedByTheRefreshInterval(t *testing.T) {
 		t.Fatalf("6 summaries inside one interval issued %d whole-ledger reads, want 1", n)
 	}
 
-	// At the interval the read runs again, and this one fails: null, not the old value.
+	// At the interval the read runs again, and this one fails: the old value, at its real age.
 	boom := errors.New("database is locked")
 	reads.rootErr.Store(&boom)
 	advance(time.Second)
+	s.summary(t)
+	settle(t, s.hub)
 	got, _ := s.summary(t)
-	want(t, "a.candidate_bytes after a failed refresh", got.Roots[0].CandidateBytes, nil)
-	want(t, "a.projection_basis_files after a failed refresh", got.Roots[0].ProjectionBasisFiles, nil)
+	want(t, "a.candidate_bytes after a failed refresh", got.Roots[0].CandidateBytes, i64p(8_000))
+	want(t, "roots_age_seconds after a failed refresh", got.RootsAgeSeconds, i64p(30))
 	if n := reads.rootCalls.Load(); n != 2 {
 		t.Fatalf("the read at the interval boundary: %d reads in total, want 2", n)
 	}
@@ -646,7 +651,8 @@ func TestS0169_AC8_TheLedgerReadIsBoundedByTheRefreshInterval(t *testing.T) {
 	reads.rootErr.Store(nil)
 	advance(ledgerFigureInterval - time.Second)
 	got, _ = s.summary(t)
-	want(t, "a.candidate_bytes inside the failed interval", got.Roots[0].CandidateBytes, nil)
+	want(t, "a.candidate_bytes inside the failed interval", got.Roots[0].CandidateBytes, i64p(8_000))
+	want(t, "roots_age_seconds inside the failed interval", got.RootsAgeSeconds, i64p(59))
 	if n := reads.rootCalls.Load(); n != 2 {
 		t.Fatalf("a failed read was retried inside its interval: %d reads, want 2", n)
 	}
@@ -655,6 +661,7 @@ func TestS0169_AC8_TheLedgerReadIsBoundedByTheRefreshInterval(t *testing.T) {
 	got, _ = s.summary(t)
 	want(t, "a.candidate_bytes once a later refresh reads it", got.Roots[0].CandidateBytes, i64p(10_000))
 	want(t, "a.candidate_files once a later refresh reads it", got.Roots[0].CandidateFiles, i64p(2))
+	want(t, "roots_age_seconds once a later refresh reads it", got.RootsAgeSeconds, i64p(0))
 	if len(s.logs.warns(t)) != 1 {
 		t.Errorf("one failed refresh logged %d warn records, want 1", len(s.logs.warns(t)))
 	}
@@ -670,6 +677,7 @@ func TestS0169_AC9_AFailedHeldReadNullsEveryHeldFigureAndNothingElse(t *testing.
 
 	got, body := s.summary(t)
 
+	want(t, "roots_age_seconds", got.RootsAgeSeconds, i64p(0))
 	// The top-level figure, two roots and the unattributed total: four nulls and no zero.
 	if n := nullFields(body, "bytes_held_by_undo_window"); n != 4 {
 		t.Errorf("%d bytes_held_by_undo_window fields are null, want all 4:\n%s", n, body)
@@ -967,7 +975,7 @@ func TestS0169_AC12_EmptyIsZeroAndUnknownRootsAreUnattributed(t *testing.T) {
 	finishRow(t, st, a+"/c.mkv", store.WouldTranscode, a, i64p(5_000), nil)
 
 	mu.Lock()
-	now = now.Add(ledgerFigureInterval)
+	now = now.Add(ledgerFigureMaxAge) // past it, the summary waits for its own read
 	mu.Unlock()
 	got, _ = s.summary(t)
 
@@ -1033,6 +1041,7 @@ func TestS0169_AC14_TheSchemaDescribesEveryAddedFieldAndItsNull(t *testing.T) {
 	}
 
 	nullableInteger("summary", field(*body, "bytes_held_by_undo_window"))
+	nullableInteger("summary", field(*body, "roots_age_seconds"))
 
 	roots := field(*body, "roots")
 	if roots.Type.Kind != kindArray || roots.Type.Elem == nil || roots.Type.Elem.Kind != kindObject || !roots.Required {
@@ -1107,11 +1116,9 @@ func TestS0169_AC8_ARequestThatHangsUpDoesNotBlankThePerRootFiguresForTheInterva
 	h := newHarness(t, "")
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, ok := h.hub.rootLedger(gone); !ok {
+	h.srv.rootSizing(gone)
+	if !h.hub.rootLedger().served {
 		t.Fatal("the per-root ledger read failed under a cancelled request: its failure is cached, " +
 			"so every caller of the interval would be served null figures for one client's hang-up")
-	}
-	if _, ok := h.hub.rootLedger(context.Background()); !ok {
-		t.Fatal("the cached per-root figures read as unavailable after a cancelled request started the read")
 	}
 }

@@ -365,7 +365,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 // that still ship, never reported as a count of zero.
 func (s *Server) historyTotal(r *http.Request, query historyQuery) rowTotalDTO {
 	if query.filter == nil {
-		return rowTotalOf(s.hub.ledgerFigures(r.Context(), true).HistoryTotal, query.limit)
+		return rowTotalOf(s.hub.ledgerFigures(true).HistoryTotal, query.limit)
 	}
 	total := s.reads().CountRows(r.Context(), query.filter)
 	out := rowTotalDTO{Available: total.Err == nil, Covers: total.Coverage.Set, Cap: query.limit}
