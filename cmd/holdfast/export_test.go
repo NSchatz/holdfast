@@ -663,12 +663,12 @@ func bumpSchemaVersion(t *testing.T, dbPath string, version int) {
 
 // olderSchemaVersion is the schema this repository shipped immediately before the NEWEST
 // migration appended its own step: the shape a database written by the previous holdfast
-// has. That newest step is now playback evidence's three tables, so the version below
-// and the objects seedOlderLedger removes both moved with it. It is a literal because
+// has. That newest step is now the paged read's index, so the version below
+// and the object seedOlderLedger removes both moved with it. It is a literal because
 // cmd/holdfast cannot see the store's unexported version counter - and
 // TestExport_TheDaemonsDoorIsWhatMigratesAndThatIsWhyTheExportDoesNotUseIt keeps the literal
 // honest by asserting store.Open really does move a fixture built from it.
-const olderSchemaVersion = 25
+const olderSchemaVersion = 26
 
 // seedOlderLedger builds a real ledger with rows and then removes exactly what the NEWEST
 // migration added, restoring the previous version stamp. Not a current database wearing an
@@ -694,12 +694,8 @@ func seedOlderLedger(t *testing.T, stateDir string) {
 		t.Fatalf("raw open %s: %v", dbPath, err)
 	}
 	defer func() { _ = db.Close() }()
-	// Any index goes first, mirroring the create order backwards.
 	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS idx_playback_sessions_file`,
-		`DROP TABLE IF EXISTS playback_sessions`,
-		`DROP TABLE IF EXISTS playback_swaps`,
-		`DROP TABLE IF EXISTS playback_polls`,
+		`DROP INDEX IF EXISTS idx_jobs_page`,
 		fmt.Sprintf(`PRAGMA user_version = %d`, olderSchemaVersion),
 	} {
 		if _, err := db.Exec(stmt); err != nil {

@@ -79,6 +79,7 @@ func usage(w io.Writer) {
   mutation-gate notify --root <dir> --repo <owner/name> --assignee <login>
                        --run-url <url> [--report <report.json>] [--failure <text>]
                        [--api <base url>]
+  mutation-gate slice  --root <dir> --package <internal/engine> [--race]
 
   run     obtains the runner, mutates the domain (diff mode: only the files in it that
           the change touched), writes the machine-readable report, applies the floor.
@@ -86,6 +87,8 @@ func usage(w io.Writer) {
           decision run makes; it is reachable on its own so the self-test can put a
           report below the floor in front of it and prove the gate still bites.
   notify  opens or updates the ONE tracking issue for a red scheduled run.
+  slice   runs a slice's named tests once and mutates nothing: pr.yml's engine-fast job.
+          Red unless every named test exists, ran and passed.
 
 exit: 0 ok · 2 bad invocation · 3 below the floor · 4 runner unobtainable or unable to
 run · 5 unusable report · 6 unreadable configuration · 7 unresolvable diff reference ·
@@ -105,6 +108,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdGrade(args[1:], stdout, stderr)
 	case "notify":
 		return cmdNotify(args[1:], stdout, stderr)
+	case "slice":
+		return cmdSlice(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		usage(stdout)
 		return exitOK
@@ -753,7 +758,32 @@ func requireSliceTests(root string, s mutation.Slice, stdout, stderr io.Writer) 
 		}
 	}
 
-	list := exec.Command("go", "test", "-list", pattern, pkg)
+	if code := requireSliceNames(root, s, nil, stderr); code != exitOK {
+		return code
+	}
+
+	args := []string{"test", "-count=1", "-v", "-run", pattern, pkg}
+	var out strings.Builder
+	if code := goTestGreen(root, args, &out, stderr); code != exitOK {
+		return code
+	}
+	// What each named test costs, so a slow one that crept in is visible: every mutant of
+	// the slice pays for every one of them.
+	for _, line := range strings.Split(out.String(), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "--- PASS: ") && !strings.HasPrefix(line, " ") || strings.HasPrefix(t, "ok ") {
+			fmt.Fprintf(stdout, "  %s\n", t)
+		}
+	}
+	fmt.Fprintf(stdout, "  the %s slice's %d named test(s) are green\n", s.Package, len(s.Tests))
+	return exitOK
+}
+
+// requireSliceNames refuses a slice that names a test its package does not have. flags are
+// the build flags of the run that follows, so the listing builds the same binary.
+func requireSliceNames(root string, s mutation.Slice, flags []string, stderr io.Writer) int {
+	args := append(append([]string{"test"}, flags...), "-list", s.RunPattern(), "./"+s.Package)
+	list := exec.Command("go", args...)
 	list.Dir = root
 	var lbuf strings.Builder
 	list.Stdout = &lbuf
@@ -781,21 +811,6 @@ func requireSliceTests(root string, s mutation.Slice, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "       A renamed or deleted test would make the slice run fewer tests than it says, and the mutants only that test killed would start to LIVE. Name the test as it is now.\n")
 		return exitConfig
 	}
-
-	args := []string{"test", "-count=1", "-v", "-run", pattern, pkg}
-	var out strings.Builder
-	if code := goTestGreen(root, args, &out, stderr); code != exitOK {
-		return code
-	}
-	// What each named test costs, so a slow one that crept in is visible: every mutant of
-	// the slice pays for every one of them.
-	for _, line := range strings.Split(out.String(), "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "--- PASS: ") && !strings.HasPrefix(line, " ") || strings.HasPrefix(t, "ok ") {
-			fmt.Fprintf(stdout, "  %s\n", t)
-		}
-	}
-	fmt.Fprintf(stdout, "  the %s slice's %d named test(s) are green\n", s.Package, len(s.Tests))
 	return exitOK
 }
 

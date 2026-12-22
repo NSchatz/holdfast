@@ -198,6 +198,14 @@ describe("request", () => {
     },
   );
 
+  it("lets the browser revalidate the surface document, and never an answer to a request with a token", async () => {
+    const fetch = answer(JSON.stringify(surface));
+    await loadSurface({ fetch });
+    await request("GET", "/api/summary", { fetch });
+    await request("GET", "/api/summary", { fetch, token: "s3cret", revalidate: true });
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.cache)).toEqual(["no-cache", "no-store", "no-store"]);
+  });
+
   it("token: a redirect an engine hands back anyway is no answer, and its body is not read", async () => {
     const moved = vi.fn(() => Promise.resolve(new Response(null, { status: 307, headers: { Location: "/metrics" } })));
     expect(await request("GET", "/api/summary", { fetch: moved, token: "s3cret" })).toEqual({

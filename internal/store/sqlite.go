@@ -1139,28 +1139,10 @@ func (s *SQLite) Delete(ctx context.Context, path, fingerprint string) error {
 	return nil
 }
 
-// List is documented on the Store interface. It builds a parameterized query - the
-// status filter is expanded to a placeholder list so a Status value can never be
-// interpolated into SQL text (the values are a closed internal vocabulary anyway,
-// but parameterizing keeps the read injection-proof by construction).
+// List is documented on the Store interface. It reads through pageQuery, so its rows come
+// in the same total order as ListPage's, and its cost follows limit rather than the ledger.
 func (s *SQLite) List(ctx context.Context, statuses []Status, limit int) ([]Job, error) {
-	q := `SELECT ` + jobColumns + `
-		FROM jobs`
-	args := make([]any, 0, len(statuses)+1)
-	if len(statuses) > 0 {
-		ph := make([]string, len(statuses))
-		for i, st := range statuses {
-			ph[i] = "?"
-			args = append(args, string(st))
-		}
-		q += " WHERE status IN (" + strings.Join(ph, ", ") + ")"
-	}
-	// Newest transition first - the API shows the most recent activity at the top.
-	q += " ORDER BY updated_at DESC, path ASC"
-	if limit > 0 {
-		q += " LIMIT ?"
-		args = append(args, limit)
-	}
+	q, args := pageQuery(statuses, nil, limit)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

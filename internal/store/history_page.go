@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -45,36 +46,65 @@ const (
 	pageAfter = `(updated_at < ? OR (updated_at = ? AND (path > ? OR (path = ? AND fingerprint > ?))))`
 )
 
+// pageQuery is the SELECT behind List and ListPage: the rows in a status set, in pageOrder,
+// strictly after a position when one is given, and at most limit of them when limit > 0.
+//
+// It is one arm PER STATUS under a single ORDER BY, not one `status IN (...)`. idx_jobs_page
+// holds each status's rows in the page order, so every arm is read in order and SQLite merges
+// them, stopping at the limit: the cost follows the page and not the ledger. Over an IN list
+// no index has that order, and the whole matching set is read and sorted for every page.
+//
+// A status named twice gets one arm, because IN matched its rows once and UNION ALL would
+// return them twice. No statuses means EVERY row, whatever its status column holds, so that
+// read cannot be spelled as arms over the known statuses and is still a sort.
+//
+// Statuses are bound, never interpolated into the SQL text.
+func pageQuery(statuses []Status, after *PagePosition, limit int) (string, []any) {
+	var args []any
+	arm := func(where ...string) string {
+		if after != nil {
+			// The first term is implied by the second. It is there because an index can seek
+			// on it and cannot seek on an OR, so a deep page starts where it begins.
+			where = append(where, `updated_at <= ?`, pageAfter)
+			args = append(args, after.UpdatedAt,
+				after.UpdatedAt, after.UpdatedAt, after.Path, after.Path, after.Fingerprint)
+		}
+		q := `SELECT ` + jobColumns + ` FROM jobs`
+		if len(where) > 0 {
+			q += ` WHERE ` + strings.Join(where, ` AND `)
+		}
+		return q
+	}
+
+	var arms []string
+	for i, st := range statuses {
+		if slices.Contains(statuses[:i], st) {
+			continue
+		}
+		args = append(args, string(st))
+		arms = append(arms, arm(`status = ?`))
+	}
+	if len(arms) == 0 {
+		arms = append(arms, arm())
+	}
+	q := strings.Join(arms, ` UNION ALL `) + pageOrder
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	return q, args
+}
+
 // ListPage is documented on the Store interface.
 //
 // It reads one row MORE than it returns: that row is the answer to "does anything follow",
 // taken in the same statement as the page, so the last full page of a set is never followed
-// by a promise of a page that turns out empty. The statuses are expanded to a placeholder
-// list exactly as List does, so a Status can never be interpolated into SQL text.
+// by a promise of a page that turns out empty.
 func (s *SQLite) ListPage(ctx context.Context, statuses []Status, after *PagePosition, limit int) ([]Job, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("store: list page: a page of %d rows is not a page", limit)
 	}
-	var where []string
-	args := make([]any, 0, len(statuses)+6)
-	if len(statuses) > 0 {
-		ph := make([]string, len(statuses))
-		for i, st := range statuses {
-			ph[i] = "?"
-			args = append(args, string(st))
-		}
-		where = append(where, "status IN ("+strings.Join(ph, ", ")+")")
-	}
-	if after != nil {
-		where = append(where, pageAfter)
-		args = append(args, after.UpdatedAt, after.UpdatedAt, after.Path, after.Path, after.Fingerprint)
-	}
-	q := `SELECT ` + jobColumns + ` FROM jobs`
-	if len(where) > 0 {
-		q += ` WHERE ` + strings.Join(where, " AND ")
-	}
-	q += pageOrder + ` LIMIT ?`
-	args = append(args, limit+1)
+	q, args := pageQuery(statuses, after, limit+1)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

@@ -68,6 +68,7 @@ func TestReadConfig_AMalformedSliceIsRefused(t *testing.T) {
 		{"a test file", "  - package: internal/engine\n    files: [a_test.go]\n    tests: [TestA]\n", "not a non-test Go file"},
 		{"a path, not a file name", "  - package: internal/engine\n    files: [sub/a.go]\n    tests: [TestA]\n", "not a non-test Go file"},
 		{"a pattern, not a test name", "  - package: internal/engine\n    files: [a.go]\n    tests: ['TestA.*']\n", "not a top-level Test or Fuzz"},
+		{"a test named twice", "  - package: internal/engine\n    files: [a.go]\n    tests: [TestA, TestB, TestA]\n", "names TestA twice"},
 		{"a benchmark", "  - package: internal/engine\n    files: [a.go]\n    tests: [BenchmarkA]\n", "not a top-level Test or Fuzz"},
 		{"an absolute package", "  - package: /internal/engine\n    files: [a.go]\n    tests: [TestA]\n", "module-relative"},
 		{"a package sliced twice", "  - package: internal/engine\n    files: [a.go]\n    tests: [TestA]\n  - package: internal/engine\n    files: [b.go]\n    tests: [TestB]\n", "sliced twice"},

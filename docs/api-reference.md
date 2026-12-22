@@ -10,7 +10,7 @@ per-field reference `README.md` points at rather than restates.
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /` | - | a plain-text page naming the endpoints and carrying the AGPL section 13 source offer. Never gated: it holds no library datum. A request whose `Accept` header names `text/html` is answered, on a build that embeds the web UI, with the web UI's page instead, carrying the same offer ([design](design/web-ui.md#root)). The web UI shows the summary, queue, history, health and node reads and drives pause, resume, the two scans and the exclusions through the endpoints in this table, with the token it is given sent as `Authorization: Bearer`; it calls nothing else, so this API remains the full interface ([views](design/web-ui.md#views), [controls](design/web-ui.md#controls)) |
-| `GET /assets/*` | - | the static files the web UI's page names (its script and stylesheet), by exact name; `404` for anything else and on a build that embeds no UI. Never gated: they hold no library datum |
+| `GET /assets/*` | - | the static files the web UI's page names (its script and stylesheet), by exact name, compressed where the client accepts gzip; `404` for anything else and on a build that embeds no UI. Never gated: they hold no library datum |
 | `GET /api/summary` | read | counts per status + bytes reclaimed (**lifetime** and this-run) + paused/scanning + the **whole-ledger aggregates** + `bytes_held_by_undo_window` (the figure the SSE snapshot and the `/metrics` gauge report) + the **per-root sizing figures** under `roots` and `roots_unattributed` (see *Sizing a run* below) + `undo_retention`, what is held past the undo window (null unless `undo_retain_until_played` is set). With `dry_run: false` the per-status counts report `would-transcode` rows inside `pending` |
 | `GET /api/queue` | read | pending + active jobs, capped, with `queue_total` - see *The total behind a cap* |
 | `GET /api/history?limit=N&status=S&cursor=C` | read | terminal jobs (done/skipped/failed, plus `would-transcode`, `indeterminate` and `applied-despite-error`) with their recorded outcome, newest first, one capped page at a time, optionally filtered by status, with `history_total` and `next_cursor` - see *`GET /api/history` - filtering and paging* |
@@ -40,9 +40,24 @@ neither the control token nor the read token is accepted on them. **node** = alw
 and the endpoint answers 403 until `node_token` is configured. The node token opens the five
 lease endpoints and nothing else, and no other token is accepted on them.
 
+### Compression and conditional requests
+
+A `200` from `GET /api/summary`, `/api/queue`, `/api/history`, `/api/health`, `/api/playback`,
+`/api/nodes`, `/api/exclusions`, `/api/schema` and the text files under `/assets/` is sent with
+`Content-Encoding: gzip` where the request's `Accept-Encoding` accepts gzip and the body is 1400
+bytes or more; a client that does not ask gets the same document uncompressed. Each carries
+`Vary: Accept-Encoding`, except an asset that is only ever sent one way. No refusal, no `GET
+/api/search` answer, no event stream and no node lease endpoint is compressed. A `Range` header is
+ignored everywhere but on the leased source. The reasons are in the
+[design](design/web-ui.md#transfer).
+
+`GET /api/schema` also carries a strong `ETag`, one per encoding, and `Cache-Control: no-cache`; a
+request whose `If-None-Match` names the copy this build serves in that encoding is answered
+`304` with no body. No gated read has an `ETag` or answers `304`.
+
 ### `GET /api/schema` - the surface describing itself
 
-The document is built at request time from the router `internal/server` constructs and by
+The document is built once per process, on the first request for it, from the router `internal/server` constructs and by
 reflection over the Go types its handlers encode. There is no hand-maintained copy of it:
 a route that is registered is listed, a route that is not registered cannot be listed, and
 a response field renamed or retyped moves the document in the same build. That is the whole
