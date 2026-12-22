@@ -16,6 +16,7 @@ import (
 //	/srv/media/bound       a bind mount of /srv/spare, on the same filesystem
 //	/srv/media/store       a declared NFS mount the walk covers as c-link, a link to it
 //	/srv/media/d-link      a link to /srv/media/zfs/films, on another declared mount
+//	/srv/media/u-copy      a bind mount of /srv/media/tv, accepted and not walked again
 //	/srv/media/unlisted    a folder the walk could not list
 func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	t.Helper()
@@ -36,6 +37,7 @@ func admitFixture(t *testing.T) (*fakeFS, *Storage) {
 	f.mount("/srv/media/zfs", "nfs4")
 	f.mkdir("/srv/media/zfs/films")
 	f.symlink("/srv/media/d-link", "/srv/media/zfs/films")
+	f.bind("/srv/media/u-copy", "/srv/media/tv")
 	f.mkdir("/srv/media/unlisted").failRead("/srv/media/unlisted", fs.ErrPermission)
 	f.mkdir("/outside/films")
 	res := Run(Check{
@@ -130,6 +132,13 @@ func TestAdmit(t *testing.T) {
 				f.mkdir("/srv/media/bound")
 			},
 			dir: "/srv/media/bound", refusedAt: "/srv/media/bound", why: "no longer the storage"},
+		"a mount the start did not walk that went away": {
+			change: func(f *fakeFS) {
+				delete(f.table, "/srv/media/u-copy")
+				delete(f.binds, "/srv/media/u-copy")
+				f.mkdir("/srv/media/u-copy")
+			},
+			dir: "/srv/media/u-copy", refusedAt: "/srv/media/u-copy", why: "it was a mount point"},
 		"a root that became an undeclared mount": {
 			change: func(f *fakeFS) { f.mount("/srv/media", "nfs4"); f.remake("/srv/media/tv") },
 			dir:    "/srv/media/tv", refusedAt: "/srv/media", why: "non-local (nfs4)", declaration: "/srv/media"},
