@@ -319,12 +319,14 @@ jobs:
         run: go run ./scripts/mutation-gate slice --package internal/engine --race --lanes 4
 
       # Not in the slice: it encodes for real, and every mutant would pay for it. go test exits zero
-      # when -run matches nothing, so the step wants to see the test pass.
+      # when -run matches nothing, so the step wants to see the test pass. Seconds of work, so 3 minutes
+      # is a stuck ffmpeg: go test then names the test and prints its goroutines, before the step ends.
       - name: a job's subprocess budget (TestProbeBudget, -race)
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           t=TestProbeBudget_ProgressAddsNoSubprocess
-          go test -race -count=1 -v -run "^$t\$" ./internal/engine | tee "$RUNNER_TEMP/probe-budget.log"
+          go test -race -timeout 3m -count=1 -v -run "^$t\$" ./internal/engine | tee "$RUNNER_TEMP/probe-budget.log"
           grep -q "^--- PASS: $t " "$RUNNER_TEMP/probe-budget.log"
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
