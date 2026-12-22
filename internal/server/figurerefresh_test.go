@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -471,7 +471,7 @@ func TestFigureRefresh_ASubscriberIsSentTheRefreshedFigures(t *testing.T) {
 	f.store.held.Store(true)
 	f.store.rows.Store(2)
 	f.clock.advance(ledgerFigureInterval)
-	f.hub.Observe(engine.Event{Path: "/lib/done.mkv", Status: store.Done})
+	f.hub.Observe(event.Event{Path: "/lib/done.mkv", Status: store.Done})
 	was := frameFrom(t, sub, "the frame the transition published").QueueTotal
 	want(t, "count in the transition's frame", was.Count, i64p(1))
 	want(t, "age in the transition's frame", was.AgeSeconds, i64p(30))
