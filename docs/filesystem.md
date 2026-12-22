@@ -304,8 +304,12 @@ Five consequences worth knowing:
   only from a directory that this run's startup walk traversed successfully.
 - A folder with several names is covered under one, and a submission may use another. A path you
   withheld, an original you restored and a failure that is parked hold the file under **every name
-  the walk met**. A name that is gone, such as a removed link, no longer counts, and neither does the
-  same file name in another case on storage that ignores case.
+  the walk met**. A name stops counting once it leads to another file, or is gone from storage that is
+  present, such as a removed link. While its storage is away or cannot be read it still counts: a file
+  the ledger holds by that name is left for the next scan, and the log names it. If the name is gone
+  for good and the log still says so, restart holdfast. The same file name in another case, on storage
+  that ignores case, does not count. Past about 32 names of one folder some are not followed, which is
+  a warning in the log.
 - Each file costs one look at its directory before its job starts, and one before its
   swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the

@@ -39,7 +39,8 @@ import (
 
 const requeueUsage = `holdfast requeue - offer a file the engine has already answered back to the pipeline
 
-  holdfast requeue --config <file> <path>              re-open one file's terminal row
+  holdfast requeue --config <file> <path>              re-open one file's terminal row, under every
+                                                       name of its folder
   holdfast requeue --config <file> --guard <token>     re-open every row that guard skipped
   holdfast requeue --config <file> --failed            re-open every row parked at max_failures
 
@@ -127,6 +128,10 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 	res, err := engine.Requeue(ctx, st, sel, cfg.MaxFailures)
 	for _, p := range res.Protected {
 		fmt.Fprintf(stdout, "left alone: %s\n  %s\n", p.Path, p.Why)
+	}
+	for _, p := range res.Unsure {
+		fmt.Fprintf(stdout, "left alone: %s\n  this row is of a file with the same name, size and time, and its path cannot be looked at now.\n"+
+			"  If it is another name of the same file, it can still hold the file: requeue that path too\n", p)
 	}
 	if err != nil {
 		var nothing engine.ErrNothingReopened

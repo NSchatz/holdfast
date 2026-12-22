@@ -32,16 +32,17 @@ func (r *checkRun) nameTogether(a, b string) {
 }
 
 // OtherNames returns the other paths the walk could have reached path by, beneath any folder it met
-// under more than one name. It is nil where no folder above path has another name, which is the
+// under more than one name. There are none where no folder above path has another name, which is the
 // ordinary library. The layout may have changed since the walk: the caller checks that a name still
-// leads to the same file.
-func (s *Storage) OtherNames(path string) []string {
+// leads to the same file. all is false where there were too many names to follow each of them.
+func (s *Storage) OtherNames(path string) (names []string, all bool) {
 	if len(s.names) == 0 {
-		return nil
+		return nil, true
 	}
 	path = cleanPath(path)
 	found := []string{path}
-	for i := 0; i < len(found) && len(found) <= maxOtherNames; i++ {
+	i := 0
+	for ; i < len(found) && len(found) <= maxOtherNames; i++ {
 		for dir := filepath.Dir(found[i]); ; dir = filepath.Dir(dir) {
 			for _, other := range s.names[dir] {
 				if other == dir || strings.HasPrefix(other, dir+string(filepath.Separator)) {
@@ -56,5 +57,5 @@ func (s *Storage) OtherNames(path string) []string {
 			}
 		}
 	}
-	return found[1:]
+	return found[1:], i == len(found)
 }

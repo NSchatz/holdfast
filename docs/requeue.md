@@ -183,6 +183,11 @@ Each prints what it re-opened and the count, and takes **one selector per run**:
 `--guard` and `--failed` name three different sets, so two of them together is a refusal
 rather than a guess at which one you meant.
 
+A path means the file, whichever name of its folder you use: rows written for the same file under
+another name, through a link or a bind mount, are re-opened with it and printed. Where such a row's
+path cannot be looked at, it is printed as left alone, because it may hold the file still; requeue
+that path too.
+
 It re-opens by the same mechanism a configuration change does - clearing what the row
 recorded - rather than by deleting the row, which would take a `done` row's contribution to
 the lifetime reclaimed total with it and a failed row's attempt accounting with it.

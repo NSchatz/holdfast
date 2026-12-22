@@ -26,7 +26,11 @@ func TestOtherNames_AreEveryPathTheWalkMetAFolderBy(t *testing.T) {
 		"/srv/media/films/b.mkv":  {"/srv/media/films/b.mkv"},
 		"/srv/media/tvs/b.mkv":    {"/srv/media/tvs/b.mkv"},
 	} {
-		got := append(res.Storage.OtherNames(path), path)
+		got, all := res.Storage.OtherNames(path)
+		if !all {
+			t.Errorf("%s: names were cut off", path)
+		}
+		got = append(got, path)
 		slices.Sort(got)
 		if !reflect.DeepEqual(got, all) {
 			t.Errorf("%s is known as\n%v, want\n%v", path, got, all)
@@ -43,8 +47,8 @@ func TestOtherNames_EndsWhereLinksLoop(t *testing.T) {
 	f.symlink("/srv/media/tv/x", "/srv/media/x")
 	f.symlink("/srv/media/x/tv", "/srv/media/tv")
 	res := Run(storageCheck(f))
-	if got := res.Storage.OtherNames("/srv/media/tv/up/a.mkv"); !slices.Contains(got, "/srv/media/tv/a.mkv") || len(got) > 2*maxOtherNames {
-		t.Errorf("%d names, want a bounded number with the plain one among them: %v", len(got), got)
+	if got, all := res.Storage.OtherNames("/srv/media/tv/up/a.mkv"); all || !slices.Contains(got, "/srv/media/tv/a.mkv") || len(got) > 2*maxOtherNames {
+		t.Errorf("%d names, all = %v; want a bounded number with the plain one among them, and to hear that some are missing: %v", len(got), all, got)
 	}
 }
 
@@ -55,7 +59,22 @@ func TestOtherNames_NoneForAFolderTheWalkDidNotCover(t *testing.T) {
 	f.bind("/srv/media/b", "/srv/media/a")
 	c := storageCheck(f)
 	c.Excluded = func(dir string) bool { return dir == "/srv/media/a" }
-	if got := Run(c).Storage.OtherNames("/srv/media/b/film.mkv"); got != nil {
+	if got, _ := Run(c).Storage.OtherNames("/srv/media/b/film.mkv"); len(got) != 0 {
 		t.Errorf("an excluded folder has the names %v", got)
+	}
+}
+
+// A configured root can show storage that was already walked under another path.
+func TestOtherNames_IncludeARootWalkedUnderAnotherPath(t *testing.T) {
+	f := newFS()
+	f.mkfile("/srv/media/tv/a.mkv")
+	f.bind("/srv/other", "/srv/media/tv")
+	c := storageCheck(f)
+	c.Roots = []string{"/srv/media", "/srv/other"}
+	s := Run(c).Storage
+	for path, want := range map[string]string{"/srv/other/a.mkv": "/srv/media/tv/a.mkv", "/srv/media/tv/a.mkv": "/srv/other/a.mkv"} {
+		if got, _ := s.OtherNames(path); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s is also known as %v, want %s", path, got, want)
+		}
 	}
 }

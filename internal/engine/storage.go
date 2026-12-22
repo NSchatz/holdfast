@@ -72,6 +72,7 @@ type storageGuard struct {
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
 	declined map[string]string // what the walk did not cover, and why
+	mounted  map[string]bool   // every mount the walk met, covered or not
 
 	mu     sync.Mutex
 	points map[string]storagePoint // by cleaned path
@@ -103,6 +104,10 @@ func (e *Engine) recordStorage(res startup.Result) {
 			if was, covered := res.Storage.Directory(dir); covered {
 				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
 			}
+		}
+		g.mounted = map[string]bool{}
+		for _, dir := range res.Mounts {
+			g.mounted[filepath.Clean(dir)] = true
 		}
 		for _, root := range res.Unclassified {
 			g.declined[filepath.Clean(root)] = storageUnchecked
@@ -313,6 +318,38 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 		return false
 	}
 	return present() && gone() && present()
+}
+
+// nameGone reports whether name, which was not there a moment ago, is gone from storage that is
+// present: the nearest folder above it that is there holds something, is on the storage of the
+// start, and no mount was between the two. A folder's second name is one the walk declined, which
+// check draws no conclusion about; so it is asked about the folder that name was taken away from.
+func (g *storageGuard) nameGone(name string) bool {
+	top := filepath.Clean(name)
+	for {
+		if _, point := g.point(top); point || g.mounted[top] {
+			return false
+		}
+		above := filepath.Dir(top)
+		if _, err := os.Lstat(above); err == nil {
+			break
+		} else if !notThere(err) || above == top {
+			return false
+		}
+		top = above
+	}
+	present := func() bool {
+		if _, why := g.check(filepath.Dir(top)); why != "" {
+			return false
+		}
+		_, empty, why := lookIn(g.platform(), filepath.Dir(top))
+		return why == "" && !empty
+	}
+	if !present() {
+		return false
+	}
+	_, err := os.Lstat(top)
+	return notThere(err) && present()
 }
 
 // report says that a path is no evidence, once until it clears (beginPass), and once more where

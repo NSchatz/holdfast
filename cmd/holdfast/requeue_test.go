@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -597,5 +599,34 @@ func moveConfig(t *testing.T, cfgPath, replacement string) {
 	body := strings.Join(kept, "\n") + replacement
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A path means the file: the command also prints the rows of its other names, and the ones it
+// cannot place.
+func TestRequeue_NamesTheRowsOfTheFilesOtherNames(t *testing.T) {
+	cfgPath, state := ledgerConfig(t, "")
+	lib := filepath.Join(filepath.Dir(cfgPath), "media")
+	film, linked, away := filepath.Join(lib, "tv", "film.mkv"), filepath.Join(lib, "a", "film.mkv"), filepath.Join(lib, "gone", "film.mkv")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(film), 0o755), os.WriteFile(film, []byte("a film"), 0o600),
+		os.Symlink(filepath.Dir(film), filepath.Dir(linked))); err != nil {
+		t.Fatal(err)
+	}
+	seedLedger(t, state, func(st *store.SQLite) {
+		for _, p := range []string{film, linked, away} {
+			if _, err := st.RecordSkip(context.Background(), p, probe.Fingerprint(film),
+				engine.SkipLowBitrate, store.Decision{}, "", store.SourceFacts{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	code, out, errOut := cli(t, "requeue", "--config", cfgPath, linked)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"re-opened: " + film, "re-opened: " + linked, "left alone: " + away, "re-opened 2 row(s)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
 	}
 }

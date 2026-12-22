@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -55,7 +58,8 @@ type RequeueSelector struct {
 	// Path is one library path. Every terminal row at it is re-opened - there is
 	// normally one, but a path the library has held more than one version of carries a
 	// row per fingerprint and an operator naming the path means the file, not a
-	// fingerprint they have no way of knowing.
+	// fingerprint they have no way of knowing. A row of the file as it is now, written
+	// under another name of its folder, is re-opened too: it would hold the file as well.
 	Path string
 	// Guard is a skip token. Every `skipped` row carrying it is re-opened.
 	Guard string
@@ -107,6 +111,9 @@ type ProtectedRow struct {
 type RequeueResult struct {
 	// Reopened is the paths whose rows were re-opened, sorted.
 	Reopened []string
+	// Unsure is every row that may be of the named file under another name, which cannot be
+	// looked at now. It is left as it was, and holds the file if it is.
+	Unsure []string
 	// Protected is every matched row that was left exactly as it was.
 	Protected []ProtectedRow
 	// AttemptsCleared is how many of the re-opened rows were failed rows whose attempt
@@ -189,9 +196,24 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 		return res, fmt.Errorf("reading the ledger: %w", err)
 	}
 	var matched []reopening
+	key := ""
+	if sel.Path != "" {
+		if fi, err := os.Stat(sel.Path); err == nil {
+			key = probe.AttributesOf(fi).String()
+		}
+	}
 	for _, j := range rows {
 		if !selects(sel, j, maxFailures) {
-			continue
+			if key == "" || j.Fingerprint != key || !strings.EqualFold(filepath.Base(j.Path), filepath.Base(sel.Path)) {
+				continue
+			}
+			if _, err := os.Stat(j.Path); err != nil {
+				res.Unsure = append(res.Unsure, j.Path)
+				continue
+			}
+			if !sameEntry(sel.Path, j.Path) {
+				continue
+			}
 		}
 		if why := protects(j); why != "" {
 			res.Protected = append(res.Protected, ProtectedRow{Path: j.Path, Why: why})
@@ -224,6 +246,7 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 		}
 	}
 	sort.Strings(res.Reopened)
+	sort.Strings(res.Unsure)
 	sort.Slice(res.Protected, func(i, j int) bool { return res.Protected[i].Path < res.Protected[j].Path })
 
 	if len(res.Reopened) == 0 {

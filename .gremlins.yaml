@@ -219,6 +219,13 @@ holdfast-slices:
       - TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther
       - TestTwoNames_AParkedFailureIsParkedUnderBoth
       - TestTwoNames_WhereTheOtherNameSaysNothing
+      - TestTwoNames_AThirdNameCountsToo
+      - TestTwoNames_TheOtherNamesRowIsReadAsItsOwnWouldBe
+      - TestTwoNames_ANameThatCannotBeLookedAtStillHolds
+      - TestTwoNames_AMountThatTookItsMountpointWithItIsAway
+      - TestTwoNames_RequeueReopensEveryName
+      - TestTwoNames_RequeueNamesARowItCannotPlace
+      - TestTwoNames_TooManyNamesAreSaidOnce
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
       - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
       - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt

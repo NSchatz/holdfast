@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,6 +279,11 @@ type Engine struct {
 	// storageRefusals is what reportStorageRefused has already warned about: the refused
 	// directory, and why.
 	storageRefusals sync.Map
+
+	// namesAway is every folder leaveForName has warned about, and namesCut is the one warning
+	// that a folder has more names than are followed (othernames.go).
+	namesAway sync.Map
+	namesCut  sync.Once
 
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
@@ -1850,10 +1856,14 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// back on a name and on Claim, and this one has nothing behind it.
 	//
 	// It is asked of every name the file is known to have (othernames.go).
-	otherNames := storage.otherNames(f)
-	withheldAs, err := e.withheldAs(ctx, f, otherNames)
+	otherNames, unsureNames := e.otherNames(storage, f)
+	withheldAs, err := e.withheldAs(ctx, slices.Concat([]string{f}, otherNames, unsureNames))
 	if err != nil {
 		e.Log.Warn("cannot read the withheld paths (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	}
+	if slices.Contains(unsureNames, withheldAs) {
+		e.leaveForName(f, withheldAs, "withheld by an operator")
 		return nil
 	}
 	if withheldAs != "" {
@@ -1993,8 +2003,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	//
 	// A row under another name of this file refuses it as one under this name does. It is not
 	// copied: it stays the one row to requeue.
-	if name, err := e.refusedAs(ctx, otherNames, key, e.inputsFor(prof, ts)); err != nil {
+	if name, err := e.refusedAs(ctx, slices.Concat(otherNames, unsureNames), key, e.inputsFor(prof, ts)); err != nil {
 		e.Log.Warn("cannot read what is recorded for this file under its other names (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	} else if slices.Contains(unsureNames, name) {
+		e.leaveForName(f, name, "decided or in progress")
 		return nil
 	} else if name != "" {
 		e.Log.Debug("skip (this file is already decided or in progress under another name of its folder)", "file", f, "recorded_as", name)
