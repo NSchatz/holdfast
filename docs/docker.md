@@ -74,9 +74,9 @@ encode fails at the write step, and every source is left byte-for-byte intact.
 
 **The job store is private to the account holdfast runs as.** A new `jobs.db`, and the
 `jobs.db-wal` and `jobs.db-shm` beside it, are created mode `0600` whatever the umask, because
-the rows name the files in your library. To back the store up or run `holdfast export` against
-it, use that same account (or root). To let a group read it instead, `chmod 640` it: holdfast
-never changes the mode of a store that already exists.
+the rows name the files in your library. So is the file `holdfast export --out` writes. To back
+the store up or run `holdfast export` against it, use that same account (or root). To let a group
+read it instead, `chmod 640` it: holdfast never changes the mode of a store that already exists.
 
 That also means a store created by an earlier build keeps the mode it has, usually `0644`, in
 case something on your host reads it from another account. If nothing does, tighten it once

@@ -111,6 +111,10 @@ func effectiveStateDir(cfg *config.Config) string {
 // filesystem and atomic: a failure at any point removes the temp and leaves NO partial
 // export, and a reader never sees a half-written file under the name they asked for. It is
 // the same discipline the engine's swap uses.
+//
+// The file is mode 0600, which is what os.CreateTemp asks for: its rows name the files in the
+// library, as a new ledger's do (docs/docker.md#ledger-permissions). It is not set again with
+// a chmod, which a filesystem without modes of its own may refuse.
 func exportToFile(ctx context.Context, st store.Store, path string) error {
 	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("refusing to overwrite the existing export destination %q "+
@@ -138,9 +142,6 @@ func exportToFile(ctx context.Context, st store.Store, path string) error {
 		return fmt.Errorf("cannot write the export %q: %w", path, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("cannot write the export %q: %w", path, err)
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
 		return fmt.Errorf("cannot write the export %q: %w", path, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
