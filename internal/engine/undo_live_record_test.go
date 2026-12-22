@@ -597,9 +597,9 @@ func TestUndoLive_ASwapWhoseDoneRowWasLostSettlesByItself(t *testing.T) {
 	}
 }
 
-// A run killed or cancelled between its rename and its record leaves a retained original no
-// record names, and says so. The next file there is swapped and recorded, and that original's
-// bytes are left alone.
+// A swap whose record could not be written leaves a retained original no record names, and says
+// so, with whether the job had been cancelled. The next file there is swapped and recorded, and
+// that original's bytes are left alone.
 func TestUndoLive_ASwapWhoseRecordWasLostBlocksNothing(t *testing.T) {
 	for _, interrupted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("interrupted=%v", interrupted), func(t *testing.T) {
@@ -611,7 +611,6 @@ func TestUndoLive_ASwapWhoseRecordWasLostBlocksNothing(t *testing.T) {
 			r.eng.Store = &gatedStore{Store: r.ts, retain: func(store.Retained) error {
 				if interrupted {
 					cancel()
-					return nil // the ledger's own answer to a cancelled write
 				}
 				return errors.New("killed")
 			}}
