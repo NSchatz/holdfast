@@ -391,18 +391,18 @@ clean_ok=1
 wiring=""
 grep -qE '^check:.* secret-scan( |$)' "$repo/Makefile" || wiring="$wiring the Makefile's check: target does not name secret-scan;"
 grep -qE '^check:.* secret-scan-selftest( |$)' "$repo/Makefile" || wiring="$wiring the Makefile's check: target does not name secret-scan-selftest;"
-# The gate step in ci.yml must carry no `if:` - a conditional required step is a step that
-# can be skipped, and AC-14 asks for one that cannot.
-awk '/- name: make gate-full \(the gate\)/{found=1} found && /if:/{print "conditional"; exit}' \
-  "$repo/.github/workflows/ci.yml" | grep -q conditional && wiring="$wiring ci.yml's gate step carries an if:;"
-grep -qE '^[[:space:]]*run: make gate-full$' "$repo/.github/workflows/ci.yml" \
-  || wiring="$wiring ci.yml has no unconditional \`run: make gate-full\` step;"
+# ci.yml runs check's parts, and the scan is in gate-checks. AC-14 asks for a step that cannot be
+# skipped: gate-targets-selftest refuses a condition anywhere in ci.yml that could skip a part.
+make -C "$repo" -n gate-checks 2>/dev/null | grep -xF ./scripts/secret-scan.sh >/dev/null \
+  || wiring="$wiring the Makefile's gate-checks: target does not reach the scan;"
+grep -qE '^[[:space:]]*run: make gate-checks$' "$repo/.github/workflows/ci.yml" \
+  || wiring="$wiring ci.yml has no \`run: make gate-checks\` step;"
 # $(RUN) is the BUILD_RUNNER prefix (the pipeline's repo contract); it is empty unless a machine
 # sets BUILD_RUNNER, so the recipe still runs check, and gate-targets-selftest proves the expansion.
 grep -qE '^gate-full:' "$repo/Makefile" && grep -qE '^[[:space:]]+@?(\$\(RUN\))?\$\(MAKE\) --no-print-directory check$' "$repo/Makefile" \
   || wiring="$wiring the Makefile's gate-full: target does not run check;"
 if [ "$clean_ok" -eq 1 ] && [ -z "$wiring" ]; then
-  printf '  ok: a clean commit still lands, and `make check` (which CI runs unconditionally as gate-full) reaches the scan\n'
+  printf '  ok: a clean commit still lands, and `make check` (whose gate-checks part CI runs) reaches the scan\n'
   pass=$((pass + 1))
 else
   [ "$clean_ok" -eq 1 ] || printf '::error::selftest: a CLEAN commit was refused - the hook refuses everything\n' >&2

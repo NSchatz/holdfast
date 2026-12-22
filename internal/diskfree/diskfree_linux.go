@@ -5,6 +5,8 @@ package diskfree
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/bits"
 	"strconv"
 	"syscall"
 )
@@ -26,16 +28,32 @@ func bytes(path string) (uint64, error) {
 	return fromStatfs(st)
 }
 
-// fromStatfs reports f_bavail * f_bsize: the blocks available to an UNPRIVILEGED
+// fromStatfs reports f_bavail blocks in bytes: the blocks available to an UNPRIVILEGED
 // process, deliberately, rather than f_bfree, which includes the blocks a filesystem
 // reserves for root and which holdfast cannot write into. On a default ext4 that
 // reserve is 5% of the device, which is a whole 4K source on a small array and is
 // exactly the margin a check like this is asked about.
+//
+// The unit is f_frsize, and f_bsize only where f_frsize is 0: statvfs(3) counts blocks in
+// f_frsize, and glibc fills it from statfs(2) by this same rule. f_bsize is the preferred
+// transfer size. The two agree on an ordinary disk filesystem and can differ on a FUSE
+// mount, whose server chooses both; there, f_bsize would overstate the room by their ratio.
+//
+// A product past uint64 saturates. It would otherwise WRAP to an unrelated and possibly
+// tiny figure, and the largest uint64 still does not overstate what was reported.
 func fromStatfs(st syscall.Statfs_t) (uint64, error) {
-	if st.Bsize <= 0 {
+	unit := int64(st.Frsize)
+	if unit == 0 {
+		unit = int64(st.Bsize)
+	}
+	if unit <= 0 {
 		return 0, errNoBlockSize
 	}
-	return st.Bavail * uint64(st.Bsize), nil
+	hi, lo := bits.Mul64(st.Bavail, uint64(unit))
+	if hi != 0 {
+		return math.MaxUint64, nil
+	}
+	return lo, nil
 }
 
 // id prefers f_fsid, which Linux derives from the BACKING device when a filesystem

@@ -5,6 +5,11 @@ name: CI
 # the gate runs (the owner, 2026-10-03: "Holdfast and chorus NEED to use the public CI and
 # nothing local"). A pull request does not wait for this: pr.yml runs only what its change
 # touches (the owner's rule: changed-only, 2 minutes). A red nightly run is fixed on main.
+#
+# The gate runs in parallel jobs. The Makefile derives its parts from the `check:` line (gate-checks,
+# gate-selftests, gate-tests), so nothing is listed here and nothing can be left out;
+# scripts/gate-targets-selftest.sh holds this file to running every part. The last job, `build`, is
+# the one name to read: it is green only when every other job succeeded.
 on:
   schedule:
     - cron: '37 7 * * *'
@@ -36,7 +41,8 @@ env:
   GO_VERSION: "1.27.5"
 
 jobs:
-  build:
+  # Everything in `make check` that is neither `go test` nor a selftest.
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,6 +56,13 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: false
+          # A cache key of its own (the default hashes one file). The first job to finish on main
+          # writes a key's cache for every pull request: vet, staticcheck and build objects here,
+          # for pr.yml's `changed`; -race objects under the default key, from the test shards. The
+          # selftest jobs save none, so they cannot win that race with an emptier one.
+          cache-dependency-path: |
+            go.mod
+            go.sum
 
       # The web UI's gate (`make check`: ui-lint, ui-typecheck, ui-test, ui-build) runs on
       # the Node web/.node-version pins, READ from that file and never restated here
@@ -63,63 +76,11 @@ jobs:
           check-latest: false
           package-manager-cache: false
 
-      # The engine safety proof drives REAL ffmpeg fixtures - it fails loud if
-      # ffmpeg/ffprobe (or, for the VMAF gate, libvmaf) are missing (a skip would be a
-      # false green). Ubuntu's apt ffmpeg does NOT ship libvmaf, so install the static
-      # build that carries libx265 + libvmaf.
-      #
-      # The pin is READ OUT OF THE DOCKERFILE, never restated here. VMAF is the gate that
-      # catches an encode which decodes fine but LOOKS worse, so the measuring instrument
-      # drifting away from the one in the shipped image is not cosmetic - it is the proof
-      # detaching from the artifact. Duplicating the pin and asking the next person to
-      # keep the two in step is not a pin; parsing it is.
-      - name: install ffmpeg (the pin the image ships; libx265 + libvmaf)
-        run: |
-          set -euo pipefail
-          sudo mkdir -p /opt/ffmpeg
-          sudo chown "$USER" /opt/ffmpeg
-          ./scripts/install-ffmpeg.sh /opt/ffmpeg
-          echo "/opt/ffmpeg/bin" >> "$GITHUB_PATH"
-
-      # The dynamic-HDR tools the image bundles (dovi_tool, hdr10plus_tool), installed the
-      # same way: the pin is PARSED out of the Dockerfile's DOVI_TOOL_* and HDR10PLUS_TOOL_*
-      # ARGs, each tarball's sha256 is checked before it is unpacked, and each binary must
-      # print its pinned version, so the fixtures prove the metadata carry against the
-      # tools the image ships.
-      - name: install dovi_tool and hdr10plus_tool (the pins the image ships)
-        run: |
-          set -euo pipefail
-          sudo mkdir -p /opt/dynhdr-tools
-          sudo chown "$USER" /opt/dynhdr-tools
-          ./scripts/install-dynhdr-tools.sh /opt/dynhdr-tools
-          echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
-
-      # THE gate. Invoked through the Makefile, and deliberately NOT re-listed as steps
-      # here: `gate-full` is the standard name for the Makefile's `check:` target, which is
-      # the definition, so CI, the release workflow
-      # and a human run the identical gate, and adding to it lands in one file. (Restating
-      # what it contains would just be one more copy to drift - the mistake this repo has
-      # made with the ffmpeg pin, the tool pins, and the base image.)
-      - name: make gate-full (the gate)
-        run: make gate-full
-
-      # The happy-path log grader's own self-test (S0130). It is deliberately NOT in
-      # `check`: it MUTATES a copy of the tree, and the gate must never grade a tree one
-      # of its own members has written. It lives in THIS job because the grader drives a
-      # real oneshot run - a real encode, a real VMAF measurement, a real swap - and this
-      # is the job that installs the pinned ffmpeg with libx265 and libvmaf above.
-      - name: happy-path log grader self-test
-        run: make happy-path-log-selftest
-
-      # The mutation gate's own self-test (S0133), and it is here for the same two reasons:
-      # it MUTATES a copy of the tree, so it cannot ride `check`, and it drives the real
-      # runner against real suites, so it belongs in the job that installs the pinned ffmpeg.
-      # It is the only guard over the ways that gate goes silently GREEN - a report below the
-      # floor read as a pass, an empty diff scope reported as a score of zero, a diff scope
-      # that matched nothing, a red scheduled run whose notification never fired - and a
-      # guard that runs only when somebody types the target is a guard nobody knows works.
-      - name: mutation gate self-test
-        run: make mutation-selftest
+      # Invoked through the Makefile, and deliberately NOT re-listed as steps here: restating
+      # what the gate contains would just be one more copy to drift - the mistake this repo
+      # has made with the ffmpeg pin, the tool pins, and the base image.
+      - name: make gate-checks
+        run: make gate-checks
 
       # Config schema self-test (anti-advisory-only), on top of the gate: the committed
       # example must validate, and each known-invalid config must be REJECTED - one via
@@ -141,6 +102,104 @@ jobs:
             fi
           done
           echo "config schema self-test OK (valid accepted; unknown-key, bad-value, daemon-level profile key and nested roots rejected)"
+
+  # The selftests: those in `make check` (gate-selftests), and the ones outside it, because they
+  # mutate a copy of the tree the gate grades or run the gate's own tools. A new one joins `check`
+  # or this list; scripts/gate-targets-selftest.sh reds on a selftest in neither.
+  selftests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        targets:
+          - gate-selftests
+          - mutation-selftest
+          - happy-path-log-selftest api-schema-diff-selftest pr-scope-selftest gate-targets-selftest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The identity scan's first commit, and the merge base pr-scope.sh diffs against.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
+          cache: false
+
+      # The mutation and happy-path selftests drive real encodes.
+      - name: install ffmpeg and the dynamic-HDR tools (the pins the image ships)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
+          sudo chown "$USER" /opt/ffmpeg /opt/dynhdr-tools
+          ./scripts/install-ffmpeg.sh /opt/ffmpeg
+          ./scripts/install-dynhdr-tools.sh /opt/dynhdr-tools
+          echo "/opt/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
+
+      - name: make ${{ matrix.targets }}
+        run: make ${{ matrix.targets }}
+
+  # `make check`'s `go test`, every package, dealt over the shards by expected duration.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
+
+      # The tests read the UI this tree builds, as in `make check`: gate-tests builds it first.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: web/.node-version
+          check-latest: false
+          package-manager-cache: false
+
+      # The engine safety proof drives REAL ffmpeg fixtures - it fails loud if
+      # ffmpeg/ffprobe (or, for the VMAF gate, libvmaf) are missing (a skip would be a
+      # false green). Ubuntu's apt ffmpeg does NOT ship libvmaf, so install the static
+      # build that carries libx265 + libvmaf.
+      #
+      # The pins are READ OUT OF THE DOCKERFILE, never restated here, checksums included. VMAF
+      # is the gate that catches an encode which decodes fine but LOOKS worse, so the measuring
+      # instrument drifting away from the one in the shipped image is not cosmetic - it is the
+      # proof detaching from the artifact. The dynamic-HDR tools prove the metadata carry the
+      # same way.
+      - name: install ffmpeg and the dynamic-HDR tools (the pins the image ships)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
+          sudo chown "$USER" /opt/ffmpeg /opt/dynhdr-tools
+          ./scripts/install-ffmpeg.sh /opt/ffmpeg
+          ./scripts/install-dynhdr-tools.sh /opt/dynhdr-tools
+          echo "/opt/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
+
+      # The shard number and count come from the matrix itself, so changing its length is the whole
+      # change. scripts/pr-shard-weights-refresh.sh <run id> rebuilds the weights from the upload.
+      - name: make gate-tests
+        env:
+          PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ strategy.job-index }}.json
+        run: make gate-tests SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
+
+      - name: upload the shard's test timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-shard-json-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/pr-shard-${{ strategy.job-index }}.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The packaging gate. It runs nightly (and on a PR that changes the image's inputs, pr.yml)
   # the same script the release workflow runs before it pushes anything (scripts/smoke-image.sh), so the image a tag ships is the
@@ -202,3 +261,19 @@ jobs:
 
       - name: the compose example must be valid
         run: docker compose -f docker-compose.yml config -q
+
+  # The run's one verdict, under the name the single-job gate had. A part that failed, was
+  # skipped or was cancelled fails it; `always()` is what makes it run to say so.
+  build:
+    needs: [checks, selftests, test, package]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: every part succeeded
+        env:
+          PARTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$PARTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$PARTS" >/dev/null ||
+            { echo "::error::a part of the full gate did not succeed"; exit 1; }

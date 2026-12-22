@@ -1,10 +1,10 @@
 # holdfast - developer tasks.
 #
-# `make check` IS the gate, and this file is where it is defined: CI runs it, the release
+# `make check` IS the gate, and this file is where it is defined: CI runs its parts, the release
 # workflow runs it, and so do you. The tool pins below are therefore the only ones - they
 # used to be restated in ci.yml, which meant bumping one drifted the PR gate away from
-# the release gate. (CI adds two things on top: a config-schema self-test, and the image
-# smoke gate - scripts/smoke-image.sh - which needs Docker.)
+# the release gate. (CI adds the selftests outside `check`, a config-schema self-test, and the
+# image smoke gate - scripts/smoke-image.sh - which needs Docker.)
 STATICCHECK_VERSION ?= 2026.2.2
 GOVULNCHECK_VERSION ?= v1.10.0
 GREMLINS_VERSION ?= v0.6.0
@@ -52,8 +52,8 @@ LDFLAGS := -s -w \
 IMAGE    ?= holdfast:dev
 PLATFORM ?= linux/amd64
 
-.PHONY: build test check tier-fast tier-full gate-quick gate-full fmt vet staticcheck govulncheck govulncheck-selftest \
-        release release-tag-selftest pr-shard-selftest \
+.PHONY: build test check tier-fast tier-full gate-quick gate-full gate-checks gate-selftests gate-tests fmt vet staticcheck govulncheck govulncheck-selftest \
+        release release-tag-selftest pr-shard-selftest pr-scope-selftest gate-targets-selftest \
         check-pins check-pins-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest check-pin-live \
         secret-scan secret-scan-selftest identity-scan identity-scan-selftest \
         install-hooks snapshot-bench \
@@ -105,6 +105,10 @@ TEST_TIMEOUT ?= 90m
 # The packages `test` runs: every package unless a caller narrows it (only tier-fast does).
 TEST_PKGS ?= ./...
 
+# How `test` runs them. Only gate-tests (below) replaces TEST_RUN, with one shard of the same run.
+TEST_FLAGS = -race -covermode=atomic -timeout $(TEST_TIMEOUT)
+TEST_RUN = go test $(TEST_FLAGS) $(TEST_PKGS)
+
 # The suite runs the REAL ffmpeg and ffprobe, never a version manager's shim in front of
 # them: scripts/ffmpeg-dir.sh names the directory of the binaries a shim on PATH would
 # exec, only when their whole `-version` output is identical to what the shim runs, and
@@ -116,8 +120,8 @@ TEST_PKGS ?= ./...
 test:
 	@d="$$(./scripts/ffmpeg-dir.sh)"; \
 	if [ -n "$$d" ]; then echo "ffmpeg: the suite runs $$d/ffmpeg and $$d/ffprobe (the binaries the shim on PATH runs)"; PATH="$$d:$$PATH"; export PATH; fi; \
-	echo "go test -race -covermode=atomic -timeout $(TEST_TIMEOUT) $(TEST_PKGS)"; \
-	go test -race -covermode=atomic -timeout $(TEST_TIMEOUT) $(TEST_PKGS)
+	echo "go test $(TEST_FLAGS) $(TEST_PKGS)"; \
+	$(TEST_RUN)
 
 # --- the web UI (web/) ----------------------------------------------------------
 # Every target here is scripts/ui.sh and nothing else. The script reads the Node pin from
@@ -352,7 +356,9 @@ install-hooks:
 	@git config core.hooksPath .githooks
 	@echo "pre-commit secret scan installed (core.hooksPath = .githooks). Undo: git config --unset core.hooksPath"
 
-# THE gate. CI and the release workflow both run exactly this.
+# THE gate. The release workflow runs exactly this, and the nightly run (ci.yml) runs its parts in
+# parallel jobs: gate-checks, gate-selftests and gate-tests below, which READ this target's line, so
+# it stays on one line.
 #
 # `snapshot-bench` is DELIBERATELY NOT a prerequisite here, and no command this target
 # runs passes -bench. The benchmark seeds ledgers of 10k, 100k and 500k rows, which is
@@ -376,6 +382,24 @@ install-hooks:
 # embed it.
 check: check-pins check-pins-selftest release-tag-selftest pr-shard-selftest install-ffmpeg-selftest install-dynhdr-tools-selftest secret-scan secret-scan-selftest identity-scan identity-scan-selftest api-schema-diff mutation-shape fmt vet ui-lint ui-typecheck ui-test ui-build build test staticcheck govulncheck govulncheck-selftest
 
+# The same gate in parts, for the parallel jobs of the nightly run (ci.yml). The parts are DERIVED
+# from the `check:` line above and never listed: gate-selftests is its *-selftest prerequisites,
+# gate-tests is one shard of `test` over the UI this tree builds, and gate-checks is everything
+# else, so a prerequisite added to `check` joins a nightly job by itself.
+# scripts/gate-targets-selftest.sh proves the parts add up to `check` and that ci.yml runs them all.
+CHECK_PREREQS := $(shell sed -n 's/^check://p' $(firstword $(MAKEFILE_LIST)))
+
+gate-selftests: $(filter %-selftest,$(CHECK_PREREQS))
+
+gate-checks: $(filter-out test %-selftest,$(CHECK_PREREQS))
+
+# `make gate-tests SHARD=<k> SHARDS=<n>`: shard k (from 0) of n, dealt by scripts/pr-shard.sh, with
+# `test`'s own packages, flags and ffmpeg. A `go list` that fails or names nothing fails the shard.
+gate-tests: TEST_RUN = pkgs="$$(go list $(TEST_PKGS))" && [ -n "$$pkgs" ] && \
+	PR_SHARD_TEST_FLAGS="$(TEST_FLAGS)" ./scripts/pr-shard.sh \
+	$(or $(SHARD),$(error gate-tests needs SHARD=<k>)) $(or $(SHARDS),$(error gate-tests needs SHARDS=<n>)) $$pkgs
+gate-tests: ui-build test
+
 # The gate tiers: tier-fast for a quick run while working, tier-full at a goal's end and nightly on
 # main; each prints its elapsed time. tier-full is `check`. tier-fast is `check` with every package
 # tested but internal/engine, the suite of real encodes behind the real verify gate: on a full run it
@@ -393,8 +417,8 @@ tier-full:
 	  echo "tier-full: PASS in $$(( $$(date +%s) - t0 )) s"; \
 	else echo "tier-full: FAIL in $$(( $$(date +%s) - t0 )) s"; exit 1; fi
 
-# The standard gate names every repository in the harness answers to. gate-full is `check`, which
-# ci.yml runs nightly on main; gate-quick is tier-fast. Neither runs on the host, and neither is what
+# The standard gate names every repository in the harness answers to. gate-full is `check`, whose
+# parts ci.yml runs nightly on main; gate-quick is tier-fast. Neither runs on the host, and neither is what
 # a pull request waits for: that is still pr.yml, the scoped and sharded run scripts/pr-scope.sh plans.
 #
 # BUILD_RUNNER (the pipeline's repo contract): a machine that must queue heavy work sets it to the
@@ -426,6 +450,16 @@ release-tag-selftest:
 # to round-robin on a missing or malformed weights file. Hermetic (no go test): rides `check`.
 pr-shard-selftest:
 	./scripts/pr-shard-selftest.sh
+
+# Proves scripts/pr-scope.sh still selects what a pull request must run. Outside `check`: it runs
+# `go test` through the shards and adds a worktree. pr.yml (on a change to its inputs) and ci.yml.
+pr-scope-selftest:
+	./scripts/pr-scope-selftest.sh
+
+# Proves the gate's names and parts mean what they say, and that ci.yml runs them all. Outside
+# `check`, whose wiring it grades: pr.yml runs it on every pull request, and ci.yml nightly.
+gate-targets-selftest:
+	./scripts/gate-targets-selftest.sh
 
 # Asks UPSTREAM whether the pinned ffmpeg release, and the pinned dovi_tool and
 # hdr10plus_tool release assets, are still served. Deliberately NOT part
