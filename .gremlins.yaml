@@ -216,6 +216,10 @@ holdfast-slices:
       - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
       - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
       - TestUndoTwoNames_NothingIsSwappedOnceTheLinkIsGone
+      - TestTwoNames_AWithheldFilmIsWithheldUnderBoth
+      - TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther
+      - TestTwoNames_AParkedFailureIsParkedUnderBoth
+      - TestTwoNames_WhereTheOtherNameSaysNothing
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode

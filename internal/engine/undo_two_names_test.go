@@ -63,6 +63,7 @@ func TestUndoTwoNames_TwoJobsTakeTurns(t *testing.T) {
 	sum := sha256f(t, real)
 	r.restart(t, nil)
 
+	r.eng.Store = askedTogether{r.ts}
 	both, outs := make(chan struct{}), make(chan string, 2)
 	var encoding, retaining atomic.Int32
 	r.eng.Enc = EncoderFunc(func(ctx context.Context, from, to string, props *probe.VideoProps) error {
@@ -112,6 +113,14 @@ func TestUndoTwoNames_TwoJobsTakeTurns(t *testing.T) {
 	} else {
 		r.skippedAsHeld(t, waited)
 	}
+}
+
+// askedTogether answers as the ledger does for two jobs that ask about each other's name before
+// either has claimed: no row is in the way yet.
+type askedTogether struct{ store.Store }
+
+func (askedTogether) RefusesClaim(context.Context, string, string, int, store.DecisionInputs, ...string) (bool, error) {
+	return false, nil
 }
 
 // A new film waits for the earlier original whichever name its record has, and is not encoded.
