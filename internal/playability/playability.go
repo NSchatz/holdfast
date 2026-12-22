@@ -32,10 +32,6 @@ import (
 	"fmt"
 )
 
-// DefaultColdStarts is how many keyframes spread across a stream are each decoded from a
-// cold start where nothing says otherwise.
-const DefaultColdStarts = 16
-
 // LeadingPerColdStart bounds the cold starts at keyframes followed by leading pictures: up
 // to this many times the spread sample, themselves spread across every such keyframe. In
 // an open-GOP stream they are the keyframes a cold start treats differently from a linear

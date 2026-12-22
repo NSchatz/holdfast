@@ -24,15 +24,6 @@ import (
 	"github.com/NSchatz/holdfast/internal/hdr"
 )
 
-// The values of the `crop` key.
-const (
-	// Off: nothing is detected and nothing is cropped. The default (brief I5: a new
-	// transformation is off until configured).
-	Off = "off"
-	// Auto: a source's black bars are detected and, where every check below agrees, cut away.
-	Auto = "auto"
-)
-
 // Frame is a picture's coded size.
 type Frame struct{ W, H int }
 
