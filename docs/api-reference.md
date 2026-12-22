@@ -20,7 +20,7 @@ per-field reference `README.md` points at rather than restates.
 | `GET /api/nodes` | read | the worker nodes this server knows of and the leases it has granted them, newest first, capped, with `leases_total` - see *`GET /api/nodes`* below. A read only: it serves no lease id and acts on no lease. The node token does not open it |
 | `GET /api/schema` | - | a machine-readable document of this surface, GENERATED from the router and the response types this build actually serves. Never gated: it carries endpoint paths, methods, status codes, media types, field names and field types, and no value of any kind - see below |
 | `GET /metrics` | - | Prometheus metrics (when `metrics_enable`, default on). Never gated: it names no file |
-| `POST /api/rescan` | control | start a library scan (409 if paused / scanning / outside the run window) |
+| `POST /api/rescan` | control | start a library scan (409 if paused / scanning / outside the run window / shutting down) |
 | `POST /api/scan` | control | look at exactly the paths in the body now, rather than the whole library - see *`POST /api/scan`* below |
 | `POST /api/pause` | control | stop feeding **new** files (in-flight encodes finish safely) |
 | `POST /api/resume` | control | clear the pause flag |
