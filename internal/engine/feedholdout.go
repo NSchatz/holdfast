@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 
-	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -21,8 +20,9 @@ import (
 // STORE, through the store's own predicates, so this is not a second opinion about what is
 // terminal. Two rules keep it from ever being one:
 //
-//   - IT ONLY EVER DECLINES WHERE IT CAN PROVE A REFUSAL. An unresolvable profile, an
-//     unreadable fingerprint, a store that will not answer - each of them OFFERS the file and
+//   - IT ONLY EVER DECLINES WHERE IT CAN PROVE A REFUSAL. A path under no configured root, a
+//     row with no source height where the root's rules need one, an unreadable
+//     fingerprint, a store that will not answer - each of them OFFERS the file and
 //     lets ProcessFile and Claim decide it, which is the behaviour of the build before this
 //     existed. A wrong hold-back leaves a file unprocessed; a wrong offer costs one claim
 //     that is refused.
@@ -30,16 +30,26 @@ import (
 //     reached and no event is emitted. A declined candidate is simply not handed to a worker
 //     this pass, and the next scan asks again.
 //
+// A ROOT THAT BANDS ITS FILES on the source height decides each one under the rule its height
+// selects, and the claim reads that height off the file with a probe. The feed takes it from
+// the row instead: the row stored the height the verdict was reached on, and its fingerprint
+// says which file that was. The two agree because both conditions are checked - the row's own
+// height selects the rule its recorded inputs are compared under, and the row counts only
+// where its fingerprint is the file's now. A file whose bytes changed keys to no such row, a
+// band whose edge moved past the height resolves to other inputs, and a row that stored no
+// height answers nothing: each of those files is offered, and probed, as it always was.
+//
 // WHAT IT COSTS. One indexed read per candidate, and - only for a candidate that already has
 // a row a refusal could come from - one attribute read to confirm the file is still the one
 // that row describes. The pass stays linear in the number of candidates (performance PB4):
-// there is no nesting, and the per-path profile resolution is memoized on the pair it
+// there is no nesting, and the per-path profile resolution is memoized on what it
 // actually depends on rather than recomputed per file.
 type feedHoldOut struct {
 	eng *Engine
-	// inputs resolves the decision inputs in force for one path WITHOUT touching the file,
-	// or reports that they cannot be resolved without one. nil disables the hold-out.
-	inputs func(path string) (store.DecisionInputs, bool)
+	// inputs resolves the decision inputs in force for one row's path and stored source
+	// height WITHOUT touching the file, or reports that they cannot be resolved without
+	// one. nil disables the hold-out.
+	inputs store.InputsForPath
 	// passed counts what this pass declined to spend a worker on, for the one line that
 	// says so out loud. It is written from the enumeration's own goroutine, which is the
 	// only one that asks.
@@ -53,7 +63,7 @@ func (e *Engine) newFeedHoldOut() *feedHoldOut {
 	if e.Store == nil {
 		return &feedHoldOut{eng: e}
 	}
-	return &feedHoldOut{eng: e, inputs: feedInputsPerPath(e.Cfg)}
+	return &feedHoldOut{eng: e, inputs: DecisionInputsPerPath(e.Cfg)}
 }
 
 // declines reports whether the feed should pass over this candidate rather than hand it to a
@@ -62,11 +72,7 @@ func (f *feedHoldOut) declines(ctx context.Context, path string) bool {
 	if f == nil || f.inputs == nil {
 		return false
 	}
-	current, ok := f.inputs(path)
-	if !ok {
-		return false
-	}
-	held, err := f.eng.Store.TerminalHolds(ctx, path, current, mutableGuardSkips...)
+	held, err := f.eng.Store.TerminalHolds(ctx, path, f.inputs, mutableGuardSkips...)
 	if err != nil {
 		// The store is the authority and it did not answer, so nothing is concluded from
 		// the silence: the file goes to a worker and the claim asks the same question where
@@ -124,54 +130,4 @@ func (f *feedHoldOut) report() {
 		"re-opened by a configuration change it can reason about, or by the local `holdfast requeue` "+
 		"(see docs/requeue.md)",
 		"files_their_recorded_outcome_still_holds", f.passed)
-}
-
-// feedInputsPerPath is the per-path decision-input resolution the FEED may use: the same
-// reading DecisionInputsForJob makes for a claim, for every path whose profile can be
-// resolved from the path alone.
-//
-// It REFUSES to answer for a root that bands its files on the source height, and that
-// refusal is the whole of why this is not DecisionInputsPerPath. That resolution answers
-// with the root's own profile where a band needs a height nobody read, which is right for a
-// survey - a count an operator reads, erring toward "this row has moved" - and wrong here,
-// where the same error in the other direction is a file held out of the pipeline by a rule
-// the scan would have resolved differently. A banded root is therefore never declined at
-// all: its files go to a worker and the claim decides them, which costs exactly what it
-// cost before this existed.
-//
-// The resolution is memoized on (library root, encode profile name), which is the whole of
-// what it depends on once the height is out of it, so a library-sized pass costs a handful
-// of resolutions and one match per candidate. The closure is stateful and is called from
-// the enumeration's one goroutine.
-func feedInputsPerPath(cfg config.Config) func(path string) (store.DecisionInputs, bool) {
-	roots := cfg.RootProfiles()
-	cached := map[string]store.DecisionInputs{}
-	return func(path string) (store.DecisionInputs, bool) {
-		var root config.Root
-		var rooted bool
-		for _, r := range roots {
-			if r.Contains(path) {
-				root, rooted = r, true
-				break
-			}
-		}
-		// A path under no configured root is one the enumeration should never have produced.
-		// It is offered rather than reasoned about: an unexplained path is not one to take a
-		// hold-back decision on.
-		if !rooted {
-			return store.DecisionInputs{}, false
-		}
-		if root.Profile.Rules.NeedsSourceHeight() {
-			return store.DecisionInputs{}, false
-		}
-		prof := root.Profile.WithRules(0)
-		ts := cfg.TranscodeIn(prof, path)
-		key := root.Clean + "\x00" + ts.Profile
-		if in, ok := cached[key]; ok {
-			return in, true
-		}
-		in := DecisionInputsForJob(cfg, prof, ts)
-		cached[key] = in
-		return in, true
-	}
 }

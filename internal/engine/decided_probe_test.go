@@ -6,10 +6,12 @@ package engine
 // claimable has a fixture here, and each names the fault it goes red on.
 //
 // What was OFFERED is read as what a worker was spent on (spentAWorker), and what was PROBED
-// for ordering through the engine's orderFactsFn seam (factsBook).
+// for ordering through the engine's orderFactsFn seam (factsBook). The last case counts every
+// real ffprobe process instead.
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -294,6 +296,250 @@ func TestDecided_ALedgerThatWillNotAnswerHoldsNothingOut(t *testing.T) {
 // silentLedger is a store that cannot say which rows still hold.
 type silentLedger struct{ store.Store }
 
-func (silentLedger) TerminalHolds(context.Context, string, store.DecisionInputs, ...string) ([]string, error) {
+func (silentLedger) TerminalHolds(context.Context, string, store.InputsForPath, ...string) ([]string, error) {
 	return nil, context.DeadlineExceeded
+}
+
+// ---- a root that bands its files by source height -----------------------------------
+
+// edgeRoot is one root whose first rule takes a source of at most edge pixels high and
+// encodes it at bandCRF, and whose own crf takes the rest.
+func edgeRoot(root string, edge, bandCRF, rootCRF int, extra string) string {
+	return fmt.Sprintf(`
+  - path: %s
+    crf: %d
+    rules:
+      - when: {max_source_height: %d}
+        crf: %d
+%s`, root, rootCRF, edge, bandCRF, extra)
+}
+
+// edgeCfg is edgeRoot's roots as a loaded configuration.
+func edgeCfg(t *testing.T, order string, roots ...string) config.Config {
+	t.Helper()
+	return profileCfg(t, "library_roots:"+strings.Join(roots, "")+
+		"\nqueue_order: "+order+"\nmin_bitrate_kbps: 0\nvmaf_enable: false\n")
+}
+
+// inputsAt is what an encode under cfg records for path at a source of that height: the
+// values it was made with and never the rule LIST, which only the undetermined-height skip
+// records - with it on the row, any edit to the rules would offer the file and no case below
+// about an edge or a value would prove anything.
+func inputsAt(t *testing.T, cfg config.Config, path string, height int) store.DecisionInputs {
+	t.Helper()
+	in, rooted, determined := DecisionInputsPerPath(cfg)(path, &height)
+	if !rooted || !determined {
+		t.Fatalf("no decision inputs for %s at %d", path, height)
+	}
+	read := map[string]string{}
+	for _, k := range in.Keys() {
+		if k != InputRules {
+			read[k], _ = in.Value(k)
+		}
+	}
+	return store.InputsRead(read)
+}
+
+// TestDecided_ABandedRootProbesOnlyWhatItMayStillOffer is the same library of every rowState
+// under a root whose rules band on the source height: no worker, and so no ffprobe, is spent
+// on a decided file, and every other one is offered. Where the band also names a priority the
+// ordering's own probe goes the same way, under an order that needs a probe for nothing else.
+//
+// MUTATION: as TestDecided_SavingsPerHourProbesOnlyWhatItMayStillOffer; and resolve a banded
+// root's inputs as undetermined whatever the row stores, and the decided files are offered.
+func TestDecided_ABandedRootProbesOnlyWhatItMayStillOffer(t *testing.T) {
+	for _, tc := range []struct {
+		name, order, extra string
+		perOffered         int
+	}{
+		{"path", config.QueueOrderPath, "", 0},
+		{"path with a banded priority", config.QueueOrderPath, "        priority: 5\n", 1},
+		{"largest with a banded priority", config.QueueOrderLargest, "        priority: 5\n", 1},
+		{"savings_per_hour", config.QueueOrderSavingsPerHour, "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := edgeCfg(t, tc.order, edgeRoot(dir, 576, 26, 22, tc.extra))
+			book := newFactsBook()
+			offered := scanStates(t, cfg, dir, book, inputsAt(t, cfg, dir+"/any.mkv", 480), ptr(480))
+			assertStates(t, dir, offered, book, tc.perOffered)
+		})
+	}
+}
+
+// TestDecided_AStoredHeightIsUsedOnlyWhereItProvesTheRowStillHolds is every way a stored
+// height could hold out a file the claim would take. Two roots: `a` encodes a source of at
+// most 576 lines at crf 26 and the rest at 22; `b` at 30 and 24.
+//
+// MUTATION, by case: resolve a missing or a zero height as 0, which the band admits ("no
+// height", "zero height"), or as the root's own profile ("no height, root's inputs"); resolve
+// against the root's profile rather than the band ("band value edited"); resolve every row at
+// a path with the first one's height ("another file's height"); hold on any fingerprint
+// ("changed on disk"); or resolve by anything but the row's own path ("carried to another
+// root").
+func TestDecided_AStoredHeightIsUsedOnlyWhereItProvesTheRowStillHolds(t *testing.T) {
+	_, roots := twoRoots(t, "a", "b")
+	twoEdges := func(edge, bandCRF, rootCRF int) config.Config {
+		return edgeCfg(t, config.QueueOrderPath, edgeRoot(roots[0], edge, bandCRF, rootCRF, ""),
+			edgeRoot(roots[1], 576, 30, 24, ""))
+	}
+	asIs := twoEdges(576, 26, 22)
+	a, b := filepath.Join(roots[0], "file.mkv"), filepath.Join(roots[1], "file.mkv")
+	done := func(t *testing.T, st *testStore, path string, in store.DecisionInputs, height *int) {
+		t.Helper()
+		seedRowForRealFile(t, st, path, store.Done, &store.Outcome{DecisionInputs: in, SourceHeight: height})
+	}
+	at480, at1080 := inputsAt(t, asIs, a, 480), inputsAt(t, asIs, a, 1080)
+
+	for _, tc := range []struct {
+		name    string
+		now     config.Config
+		path    string
+		offered bool
+		seed    func(t *testing.T, st *testStore)
+	}{
+		{"in the band", asIs, a, false, func(t *testing.T, st *testStore) { done(t, st, a, at480, ptr(480)) }},
+		{"above the band", asIs, a, false, func(t *testing.T, st *testStore) { done(t, st, a, at1080, ptr(1080)) }},
+
+		{"no height", asIs, a, true, func(t *testing.T, st *testStore) { done(t, st, a, at480, nil) }},
+		{"no height, root's inputs", asIs, a, true, func(t *testing.T, st *testStore) { done(t, st, a, at1080, nil) }},
+		{"zero height", asIs, a, true, func(t *testing.T, st *testStore) { done(t, st, a, at480, ptr(0)) }},
+
+		{"band value edited", twoEdges(576, 27, 22), a, true,
+			func(t *testing.T, st *testStore) { done(t, st, a, at480, ptr(480)) }},
+		{"band value edited, file above it", twoEdges(576, 27, 22), a, false,
+			func(t *testing.T, st *testStore) { done(t, st, a, at1080, ptr(1080)) }},
+		{"root value edited, file above the band", twoEdges(576, 26, 23), a, true,
+			func(t *testing.T, st *testStore) { done(t, st, a, at1080, ptr(1080)) }},
+
+		{"edge moved below the file", twoEdges(400, 26, 22), a, true,
+			func(t *testing.T, st *testStore) { done(t, st, a, at480, ptr(480)) }},
+		{"edge moved above the file", twoEdges(1080, 26, 22), a, true,
+			func(t *testing.T, st *testStore) { done(t, st, a, at1080, ptr(1080)) }},
+		{"edge moved, file still in the band", twoEdges(500, 26, 22), a, false,
+			func(t *testing.T, st *testStore) { done(t, st, a, at480, ptr(480)) }},
+
+		{"changed on disk", asIs, a, true, func(t *testing.T, st *testStore) {
+			done(t, st, a, at480, ptr(480))
+			replaceBytes(t, a)
+		}},
+		// The file now is 1080 lines and was decided under the band's crf, which is not what
+		// its own height selects; the row for the file that is gone still holds. That file is 15
+		// bytes and this one 16, so the ledger, in key order, answers with the old row first.
+		{"another file's height", asIs, a, true, func(t *testing.T, st *testStore) {
+			if err := os.WriteFile(a, []byte("fifteen bytes.."), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done(t, st, a, at480, ptr(480))
+			replaceBytes(t, a)
+			done(t, st, a, at480, ptr(1080))
+		}},
+		{"moved to another root", asIs, b, true, func(t *testing.T, st *testStore) {
+			done(t, st, a, at480, ptr(480))
+			if err := os.Rename(a, b); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// The ledger carried with the file, as `holdfast reroot` does: the row is at the new
+		// path and still records what the old root decided by.
+		{"carried to another root", asIs, b, true, func(t *testing.T, st *testStore) {
+			if err := os.Rename(a, b); err != nil {
+				t.Fatal(err)
+			}
+			done(t, st, b, at480, ptr(480))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(b)
+			mustWrite(t, a)
+			st := newTestStore(t, roots[0])
+			tc.seed(t, st)
+			spent := &spentAWorker{Store: st}
+			eng := toollessEngine(t, tc.now, spent, discardLogger())
+			eng.EnsureHoldBacks(context.Background())
+			if _, err := eng.scanOnce(context.Background(), eng.passListings(), nil); err != nil {
+				t.Fatalf("scanOnce: %v", err)
+			}
+			var want []string
+			if tc.offered {
+				want = []string{tc.path}
+			}
+			if got := spent.spent(); !slices.Equal(got, want) {
+				t.Errorf("a worker was spent on %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestDecided_ASettledBandedLibraryRunsNoFfprobe counts every ffprobe PROCESS a pass starts,
+// through the real one, over a banded root with a clip on each side of the edge: some to
+// decide the two, none once both are decided (from the heights the engine itself recorded),
+// and for a clip that arrives later or is replaced exactly what its first decision cost.
+//
+// MUTATION: resolve a banded root as undetermined whatever the row stores and the settled
+// pass probes both clips again; hold on any fingerprint and the replaced clip is not probed.
+func TestDecided_ASettledBandedLibraryRunsNoFfprobe(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir, scripts := t.TempDir(), t.TempDir()
+	calls := filepath.Join(scripts, "calls")
+	wrapper := filepath.Join(scripts, "ffprobe.sh")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> \""+
+		calls+"\"\nexec \""+ffprobe+"\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Already in the target codec, so each is decided by a guard and nothing is encoded.
+	small, large := filepath.Join(dir, "small.mkv"), filepath.Join(dir, "large.mkv")
+	mkS0165Clip(t, ffmpeg, small, "hevc", "160x120")
+	mkS0165Clip(t, ffmpeg, large, "hevc", "320x240")
+
+	cfg := edgeCfg(t, config.QueueOrderPath, edgeRoot(dir, 150, 26, 22, ""))
+	st := newTestStore(t, dir)
+	eng := New(cfg, probe.New(ffmpeg, wrapper), refusingEncoder{t}, st, discardLogger())
+	eng.EnsureHoldBacks(context.Background())
+	pass := func(what string) map[string]int {
+		t.Helper()
+		if err := os.WriteFile(calls, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.scanOnce(context.Background(), eng.passListings(), nil); err != nil {
+			t.Fatalf("%s: scanOnce: %v", what, err)
+		}
+		out, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := map[string]int{}
+		for _, p := range strings.Fields(string(out)) {
+			n[filepath.Base(p)]++
+		}
+		t.Logf("%s: ffprobe processes %v", what, n)
+		return n
+	}
+
+	first := pass("first pass")
+	for _, p := range []string{small, large} {
+		out, status, found := outcomeFor(t, st, p)
+		if !found || status != store.Skipped || out.Reason != SkipAlreadyTargetCodec {
+			t.Fatalf("%s is %q (%s), want it skipped as already at target", p, status, out.Reason)
+		}
+	}
+	each := first["small.mkv"]
+	if each == 0 || first["large.mkv"] != each {
+		t.Fatalf("the first pass ran %v, want the same number for each clip and at least one", first)
+	}
+	if n := pass("settled pass"); len(n) != 0 {
+		t.Errorf("a pass over a settled library ran ffprobe: %v, want none", n)
+	}
+
+	mkS0165Clip(t, ffmpeg, filepath.Join(dir, "new.mkv"), "hevc", "160x120")
+	mkS0165Clip(t, ffmpeg, large, "hevc", "160x120")
+	if err := os.Chtimes(large, at(2026), at(2026)); err != nil {
+		t.Fatal(err)
+	}
+	if n, want := pass("one new, one replaced"), map[string]int{"new.mkv": each, "large.mkv": each}; !maps.Equal(n, want) {
+		t.Errorf("the pass ran %v, want %v", n, want)
+	}
+	if n := pass("settled again"); len(n) != 0 {
+		t.Errorf("a pass over a settled library ran ffprobe: %v, want none", n)
+	}
 }

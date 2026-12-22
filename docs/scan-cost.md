@@ -38,6 +38,15 @@ file that row describes, and then hands it to nobody. The withheld-paths read an
 transaction are not issued at all, because no worker runs. A file whose bytes have changed
 since that row keys to none of them and is offered exactly as an unseen file is.
 
+**Under a root whose rules band on the source height** the configuration in force depends on how
+tall the file is, and a worker finds that out with an `ffprobe` process per file. The feed takes
+the height from the row instead - the row stored it when the file was decided, and its fingerprint
+says which file it is about - so a decided file there costs what a decided file anywhere costs, and
+no probe. Where the row stores no height, the file is offered and probed, as it is where its
+fingerprint has moved or its height now falls under a rule that decides differently.
+`TestDecided_ASettledBandedLibraryRunsNoFfprobe` counts the processes: one per file on the pass
+that decides it, none on any pass after.
+
 So the steady state trades a claim transaction for an indexed read, and a first pass over an
 unprocessed library pays one indexed read per file for the privilege. Neither is nested and
 neither grows with the size of the library or of the ledger.

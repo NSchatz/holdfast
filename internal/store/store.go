@@ -918,8 +918,8 @@ type Store interface {
 	Reopen(ctx context.Context, path, fingerprint string, clearFailures bool) (bool, error)
 
 	// TerminalHolds reports which fingerprints recorded AT THIS PATH would turn a Claim
-	// away because their row is terminal and its recorded decision inputs still match
-	// current. It is the read-only half of the question Claim answers, taken with the
+	// away because their row is terminal and its recorded decision inputs still match what
+	// current resolves for the path. It is the read-only half of the question Claim answers, taken with the
 	// same predicates, and it exists so a caller can decline to SPEND a worker on a file
 	// the claim would refuse without holding a second copy of the re-opening rule.
 	//
@@ -933,9 +933,17 @@ type Store interface {
 	// this where it can show the file still keys to one of the rows returned. An empty
 	// result means no row here would refuse a claim on those grounds.
 	//
+	// current is asked ONCE PER ROW, with the source height THAT row stored, because under
+	// a root whose rules band on the height the inputs in force depend on it. The height is
+	// a fact about the file the row's fingerprint names and about no other, so an answer
+	// taken from it is only ever returned under that fingerprint. A row that stores no
+	// height (or a zero, which is no height) where one is needed is not a hold, and neither
+	// is one whose path is under no configured root: current says so (determined, rooted)
+	// and nothing is guessed in its place.
+	//
 	// supersede carries the same skip reasons Claim is passed, so a row a mutable guard
 	// parked - one the claim would clear and re-claim - is not reported as a hold.
-	TerminalHolds(ctx context.Context, path string, current DecisionInputs,
+	TerminalHolds(ctx context.Context, path string, current InputsForPath,
 		supersede ...string) ([]string, error)
 
 	// SurveyDecisionInputs reports what the ledger says about the configuration its
