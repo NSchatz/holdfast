@@ -150,8 +150,9 @@ func hostCanServe() bool {
 	if _, err := exec.LookPath(ffmpeg); err != nil {
 		return false
 	}
-	return requireEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
-		ffmpeg, envOr("HOLDFAST_FFPROBE", "ffprobe"), "cpu", hwdevice.Assignment{}) == nil
+	_, err := probeEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
+		ffmpeg, envOr("HOLDFAST_FFPROBE", "ffprobe"), "cpu", hwdevice.Assignment{})
+	return err == nil
 }
 
 // startServe runs `serve` over cfgPath as a child process until its listener answers the

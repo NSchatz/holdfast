@@ -93,7 +93,7 @@ func requireWorkingEncoder(t *testing.T) {
 	if _, err := exec.LookPath(ffmpeg); err != nil {
 		t.Skip("ffmpeg not on PATH")
 	}
-	if err := requireEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
+	if _, err := probeEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
 		ffmpeg, ffprobe, "cpu", hwdevice.Assignment{}); err != nil {
 		t.Skipf("this host's ffmpeg cannot encode with the default encoder, so `serve` cannot start: %v", err)
 	}

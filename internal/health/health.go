@@ -195,9 +195,6 @@ func (s *Sweeper) due(ctx context.Context) (store.HealthSweep, bool, error) {
 	return store.HealthSweep{}, !s.Now().Before(latest.FinishedAt.Add(s.Interval)), nil
 }
 
-// NextDue is when the next sweep is due after a sweep that finished at finished.
-func (s *Sweeper) NextDue(finished time.Time) time.Time { return finished.Add(s.Interval) }
-
 // permitted waits until a new decode may start, reporting false only when ctx ended
 // first. While it waits the live state says why, and the reason is logged once per wait.
 func (s *Sweeper) permitted(ctx context.Context) bool {

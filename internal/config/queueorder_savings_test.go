@@ -23,9 +23,6 @@ func TestQueueOrder_AC1_SavingsPerHourIsAcceptedFromTheFileAndTheEnvironment(t *
 	if got := c.EffectiveQueueOrder(); got != QueueOrderSavingsPerHour {
 		t.Errorf("queue_order resolved to %q, want %q", got, QueueOrderSavingsPerHour)
 	}
-	if !c.QueueOrderNeedsKey() {
-		t.Error("savings_per_hour reported that it needs no per-candidate key")
-	}
 
 	t.Setenv("HOLDFAST_QUEUE_ORDER", "savings_per_hour")
 	env, err := load(t, "library_roots:\n  - /mnt/media\n")

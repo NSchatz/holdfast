@@ -56,9 +56,6 @@ type Cadence struct {
 	Why string
 }
 
-// Established reports whether the cadence is one the caller may act on at all.
-func (c Cadence) Established() bool { return c.Class != CadenceUndetermined }
-
 // Deinterlaceable reports whether this cadence is the one a frame-rate-preserving
 // deinterlace is the right operation for: real interlacing, no pulldown.
 func (c Cadence) Deinterlaceable() bool { return c.Class == CadenceInterlaced }

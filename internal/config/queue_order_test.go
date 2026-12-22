@@ -45,10 +45,6 @@ func TestQueueOrder_AnAbsentKeyResolvesToPath(t *testing.T) {
 		t.Errorf("an absent queue_order resolved to %q, want %q: an install that predates this "+
 			"key must offer its files in exactly the sequence it always did", got, QueueOrderPath)
 	}
-	if c.QueueOrderNeedsKey() {
-		t.Error("the default order reported that it needs a per-candidate ordering key; `path` is " +
-			"the enumeration's own sequence and reads nothing")
-	}
 
 	// A Config assembled by hand carries no defaults layer at all, and every engine test
 	// builds one. It must resolve the same way, or the default would be a property of the

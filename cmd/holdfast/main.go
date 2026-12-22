@@ -878,16 +878,11 @@ func orNone(node, why string) string {
 	return "none (" + why + ")"
 }
 
-// requireEncoder is the startup check of one configured encoder: a real encode at 8 and at 10
+// probeEncoder is the startup check of one configured encoder: a real encode at 8 and at 10
 // bits through the job's own derivation and command line (engine.ProbeEncode), on the render
 // node this host assigned. An encoder that needs a node and got none says why beside the
 // probe's own reason, because "Device creation failed" does not tell an operator that the
 // container was never given /dev/dri, or was given it without the group that may open it.
-func requireEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment) error {
-	_, err := probeEncoder(ctx, cfg, ffmpeg, ffprobe, key, devices)
-	return err
-}
-
 func probeEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment) (encoder.Capability, error) {
 	probeWith := engine.ProbeEncode(*cfg, ffmpeg, probe.New(ffmpeg, ffprobe), devices)
 	_, c, err := encoder.RequireAvailable(ctx, ffmpeg, ffprobe, key, probeWith)
