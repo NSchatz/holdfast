@@ -19,7 +19,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
@@ -54,22 +58,58 @@ func recordInTheWay(ctx context.Context, r LedgerReader, cfg *config.Config, f, 
 // recordAtThePlace returns a live undo record that knows one of paths by another name: through a
 // link to its folder, or in another case on storage that ignores case. Such a record is always in
 // the way, even one of this very file: a swap under this name would leave two records of one link,
-// and the first to expire would remove what the other still promises.
+// and the first to expire would remove what the other still promises. A record with the same file name
+// in a folder that is there and cannot be looked at may be one: that is an error, and no answer.
 func recordAtThePlace(ctx context.Context, r LedgerReader, paths ...string) (*store.Retained, error) {
 	rows, err := r.ListRetained(ctx)
 	if err != nil {
 		return nil, err
 	}
+	var doubt error
 	for _, rec := range rows {
 		for _, named := range []string{rec.SourcePath, rec.SwappedPath} {
 			for _, p := range paths {
-				if filepath.Clean(named) != filepath.Clean(p) && sameEntry(named, p) {
+				if filepath.Clean(named) == filepath.Clean(p) || !strings.EqualFold(filepath.Base(named), filepath.Base(p)) {
+					continue
+				}
+				if sameEntry(named, p) {
 					return &rec, nil
+				}
+				if _, err := os.Stat(filepath.Dir(named)); err != nil && !notThere(err) && doubt == nil {
+					doubt = fmt.Errorf("the undo record of %s may be of this file under another name, and its folder cannot be looked at: %w",
+						rec.SourcePath, err)
 				}
 			}
 		}
 	}
-	return nil, nil
+	return nil, doubt
+}
+
+// listedOnce asks the ledger for its undo records once and keeps the answer, for a pass that writes
+// nothing and would ask again for every file.
+type listedOnce struct {
+	LedgerReader
+	once sync.Once
+	rows []store.Retained
+	err  error
+}
+
+func (l *listedOnce) ListRetained(ctx context.Context) ([]store.Retained, error) {
+	l.once.Do(func() { l.rows, l.err = l.LedgerReader.ListRetained(ctx) })
+	return l.rows, l.err
+}
+
+// noRecords is a fresh install's ledger, which is not there yet.
+type noRecords struct{ LedgerReader }
+
+func (noRecords) ListRetained(context.Context) ([]store.Retained, error) { return nil, nil }
+
+// ledger is what a job reads undo records through.
+func (e *Engine) ledger() LedgerReader {
+	if once := e.dryRecords.Load(); once != nil {
+		return once
+	}
+	return e.Store
 }
 
 // recordInTheWay asks the engine's own ledger.

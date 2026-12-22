@@ -38,6 +38,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
@@ -163,6 +164,20 @@ type UndoWindow struct {
 
 	// renameFn, when non-nil, replaces the move a Restore makes. Production leaves it nil.
 	renameFn func(oldpath, newpath string) error
+
+	// reads answers for the ledger where nothing is written: a plan, and a dry run. nil asks Store.
+	reads LedgerReader
+}
+
+// reader is what this window reads the ledger through, nil where there is none.
+func (u *UndoWindow) reader() LedgerReader {
+	switch {
+	case u.reads != nil:
+		return u.reads
+	case u.Store != nil:
+		return u.Store
+	}
+	return nil
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -180,6 +195,9 @@ func (e *Engine) undo() *UndoWindow {
 	u.now = e.undoNow
 	u.afterArea = e.hookUndoArea
 	u.storage = e.storageGuard()
+	if once := e.dryRecords.Load(); once != nil {
+		u.reads = once
+	}
 	return u
 }
 
@@ -362,7 +380,7 @@ var errSourceReplaced = errors.New("the source is no longer the file the link ho
 func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) error {
 	dst := retainedPathFor(src, fingerprint)
 	area := filepath.Dir(dst)
-	if u.Store != nil {
+	if u.reader() != nil {
 		if _, doubt, err := u.recordsOf(ctx, dst); err == nil && doubt != nil {
 			return doubt
 		}
@@ -541,7 +559,7 @@ func sameRegularFile(a, b string) bool {
 // recordNames reports whether a live retention record names path as its retained file (recordsOf). A
 // record that may, and cannot be compared, is an error, unless another one does.
 func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error) {
-	if u.Store == nil {
+	if u.reader() == nil {
 		return false, errors.New("there is no ledger to ask")
 	}
 	named, doubt, err := u.recordsOf(ctx, path)
@@ -554,7 +572,7 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 // recordsOf is every live retention record that names path as its retained file, under whatever name
 // the record knows its folder by. doubt is why one more, which may, cannot be compared.
 func (u *UndoWindow) recordsOf(ctx context.Context, path string) (named []store.Retained, doubt, err error) {
-	rows, err := u.Store.ListRetained(ctx)
+	rows, err := u.reader().ListRetained(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -600,6 +618,17 @@ func sameEntry(a, b string) bool {
 	nameA, nameB := filepath.Base(a), filepath.Base(b)
 	return strings.EqualFold(nameA, nameB) && sameFile(filepath.Dir(a), filepath.Dir(b)) &&
 		(nameA == nameB || sameFile(a, b))
+}
+
+// foldName is one spelling for all the names strings.EqualFold takes for one, for use as a key.
+func foldName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
 }
 
 // discard removes a retained link this run took of src but will not use, because the swap it

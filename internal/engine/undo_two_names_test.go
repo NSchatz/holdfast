@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -333,5 +334,257 @@ func TestUndoTwoNames_ACopysRecordIsNotThisLinks(t *testing.T) {
 				t.Error("want one name in one folder to match under both its paths, and nothing else")
 			}
 		})
+	}
+}
+
+// A swap that changes the container writes to two paths, and a record can know either by its other
+// name.
+func TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths(t *testing.T) {
+	t.Run("a new film where the first swap published", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		r.restart(t, nil)
+		h := r.swap(t, filepath.Join(filepath.Dir(linked), "clip.avi"))
+		offered := filepath.Join(filepath.Dir(real), "clip.mkv")
+		if !exists(offered) {
+			t.Fatal("the fixture's swap did not change the container")
+		}
+		r.waits(t, offered, r.replace(t, offered), h)
+	})
+	t.Run("a new film that would publish where the original belongs", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		r.restart(t, nil)
+		mustRemove(t, real)
+		h := r.swap(t, linked)
+		mustRemove(t, real)
+		offered := r.rec.source(t, filepath.Join(filepath.Dir(real), "film.avi"))
+		r.waits(t, offered, sha256f(t, offered), h)
+	})
+}
+
+func TestUndoTwoNames_NoContainerIsChangedWithoutTheLink(t *testing.T) {
+	r, _, real := twoNames(t)
+	src := r.rec.source(t, filepath.Join(filepath.Dir(real), "clip.avi"))
+	r.restart(t, nil)
+	r.eng.hookAfterRetain = os.Remove
+	r.process(t, src)
+	if exists(filepath.Join(filepath.Dir(real), "clip.mkv")) || !exists(src) {
+		t.Error("the film was swapped with nothing holding the original")
+	}
+	if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+	}
+}
+
+// unlisted cannot list the undo records.
+type unlisted struct{ store.Store }
+
+func (unlisted) ListRetained(context.Context) ([]store.Retained, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+func TestUndoTwoNames_NothingIsSwappedWhileTheRecordsCannotBeListed(t *testing.T) {
+	r, _, real := twoNames(t)
+	r.restart(t, nil)
+	r.eng.Store = unlisted{r.ts}
+	r.process(t, real)
+	if row, ok := ledgerRowFor(t, r.ts, real); encoded(r.rec, real) || !ok || row.Status != store.Pending {
+		t.Errorf("encoded = %v, row = %s (found %v); want no encode and the job back in the queue", encoded(r.rec, real), row.Status, ok)
+	}
+}
+
+// A swap nobody can vouch for drops the record it knows of even where the records cannot be listed.
+func TestUndoTwoNames_AnUnlistedLedgerStillDropsTheJobsOwnRecord(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	if err := r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src)); err != nil {
+		t.Fatal(err)
+	}
+	r.eng.renameFn = func(string, string) error { r.eng.Store = unlisted{r.ts}; return errSwap }
+	r.eng.fsLookup = lookups("nfs")
+	r.process(t, src)
+	if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Indeterminate {
+		t.Fatalf("the fixture's swap is %s (found %v), want %s", row.Status, ok, store.Indeterminate)
+	}
+	if n := len(retainedRows(t, r.ts)); n != 0 || !exists(link) {
+		t.Errorf("%d live record(s), link there = %v; want no record that would delete the link", n, exists(link))
+	}
+}
+
+// A folder's other name goes away and comes back while a record knows the film by it. The film waits
+// all the while, and its original is whole when the record's window has closed.
+func TestUndoTwoNames_ANameThatComesBackFindsItsOriginal(t *testing.T) {
+	r, linked, real := twoNames(t)
+	ctx, sum, key := context.Background(), sha256f(t, real), probe.Fingerprint(real)
+	link := retainedPathFor(real, key)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(real, link),
+		r.eng.undo().record(ctx, linked, linked, retainedPathFor(linked, key), probe.FileSize(real))); err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Unix(onlyRetained(t, r.ts).ExpiresAt, 0)
+	mustRemove(t, filepath.Dir(linked))
+	r.restart(t, nil)
+	for _, when := range []string{"away", "back"} {
+		if when == "back" {
+			if err := os.Symlink(filepath.Dir(real), filepath.Dir(linked)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.process(t, real)
+		if encoded(r.rec, real) || !exists(link) || sha256f(t, real) != sum {
+			t.Fatalf("name %s: encoded = %v, link there = %v", when, encoded(r.rec, real), exists(link))
+		}
+	}
+	r.eng.undoNow = func() time.Time { return expires }
+	r.eng.ReleaseExpired(ctx)
+	r.process(t, real)
+	if codecOf(t, r.ffprobe, real) != "hevc" {
+		t.Error("the film was held after that record's window closed")
+	}
+	r.eng.ReleaseExpired(ctx)
+	if rec := onlyRetained(t, r.ts); rec.SourcePath != real || sha256f(t, rec.RetainedPath) != sum {
+		t.Errorf("the record of the swap is %+v, want the original of %s", rec, real)
+	}
+}
+
+// A record's folder that cannot be read may be this film's under another name.
+func TestUndoTwoNames_ARecordInAFolderThatCannotBeReadIsDoubt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may look into any directory")
+	}
+	r := newUndoRig(t, nil, "tv", "films", "gone")
+	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	other := filepath.Join(r.root, "films", "inner", "film.mkv")
+	gone := filepath.Join(r.root, "gone", "film.mkv")
+	if err := errors.Join(os.Mkdir(filepath.Dir(other), 0o755),
+		r.eng.undo().record(context.Background(), other, other, retainedPathFor(other, "1:1"), 1),
+		r.eng.undo().record(context.Background(), gone, gone, retainedPathFor(gone, "1:2"), 1),
+		os.Remove(filepath.Dir(gone))); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t, nil)
+	films := filepath.Join(r.root, "films")
+	t.Cleanup(func() { _ = os.Chmod(films, 0o755) })
+	if err := os.Chmod(films, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, src)
+	if encoded(r.rec, src) || !strings.Contains(r.logs.String(), other) {
+		t.Errorf("encoded = %v; want the film to wait and the log to name the record", encoded(r.rec, src))
+	}
+	if err := os.Chmod(films, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, src)
+	if codecOf(t, r.ffprobe, src) != "hevc" {
+		t.Error("the film still waited once the folder could be read, or for a folder that is gone")
+	}
+}
+
+// Some mounts give two names of one file different file numbers. That is found out once, and before
+// anything is encoded.
+func TestUndoTwoNames_LinksThatShowTwoFilesCostNoEncode(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	dir, tests := filepath.Join(r.root, "tv"), 0
+	films := []string{r.rec.source(t, filepath.Join(dir, "one.mkv")), r.rec.source(t, filepath.Join(dir, "two.mkv"))}
+	r.eng.sameLink = func(string, string) bool { tests++; return false }
+	for _, f := range films {
+		r.process(t, f)
+		if row, ok := ledgerRowFor(t, r.ts, f); encoded(r.rec, f) || !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+			t.Errorf("encoded = %v, row = %s %q (found %v)", encoded(r.rec, f), row.Status, row.Outcome.Reason, ok)
+		}
+	}
+	if n := strings.Count(r.logs.String(), "serverino"); n != 1 || tests != 1 {
+		t.Errorf("%d warning(s) after %d test(s), want one of each for one file system", n, tests)
+	}
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != len(films) {
+		t.Errorf("the test left something behind: %v %v", ents, err)
+	}
+	r.restart(t, windowOff)
+	r.eng.sameLink = func(string, string) bool { t.Error("asked with the window off"); return false }
+	r.process(t, films[0])
+	if codecOf(t, r.ffprobe, films[0]) != "hevc" {
+		t.Error("a file was held back with the window off")
+	}
+}
+
+// A working file stays held under the path it was picked by, whatever folder is there now.
+func TestUndoTwoNames_AWorkingPathIsHeldThoughItsFolderChanged(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "scratch")
+	path := filepath.Join(dir, "film.mkv")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !holdWorkingPath(path) {
+		t.Fatal("a free path was not given")
+	}
+	defer releaseWorkingPath(path)
+	if err := errors.Join(os.Rename(dir, dir+"-old"), os.Mkdir(dir, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if !workingPathHeld(path) || holdWorkingPath(path) {
+		t.Error("another job was given the path of a job in flight")
+	}
+}
+
+// The key two jobs share and the comparison of two names take the same letters for one.
+func TestUndoTwoNames_OneFoldingForKeysAndNames(t *testing.T) {
+	names := []string{"\u03c3", "\u03c2", "\u03a3", "k", "K", "\u212a", "s", "\u017f", "\u01c4", "\u01c5", "\u01c6", "i", "I", "\u0130", "\u0131"}
+	for _, a := range names {
+		for _, b := range names {
+			if (foldName(a) == foldName(b)) != strings.EqualFold(a, b) {
+				t.Errorf("%q and %q: one key = %v, one name = %v", a, b, foldName(a) == foldName(b), strings.EqualFold(a, b))
+			}
+		}
+	}
+}
+
+// countedList counts how often the undo records are listed.
+type countedList struct {
+	store.Store
+	n atomic.Int32
+}
+
+func (c *countedList) ListRetained(ctx context.Context) ([]store.Retained, error) {
+	c.n.Add(1)
+	return c.Store.ListRetained(ctx)
+}
+
+// A plan and a dry run say what a run would do about a link that cannot be taken, and list the undo
+// records once however many files there are.
+func TestUndoTwoNames_APlanAndADryRunAskOnceAndSayWhatARunWould(t *testing.T) {
+	r := newUndoRig(t, nil, "tv", "stuck")
+	stuck := r.rec.source(t, filepath.Join(r.root, "stuck", "film.mkv"))
+	for _, name := range []string{"one.mkv", "two.mkv", "three.mkv"} {
+		r.rec.source(t, filepath.Join(r.root, "tv", name))
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(stuck), UndoDirName), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t, func(c *config.Config) { c.DryRun = true })
+	counted := &countedList{Store: r.ts}
+	for _, ledger := range []LedgerReader{counted, nil} {
+		for _, f := range r.eng.Plan(context.Background(), PlanOptions{Ledger: ledger}).Files {
+			if (f.Path == stuck) != (f.Guard == SkipUndoRetentionFailed) {
+				t.Errorf("the plan reports %s as %q", f.Path, f.Guard)
+			}
+		}
+	}
+	if n := counted.n.Load(); n != 1 {
+		t.Errorf("the plan listed the records %d times", n)
+	}
+	r.restart(t, func(c *config.Config) { c.DryRun = true })
+	counted = &countedList{Store: r.ts}
+	r.eng.Store = counted
+	if err := r.eng.RunOneshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := counted.n.Load(); n > 2 { // the release sweep's own, and one for all files
+		t.Errorf("a dry run over four files listed the records %d times", n)
+	}
+	if row, ok := ledgerRowFor(t, r.ts, stuck); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+		t.Errorf("the dry run says %s %q (found %v) of a file whose original cannot be kept", row.Status, row.Outcome.Reason, ok)
+	}
+	if row, ok := ledgerRowFor(t, r.ts, filepath.Join(r.root, "tv", "one.mkv")); !ok || row.Status != store.WouldTranscode {
+		t.Errorf("the dry run says %s (found %v) of a file nothing is wrong with", row.Status, ok)
 	}
 }

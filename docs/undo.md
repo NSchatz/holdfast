@@ -41,6 +41,13 @@ lives at the command line where the operator already is.
 the same data, not by a copy. One inode, two names, no additional bytes - which is the
 only design a tool whose purpose is reclaiming disk could honestly offer.
 
+holdfast tells its link from another file by the inode number. Some SMB and FUSE mounts give two
+names of one file different numbers. holdfast tests that once on each file system, with a small file
+and a link to it beside the first source, before anything is encoded. Where the numbers differ it
+swaps nothing there while the window is on (`undo-retention-failed`), and one warning says so. Mount
+it so that hard links share a number (for SMB, the `serverino` option) and restart holdfast, or turn
+the window off.
+
 **But the space a swap reclaimed does not come back until the window closes.** That is
 the real cost of the setting, and it is worth doing the arithmetic before choosing a
 number: a first pass over a library holds **every original it replaced** for
@@ -149,9 +156,9 @@ one an interrupted run left for that very file, still linked to it: the swap fin
 the record up to date. With the window off that file waits as well, since no new record would be
 written.
 
-A record can also know the folder by a link that has been removed since. Where a leftover link of
-the file has the same name as that record's, nobody can tell whether it is the record's, so it is
-kept and the file is not swapped. This ends on the first scan after the record's window closes. A
+A record can also know the folder by a link that has been removed since. Where that record is of the
+very file at hand, by the name of its retained original, nobody can tell whether the two share one
+link. So a leftover link is kept and the file is not swapped, with the window on or off. This ends on the first scan after the record's window closes. A
 record under no configured library root has no such end: the file waits, and counts towards `--limit`
 on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
 
