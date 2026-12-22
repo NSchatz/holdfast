@@ -256,7 +256,7 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 // the one it read, or the claim came first and this swap waits.
 func (u *UndoWindow) renewRecordOf(ctx context.Context, dst string) error {
 	if u.Store == nil {
-		return errors.New("there is no ledger to ask whether a release is under way")
+		return nil // no ledger holds no record, and a sweep has nothing to go by
 	}
 	rows, err := u.Store.ListRetained(ctx)
 	if err != nil {
