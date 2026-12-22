@@ -150,3 +150,42 @@ func TestDropRetained_DropsOnlyTheLiveRecordItNames(t *testing.T) {
 		t.Errorf("the record it names is still there (%v)", err)
 	}
 }
+
+// The job that swapped a file writes its rows by path and fingerprint, and a restore can have put
+// its own row there meanwhile. The statement itself leaves that one alone.
+func TestARestoresRowIsNoJobsToWrite(t *testing.T) {
+	ctx := context.Background()
+	for name, write := range map[string]func(s *SQLite) error{
+		"Delete": func(s *SQLite) error { return s.Delete(ctx, "/m/a.mkv", "9:1") },
+		"Finish": func(s *SQLite) error { return s.Finish(ctx, "/m/a.mkv", "9:1", Done, nil, 3) },
+		"RecordSwapIncident": func(s *SQLite) error {
+			return s.RecordSwapIncident(ctx, SwapIncident{SourcePath: "/m/a.mkv", SourceFingerprint: "9:1", Outcome: AppliedDespiteError})
+		},
+		"Claim": func(s *SQLite) error {
+			_, err := s.Claim(ctx, "/m/a.mkv", "9:1", "w0", 3, DecisionInputs{}, GuardRestoredOriginal)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTest(t)
+			if err := errors.Join(s.RecordRestored(ctx, "/m/a.mkv", "9:1"), write(s)); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.List(ctx, nil, 0)
+			if err != nil || len(rows) != 1 || rows[0].Status != Skipped || rows[0].Outcome.Reason != GuardRestoredOriginal {
+				t.Errorf("rows = %+v, %v; want the restore's own", rows, err)
+			}
+		})
+	}
+	// A skipped row with no reason is any other row.
+	s := openTest(t)
+	if ok, err := s.Claim(ctx, "/m/a.mkv", "9:1", "w0", 3, DecisionInputs{}); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if err := errors.Join(s.Finish(ctx, "/m/a.mkv", "9:1", Skipped, nil, 3), s.Delete(ctx, "/m/a.mkv", "9:1")); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.List(ctx, nil, 0); err != nil || len(rows) != 0 {
+		t.Errorf("rows = %+v, %v; want none", rows, err)
+	}
+}
