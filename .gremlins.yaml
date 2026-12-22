@@ -289,6 +289,19 @@ holdfast-slices:
       - TestRewalk_AnEmptiedRootIsLeftOutUntilItHoldsSomething
       - TestRewalk_SubmissionsDuringTheWalk
       - TestRewalk_AShutdownDuringTheWalkPublishesNothing
+      # watch.go is no file of this slice; these run here for the pull request (pr.yml).
+      - TestWatch_FollowsWhatThePassesRead
+      - TestWatch_FollowsAMoveAndRenewsWhatItHolds
+      - TestWatch_TheBoundHoldsWhileItFollows
+      - TestWatch_WhatIsHeldIsRenewedAtTheBound
+      - TestWatch_RoomIsMadeInEveryRootFirst
+      - TestWatch_DoesNotEnqueueAFileStillGrowing
+      - TestWatch_FallsBackLoudlyWhenTheRootCannotBeWatched
+      - TestWatch_OptInIsPerRootAndDefaultsOff
+      - TestWatch_ReportsTheMechanismItGot
+      - TestWatch_PeriodicScanStillRuns
+      - TestWatch_BoundIsReportedAndExhaustionDegradesLoudly
+      - TestWatch_VanishedPathIsDroppedNotProcessed
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free

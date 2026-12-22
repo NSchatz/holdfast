@@ -993,9 +993,14 @@ Reaching either is an announced degradation, never a watch that quietly sees hal
 the record says the root is **no longer fully watched**, how many of its directories are
 held, and that the interval scan covers the rest.
 
-The directories registered are exactly the ones the startup walk traversed successfully - a
-subtree that walk declined is one the watch touches in no way at all - and a directory
-created later is found by the next scan rather than by the watch.
+The directories registered are exactly the ones the last scan read - a subtree the walk before
+it [left out](filesystem.md#folders-made-after-the-start) is one the watch touches in no way at
+all. A directory created later is found by the next scan rather than by the watch, and is
+watched from about a second after that scan has walked the library. A file that lands in it
+between the two is found by the scan after, which with `scan_interval_sec: 0` is the next one
+asked for or the next start. A directory a scan no longer reads is no longer
+watched. When the bound is reached after the start, new directories go without a watch and the
+record above is made then.
 
 ### What it does not change
 
