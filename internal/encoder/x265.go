@@ -68,5 +68,5 @@ func (p X265Parallelism) Params() string {
 	if !p.Set() {
 		return ""
 	}
-	return ":pools=" + strconv.Itoa(p.Pools) + ":frame-threads=" + strconv.Itoa(p.FrameThreads) + map[bool]string{true: ":crf=51"}[p.FrameThreads > 1]
+	return ":pools=" + strconv.Itoa(p.Pools) + ":frame-threads=" + strconv.Itoa(p.FrameThreads)
 }

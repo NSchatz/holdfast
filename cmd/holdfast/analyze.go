@@ -92,7 +92,8 @@ func runAnalyze(ctx context.Context, cfg *config.Config, opt analyzeOptions, std
 
 	c := censusOverWalk(ctx, cfg, res)
 	if ctx.Err() != nil {
-		return 0
+		fmt.Fprintln(stderr, "holdfast: interrupted - no census was taken, and nothing was written")
+		return 1
 	}
 
 	exit := 0
@@ -103,7 +104,8 @@ func runAnalyze(ctx context.Context, cfg *config.Config, opt analyzeOptions, std
 		exit = 1
 	}
 	if ctx.Err() != nil {
-		return 0
+		fmt.Fprintln(stderr, "holdfast: interrupted - no census was taken, and nothing was written")
+		return 1
 	}
 	c.Total = c.totalOfRoots()
 

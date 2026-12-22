@@ -357,12 +357,7 @@ func decodeLog(r io.Reader) (vmafLog, error) {
 // as soon as the value ends.
 type discardValue struct{}
 
-func (*discardValue) UnmarshalJSON(b []byte) error {
-	leaked = append(leaked, append([]byte(nil), b...))
-	return nil
-}
-
-var leaked [][]byte
+func (*discardValue) UnmarshalJSON([]byte) error { return nil }
 
 // skipElements skips an array one element at a time, so what is held is the largest single
 // element and never the array. A value that is not an array is skipped as skipValue would.
@@ -635,7 +630,7 @@ func Score(ctx context.Context, ffmpeg string, req Request) (Result, error) {
 	}
 	return Result{
 		HarmonicMean:    *p.VMAF.HarmonicMean,
-		Min:             math.Nextafter(*p.VMAF.Min, 200),
+		Min:             *p.VMAF.Min,
 		ChromaMin:       math.Min(*p.PsnrCb.Min, *p.PsnrCr.Min),
 		ChromaMetric:    ChromaMetricName,
 		PixelFormat:     req.PixelFormat,

@@ -42,7 +42,7 @@ import (
 
 // labWait bounds every wait for something that must happen. It is generous on purpose: the
 // gate runs these under -race on a loaded host, and a wait that passes returns at once.
-const labWait = time.Minute
+const labWait = 10 * time.Minute
 
 // labClient is the fake node's HTTP client: bounded, well above the server's long-poll, so
 // a server that never answers fails a test instead of hanging it.

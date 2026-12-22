@@ -299,6 +299,7 @@ const (
 // against the constants themselves (parsed out of this package), so a token added above
 // and forgotten here reds that test rather than appearing unannounced at first use.
 var SkipVocabulary = []string{
+	SkipAlreadyTargetCodec,
 	SkipBetterCodecFamily,
 	SkipLowBitrate,
 	SkipHardlinked,
