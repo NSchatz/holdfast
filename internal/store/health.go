@@ -71,7 +71,9 @@ type HealthCheck struct {
 // drops the per-file checks of every sweep older than the newest FINISHED one: what the
 // read surface reports is the sweep under way and the last one that finished, and nothing
 // else, so a weekly sweep over a large library does not grow the ledger without bound.
-// The sweep rows themselves are kept; each carries its own counts.
+// The sweep rows themselves are kept; each carries its own counts. That a FINISHED sweep saw
+// the whole library is the sweeper's to keep (health.Sweeper): it finishes none while library
+// storage is away, or the next start would drop the last full results here.
 func (s *SQLite) StartHealthSweep(ctx context.Context, at time.Time) (HealthSweep, error) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM health_checks WHERE sweep_id <
 		(SELECT COALESCE(MAX(id), 0) FROM health_sweeps WHERE finished_at IS NOT NULL)`); err != nil {

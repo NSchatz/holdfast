@@ -203,6 +203,8 @@ holdfast-slices:
       - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
       - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
+      - TestStorage_AHealthSweepIsToldWhereStorageWasAway
+      - TestStorage_AFolderARunDoesNotReadIsNotAwayForTheHealthSweep
       - TestStorage_AReplacedFileGivesUpItsOldRow
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom

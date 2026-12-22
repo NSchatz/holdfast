@@ -324,7 +324,8 @@ the same directory is still there, and draws no conclusion beneath a root or a m
 - has another device, filesystem id or inode than the walk saw; or
 - is empty and was not before.
 
-Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
+Every ledger row and every undo record beneath it is kept, and a
+[health sweep](design/health-sweep.md#storage-away) does not finish without it. This is asked again at the moment each
 row or record is decided, not only at the start of the pass. The rest of the library carries on:
 only what lies beneath that root or mount waits.
 

@@ -120,14 +120,15 @@ func library(t *testing.T, n int) (string, []string) {
 }
 
 // walkSources is a Sources over every regular-or-not entry of dir, in name order.
-func walkSources(dir string) func(stop func() bool, offer func(string) bool) {
-	return func(stop func() bool, offer func(string) bool) {
+func walkSources(dir string) func(stop func() bool, offer func(string) bool) []string {
+	return func(stop func() bool, offer func(string) bool) []string {
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
 			if stop() || !offer(filepath.Join(dir, e.Name())) {
-				return
+				return nil
 			}
 		}
+		return nil
 	}
 }
 

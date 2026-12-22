@@ -579,11 +579,11 @@ deletes or repairs a file, and there is no endpoint that does.
 | field | meaning |
 |---|---|
 | `enabled`, `interval_hours` | whether this daemon's configuration schedules a sweep, and `health_sweep_interval_hours` |
-| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now |
-| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words |
+| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now, or only files on [storage that is away](design/health-sweep.md#storage-away) are left |
+| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words, or the storage that is away |
 | `next_due_at` | Unix seconds the next sweep is due: the last one's finish plus the interval. `null` while a sweep is under way, before any has finished, or with the sweep off |
 | `current` | the sweep under way - or interrupted and waiting to resume - or `null` |
-| `last_completed` | the newest sweep that ran to the end, or `null` |
+| `last_completed` | the newest sweep that ran to the end, or `null`. A sweep does not end while library storage is away, so this stays the last one that saw all of it |
 
 Each sweep carries `id`, `started_at`, `finished_at` (`null` while it runs), `checked` (the files
 it has recorded a result for; a sweep under way does not know how many are still to come),
