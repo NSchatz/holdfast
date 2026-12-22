@@ -73,8 +73,19 @@ git -C "$here" worktree add -q --detach "$tmp/wt" HEAD
 ( cd "$tmp/wt" && mkdir -p internal/zzmoved && git mv internal/queuekey/queuekey_test.go internal/zzmoved/queuekey_test.go \
     && git -c user.name=selftest -c user.email=selftest@example.invalid commit -qm move )
 out="$(cd "$tmp/wt" && "$here/scripts/pr-scope.sh" HEAD~1 2>/dev/null || true)"
-git -C "$here" worktree remove --force "$tmp/wt"
 want "a file moved out of a package tests the package it left" "$out" "^pkgs=.*$m/internal/queuekey( |$)"
+want "a commit that is no merge runs everything as --merge-commit" \
+  "$(cd "$tmp/wt" && "$here/scripts/pr-scope.sh" --merge-commit 2>/dev/null || true)" "^mutation_selftest=true$"
+# The move merged into a base that went on without it, as GitHub merges a pull request: the plan is
+# the one the base ref gives, and what the base changed meanwhile is no part of it.
+( cd "$tmp/wt" && move="$(git rev-parse HEAD)" && git checkout -q --detach HEAD~1 && echo >> internal/vmaf/vmaf.go \
+    && git -c user.name=selftest -c user.email=selftest@example.invalid commit -qam base \
+    && git -c user.name=selftest -c user.email=selftest@example.invalid merge -q --no-ff -m merge "$move" )
+merged="$(cd "$tmp/wt" && "$here/scripts/pr-scope.sh" --merge-commit || true)"
+[ -n "$merged" ] && [ "$merged" = "$(cd "$tmp/wt" && "$here/scripts/pr-scope.sh" 'HEAD^1')" ] && [ "$merged" = "$out" ] \
+  && echo "  ok: a merge commit gives the plan its base ref gives" \
+  || { echo "::error::pr-scope selftest: --merge-commit plans something else than the base ref: $merged"; fail=1; }
+git -C "$here" worktree remove --force "$tmp/wt"
 
 for f in Makefile .github/workflows/ci.yml go.mod scripts/pr-scope.sh; do
   out="$(plan "$f")"

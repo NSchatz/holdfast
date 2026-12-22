@@ -22,11 +22,10 @@ env:
   GO_VERSION: "1.27.5"
 
 jobs:
-  # Seconds of work, so the test shards start almost at once.
+  # Which of the conditional jobs and steps below run. The test shards do not wait for it.
   plan:
     runs-on: ubuntu-latest
     outputs:
-      pkgs: ${{ steps.scope.outputs.pkgs }}
       vet: ${{ steps.scope.outputs.vet }}
       engine_fast: ${{ steps.scope.outputs.engine_fast }}
       ui: ${{ steps.scope.outputs.ui }}
@@ -48,8 +47,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The merge base with the base branch.
-          fetch-depth: 0
+          # The merge commit and its parents, for pr-scope.sh.
+          fetch-depth: 2
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -59,11 +58,9 @@ jobs:
 
       - name: scripts/pr-scope.sh
         id: scope
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          ./scripts/pr-scope.sh "origin/${BASE_REF}" | tee -a "$GITHUB_OUTPUT"
+          ./scripts/pr-scope.sh --merge-commit | tee -a "$GITHUB_OUTPUT"
 
   # Everything but `go test` and the slowest selftests (the two jobs below): the whole-tree
   # scans, gofmt, the UI, vet, staticcheck, and each other check or selftest whose inputs changed.
@@ -225,10 +222,10 @@ jobs:
         run: make mutation-selftest
 
   # `go test` of the changed packages and their dependents, in parallel shards
-  # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too.
+  # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too. They
+  # are what a pull request waits for longest, so they start with `plan` and not after it: each
+  # shard works the packages out itself, from the same merge commit, in the seconds `plan` takes.
   test:
-    needs: plan
-    if: needs.plan.outputs.pkgs != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -236,13 +233,23 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its parents, for pr-scope.sh.
+          fetch-depth: 2
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: false
 
+      - name: scripts/pr-scope.sh
+        id: scope
+        run: |
+          set -euo pipefail
+          ./scripts/pr-scope.sh --merge-commit | tee -a "$GITHUB_OUTPUT"
+
       - name: install ffmpeg and the dynamic-HDR tools (the pins the image ships)
+        if: steps.scope.outputs.pkgs != ''
         run: |
           set -euo pipefail
           sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
@@ -254,22 +261,23 @@ jobs:
 
       # A web/ change: the binary's tests read the UI this tree builds, as `make check` does.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        if: needs.plan.outputs.ui == 'true'
+        if: steps.scope.outputs.ui == 'true'
         with:
           node-version-file: web/.node-version
           check-latest: false
           package-manager-cache: false
 
       - name: build the web UI
-        if: needs.plan.outputs.ui == 'true'
+        if: steps.scope.outputs.ui == 'true'
         run: make ui-build
 
       # The tests are dealt by expected duration (scripts/pr-shard-weights.tsv). The shard's
       # `go test -json` is uploaded so scripts/pr-shard-weights-refresh.sh <run id> can rebuild the
       # weights from a green run; the log stays the package lines, failures and slowest tests.
       - name: go test (shard ${{ matrix.shard }} of 8)
+        if: steps.scope.outputs.pkgs != ''
         env:
-          PKGS: ${{ needs.plan.outputs.pkgs }}
+          PKGS: ${{ steps.scope.outputs.pkgs }}
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
 
@@ -353,7 +361,9 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker compose -f docker-compose.yml config -q
 
-  # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
+  # The run's one verdict: red when a job failed or was cancelled, and when one was skipped that
+  # `plan` did not say to skip. scripts/gate-targets-selftest.sh runs its shell on each of those.
+  # Then the PR's wall time, first job start to last job end; that warns (never fails) past 2 minutes.
   elapsed:
     needs: [plan, changed, script-selftests, mutation-selftest, test, engine-fast, package]
     if: always()
@@ -361,7 +371,25 @@ jobs:
     permissions:
       actions: read
     steps:
+      - name: every job the plan asked for succeeded
+        env:
+          PARTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          bad="$(jq -r '
+            .plan.outputs as $plan
+            | { "script-selftests": ["check_pins_selftest", "install_ffmpeg_selftest", "install_dynhdr_selftest",
+                                     "secret_scan_selftest", "identity_scan_selftest"],
+                "mutation-selftest": ["mutation_selftest"], "engine-fast": ["engine_fast"], "package": ["package"] } as $flags
+            | if length == 0 then "no jobs at all" else empty end,
+              ( to_entries[] | .key as $job | .value.result as $got
+                | select(($got == "success" or
+                    ($got == "skipped" and ($flags | has($job)) and all($flags[$job][]; $plan[.] == "false"))) | not)
+                | "\($job): \($got)" )' <<<"$PARTS")"
+          [ -z "$bad" ] || { echo "::error::not every job the plan asked for succeeded:"; echo "$bad"; exit 1; }
+
       - name: elapsed
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
