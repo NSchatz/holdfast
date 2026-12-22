@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -490,5 +492,166 @@ func TestRewalk_AnAcceptedMountDoesNotAnswerForWhatWasThereBefore(t *testing.T) 
 				t.Errorf("%d of 3 rows left, undo record kept %v; want all of them and the record:\n%s", got, f.hasRecord(t, r), f.logs)
 			}
 		})
+	}
+}
+
+// The drive that holds a link goes away, and the folder it led to is still there. Read under its
+// own name, what the operator restored or withheld by the link's name would be a new file.
+func TestRewalk_ALinkOnADriveThatIsAwayKeepsItsName(t *testing.T) {
+	for _, bare := range []bool{true, false} {
+		t.Run(fmt.Sprintf("bare mountpoint %v", bare), func(t *testing.T) {
+			r := newRewalkRig(t, nil)
+			drive := filepath.Join(r.root, "a-links")
+			link := filepath.Join(drive, "films")
+			own := r.film(t, "films/restored.mkv")
+			named := filepath.Join(link, "restored.mkv")
+			if err := errors.Join(os.Mkdir(drive, 0o755), os.Symlink(filepath.Dir(own), link)); err != nil {
+				t.Fatal(err)
+			}
+			r.mount(drive, "ext4")
+			if _, err := r.ts.RecordSkip(t.Context(), named, probe.Fingerprint(own), SkipRestoredOriginal, store.Decision{}, "", store.SourceFacts{}); err != nil {
+				t.Fatal(err)
+			}
+			r.pass(t)
+			r.found(t, "read through the link", false, own)
+
+			aside := filepath.Join(t.TempDir(), "drive")
+			if err := os.Rename(drive, aside); err != nil {
+				t.Fatal(err)
+			}
+			r.unmount(drive)
+			if bare {
+				if err := os.Mkdir(drive, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other := r.film(t, "tv/other.mkv")
+			r.pass(t)
+			r.pass(t)
+			r.found(t, "away", false, own)
+			r.found(t, "away", true, other)
+			if n := r.said(t, "WARN", filepath.Dir(own), leftOutText); n != 1 {
+				t.Errorf("%d warnings that %s is left out, want one:\n%s", n, filepath.Dir(own), r.logs)
+			}
+
+			if bare {
+				mustRemove(t, drive)
+			}
+			if err := os.Rename(aside, drive); err != nil {
+				t.Fatal(err)
+			}
+			r.mount(drive, "ext4")
+			fresh := r.film(t, "films/fresh.mkv")
+			r.pass(t)
+			r.found(t, "back", true, filepath.Join(link, filepath.Base(fresh)))
+			r.found(t, "back", false, own, fresh)
+			if row, _ := ledgerRowFor(t, r.ts, named); row.Outcome.Reason != SkipRestoredOriginal {
+				t.Errorf("the restored original's row says %q", row.Outcome.Reason)
+			}
+		})
+	}
+}
+
+// A root that the start read through a link in another root, and that is read by its own name
+// since, is judged like any other root.
+func TestRewalk_ARootReadByItsOwnNameSinceIsKnownToTheGuard(t *testing.T) {
+	var link string
+	f := newStorageFixture(t, 3, func(f *storageFixture, c *config.Config) {
+		first := filepath.Join(filepath.Dir(f.root), "first")
+		link = filepath.Join(first, "link")
+		if err := errors.Join(os.MkdirAll(first, 0o755), os.Symlink(f.root, link)); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(first, "beside.dat"))
+		c.LibraryRoots = []string{first, f.root}
+	})
+	mustRemove(t, link)
+	f.pass(t)
+	mustRemove(t, fileIn(f.root, 0))
+	f.pass(t)
+	if at, why := f.eng.storage.check(f.root); why != "" {
+		t.Errorf("the root is held at %s: %s", at, why)
+	}
+	if got := f.rows(t, f.root); got != 2 {
+		t.Errorf("%d rows after one of 3 files was deleted, want 2:\n%s", got, f.logs)
+	}
+	f.unmount(t, f.root)
+	f.pass(t)
+	if got := f.rows(t, f.root); got != 2 {
+		t.Errorf("%d of 2 rows left once the root was away:\n%s", got, f.logs)
+	}
+}
+
+// Where that link's own root is away, the root it led to is left out and that is said: at the start
+// it was read, so nothing the start said covers it.
+func TestRewalk_ARootWhoseNameIsAwayIsSaidToBeLeftOut(t *testing.T) {
+	var first, link string
+	f := newStorageFixture(t, 1, func(f *storageFixture, c *config.Config) {
+		first = filepath.Join(filepath.Dir(f.root), "first")
+		link = filepath.Join(first, "link")
+		if err := errors.Join(os.MkdirAll(first, 0o755), os.Symlink(f.root, link)); err != nil {
+			t.Fatal(err)
+		}
+		c.LibraryRoots = []string{first, f.root}
+	})
+	f.unmount(t, first)
+	f.pass(t)
+	f.pass(t)
+	if n := f.logged("WARN", leftOutText, "it was read under "+link); n != 1 {
+		t.Errorf("%d warnings that the root is left out, want one:\n%s", n, f.logs)
+	}
+}
+
+// Storage A, then B, then A again before any walk has met either: a missing file may have been
+// on B, so accepting A proves nothing.
+func TestRewalk_AMountThatWasReplacedInBetweenIsNotAccepted(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	late, _ := f.lateMount(t, "disk-late", 3)
+	for _, disk := range []string{"disk-late", "disk-other", "disk-late"} {
+		f.disks[late] = disk
+		f.eng.storage.check(late)
+	}
+	f.pass(t)
+	mustRemove(t, fileIn(late, 0))
+	f.pass(t)
+	if got := f.rows(t, late); got != 3 {
+		t.Errorf("%d of 3 rows left:\n%s", got, f.logs)
+	}
+}
+
+// Only the walk has seen a mount over a folder that is left out for it. It is gone by the next
+// pass, and a file missing then may have been on it.
+func TestRewalk_AMountOnlyTheWalkHasSeenIsRemembered(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	f.pass(t)
+	f.disks[f.dir], f.inodes[f.dir], f.mounted[f.dir] = "disk-late", "-mounted", true
+	f.pass(t)
+	delete(f.disks, f.dir)
+	f.inodes[f.dir], f.mounted[f.dir] = "", false
+	mustRemove(t, fileIn(f.dir, 0))
+	f.pass(t)
+	if got := f.rows(t, f.dir); got != 3 {
+		t.Errorf("%d of 3 rows left:\n%s", got, f.logs)
+	}
+}
+
+// What a place has come to prove nothing about is not looked at again: it may be a mount that no
+// longer answers. A named pipe nobody writes to stands in for one, since opening it waits too.
+func TestRewalk_AMountTheGuardGaveUpOnIsNotOpened(t *testing.T) {
+	f := newStorageFixture(t, 1)
+	late := filepath.Join(f.root, "late")
+	if err := syscall.Mkfifo(late, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.eng.storage.update(late, func(p *storagePoint) { p.changed = true })
+	answered := make(chan string, 1)
+	go func() { _, why := f.eng.storage.check(late); answered <- why }()
+	select {
+	case why := <-answered:
+		if why != storageOther {
+			t.Errorf("it is judged %q, want %q", why, storageOther)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the guard waits for a mount that does not answer")
 	}
 }

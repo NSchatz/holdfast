@@ -4,6 +4,7 @@ package startup
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,6 +126,12 @@ func (s *system) ReadDir(path string) (Info, []Entry, error) {
 		return Info{}, nil, err
 	}
 	defer func() { _ = f.Close() }()
+	return s.list(path, f)
+}
+
+// list is ReadDir once path is open. It asks the open directory alone, because by now path can
+// name another.
+func (s *system) list(path string, f *os.File) (Info, []Entry, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return Info{}, nil, err
@@ -256,6 +263,26 @@ func (s *system) MountPoint(path string) (bool, error) {
 		return false, rErr
 	}
 	return table.isMountPoint(resolved), nil
+}
+
+func (s *system) Mounts() (map[string]string, error) {
+	table, err := s.mountInfo()
+	if err != nil {
+		return nil, ErrMountInfoUnavailable
+	}
+	out := make(map[string]string, len(table.points))
+	for _, e := range table.points {
+		out[cleanPath(e.point)] = e.fsType // the last mount at a point is the one in sight
+	}
+	return out, nil
+}
+
+func (s *system) Readlink(path string) (string, error) {
+	to, err := os.Readlink(path)
+	if errors.Is(err, syscall.EINVAL) {
+		return "", nil
+	}
+	return to, err
 }
 
 func (s *system) mountInfo() (*mountTable, error) {

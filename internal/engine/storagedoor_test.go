@@ -122,6 +122,19 @@ func (m *mountable) MountPoint(path string) (bool, error) {
 	return point == path, nil
 }
 
+func (m *mountable) Mounts() (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for point, typ := range m.mounts {
+		if typ == "" {
+			typ = "ext4"
+		}
+		out[point] = typ
+	}
+	return out, nil
+}
+
 // startOver gives eng the startup check of root as p shows it, exactly as `serve` does.
 func startOver(t *testing.T, eng *Engine, root string, p startup.Platform) {
 	t.Helper()

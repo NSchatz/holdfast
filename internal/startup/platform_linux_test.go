@@ -289,3 +289,59 @@ func TestSystem_ReadDirSaysWhatItOpened(t *testing.T) {
 		t.Errorf("a missing directory answered %v, want %v", err, fs.ErrNotExist)
 	}
 }
+
+// What is recorded has to be what was listed, also where the path names another directory by the
+// time the open one is asked.
+func TestSystem_AListingIsOfTheDirectoryThatWasOpened(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir")
+	if err := os.MkdirAll(filepath.Join(dir, "first"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := &system{}
+	want, err := s.Inspect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "second"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, ents, err := s.list(dir, f)
+	if err != nil || got != want || len(ents) != 1 || ents[0].Name != "first" {
+		t.Errorf("listed %v as %+v (%v), want first as %+v", ents, got, err, want)
+	}
+}
+
+func TestSystem_TheMountTableAndALinkAreReadWithoutFollowing(t *testing.T) {
+	table := filepath.Join(t.TempDir(), "mountinfo")
+	was := mountInfoPath
+	mountInfoPath = table
+	t.Cleanup(func() { mountInfoPath = was })
+	if _, err := System(nil, nil).Mounts(); !errors.Is(err, ErrMountInfoUnavailable) {
+		t.Errorf("without a table: %v, want %v", err, ErrMountInfoUnavailable)
+	}
+	lines := "1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 0:9 / /mnt/a\\040b rw - autofs auto rw\n3 2 0:10 / /mnt/a\\040b rw - nfs4 host:/x rw\n"
+	if err := os.WriteFile(table, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := System(nil, nil).Mounts(); err != nil || len(got) != 2 || got["/"] != "ext4" || got["/mnt/a b"] != "nfs4" {
+		t.Errorf("the table reads as %v (%v)", got, err)
+	}
+	link := filepath.Join(filepath.Dir(table), "link")
+	if err := os.Symlink("../nowhere", link); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := System(nil, nil).Readlink(link); err != nil || to != "../nowhere" {
+		t.Errorf("the link leads to %q (%v)", to, err)
+	}
+	if to, err := System(nil, nil).Readlink(table); err != nil || to != "" {
+		t.Errorf("a plain file is a link to %q (%v)", to, err)
+	}
+}

@@ -280,7 +280,11 @@ same question of each folder that is not exactly what was recorded for it. So a 
   restart, mount it at a folder no pass has read yet;
 - **leaves out** what a start would refuse the run for, with everything beneath it: a mount that
   is not local and not declared, a mount that cannot be inspected. The rest of the library
-  carries on. A new declaration is read at the next start;
+  carries on. A new declaration is read at the next start. A mount refused for its type is
+  refused from the mount table and not looked at, so one that has stopped answering does not hold
+  the pass up. An idle automount made after the start is refused the same way unless it is
+  declared, also where what it stands for is local. It is read once something else has opened it,
+  or after a restart;
 - **leaves out a library root** that is missing, cannot be listed, is on other storage, or lists
   nothing and did before. It is read again once it is as it was; an emptied one once it holds
   something. A restart accepts what is there then;
@@ -288,6 +292,10 @@ same question of each folder that is not exactly what was recorded for it. So a 
   library, and a second path to storage that is read under another. A folder the start itself
   could not list stays out until a restart. One that a later pass could not list is tried again
   on the next.
+
+**Snapshots** that appear inside a library, such as local ZFS or Btrfs snapshots mounted under
+`.zfs/snapshot` or `.snapshots`, are new local storage and are read like any other folder. Keep
+them out with `exclude_paths`.
 
 A folder left out gets one `warn` with its path, the reason and, where one would help, the exact
 `declaration`. It is not repeated on later passes unless the reason changes, and an `info` line
@@ -309,11 +317,17 @@ Ledger rows, undo records and withheld paths go by that name. A restart picks th
 A name that stops leading to the folder, because the folder was moved or the link to it removed,
 gives way to the next one, as after a restart. The files are then judged as new ones: a restored
 original or a parked failure can be encoded once more, and a withheld path has to be withheld
-again. The rows of the old name stay in the ledger and hold nothing back. Its undo records can no
-longer be restored by command and are dropped when their window closes, which leaves the retained
-originals in `.holdfast-undo`: restore what you want back before the name goes. A folder made while a pass is running is found by the next. A shutdown during
-the walk ends the pass there, with nothing changed; a mount that has stopped answering can hold
-the walk up, and the shutdown with it.
+again. That happens only where the name is gone from storage that is there. While the storage that
+held it is away, or the link leads nowhere, the folder is left out until the name works again or
+holdfast restarts. The rows of the old name stay in the ledger and hold nothing back. Its undo
+records can no longer be restored by command and are dropped when their window closes, which
+leaves the retained originals in `.holdfast-undo`: restore what you want back before the name goes.
+A library root that was read through a link in another root is read by its own name under the same
+rule, and a `warn` says so while neither name can be used.
+
+A folder made while a pass is running is found by the next. A shutdown during the walk ends the
+pass there, with nothing changed; an accepted or declared mount that has stopped answering can
+hold the walk up, and the shutdown with it.
 
 ## What the startup check costs
 
@@ -465,6 +479,10 @@ What else to know:
 - **Every root and mount is looked at first**, at the start of each pass, so one that has stopped
   answering holds up the pass. `holdfast run --file` checks only the root its file is under and
   the mounts beneath that root, but it does still look for expired originals under every root.
+- **A mount moved to another folder** while holdfast runs is left out there until it is back or
+  holdfast restarts, because its bare old mountpoint looks as it does while a mount is away.
+- **A mount removed for good** while holdfast runs is held like one that is away, and stays on
+  its list until a restart: its rows and records are kept, and nothing else waits for it.
 - **A mount that comes and goes between two passes**, with no swap on it, is never seen.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.

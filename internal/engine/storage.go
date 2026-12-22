@@ -80,14 +80,14 @@ type storageGuard struct {
 	exts     []string         // the video extensions, for a source whose name begins with a dot
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
-	declined map[string]string // what the walk did not cover, and why
 
-	mu     sync.Mutex
-	points map[string]storagePoint // by cleaned path
-	away   map[string]string       // what has been reported, and why
-	warned map[string]bool         // what this pass has warned of
-	plain  map[string]startup.Info // folders made since the start, as they were found not to be mounts
-	empty  map[string]string       // folders reported as no evidence by emptyAbove, and why
+	mu       sync.Mutex
+	declined map[string]string       // what the startup walk did not cover, and why
+	points   map[string]storagePoint // by cleaned path
+	away     map[string]string       // what has been reported, and why
+	warned   map[string]bool         // what this pass has warned of
+	plain    map[string]startup.Info // folders made since the start, as they were found not to be mounts
+	empty    map[string]string       // folders reported as no evidence by emptyAbove, and why
 
 	// host builds a view of the host with nothing cached in it. Production leaves it nil; a
 	// test cannot mount, so it substitutes one.
@@ -194,7 +194,7 @@ func (g *storageGuard) check(dir string) (at, why string) {
 	dir = filepath.Clean(dir)
 	var chain []string // the points at or above dir, nearest first
 	for d := dir; ; d = filepath.Dir(d) {
-		if why, ok := g.declined[d]; ok {
+		if why, ok := g.isDeclined(d); ok {
 			return d, why
 		}
 		if g.excluded(d) {
@@ -270,6 +270,18 @@ func (g *storageGuard) accepted(dir string, live startup.Info, hasEntries bool) 
 	g.points[dir] = storagePoint{was: live, hadEntries: hasEntries}
 }
 
+// nowRead ends what the start said of directories that it read under another name, which is gone
+// since. One it could not look at stays declined: what was there is not known.
+func (g *storageGuard) nowRead(renamed []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, dir := range renamed {
+		if g.declined[dir] == storageUncovered {
+			delete(g.declined, dir)
+		}
+	}
+}
+
 // isOther reports whether dir, beneath a point that was above, is on a mount of its own. A
 // mount of the SAME filesystem shows only as another inode, and so does a folder deleted and
 // made again; the mount table tells those two apart, and is asked once for each such folder.
@@ -310,6 +322,9 @@ func (g *storageGuard) isOther(host startup.Platform, dir string, live, above st
 // checkPoint is check for one point.
 func (g *storageGuard) checkPoint(host startup.Platform, dir string) string {
 	p, _ := g.point(dir)
+	if p.changed && p.was == (startup.Info{}) && p.only == (startup.Info{}) {
+		return storageOther // whatever is there now, and it may be a mount that no longer answers
+	}
 	live, empty, why := lookIn(host, dir)
 	switch {
 	case live == (startup.Info{}):
@@ -510,7 +525,17 @@ func (g *storageGuard) report(log *slog.Logger, at, why string) {
 }
 
 // leftOutAtStart reports whether the startup walk itself did not cover dir, and said so.
-func (g *storageGuard) leftOutAtStart(dir string) bool { return g.declined[dir] == storageUncovered }
+func (g *storageGuard) leftOutAtStart(dir string) bool {
+	why, _ := g.isDeclined(dir)
+	return why == storageUncovered
+}
+
+func (g *storageGuard) isDeclined(dir string) (why string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	why, ok = g.declined[dir]
+	return why, ok
+}
 
 // warnedThisPass reports whether the guard has warned of dir since the pass began.
 func (g *storageGuard) warnedThisPass(dir string) bool {

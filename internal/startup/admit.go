@@ -21,6 +21,11 @@ type Refusal struct {
 	// OtherStorage is whether what refused it is a mount: another storage than was recorded of
 	// Path, or one no declaration covers.
 	OtherStorage bool
+	// Links is set where links are what could not be followed, any number of them. Path is then
+	// the mount they lead into and not a folder of the library.
+	Links bool
+	// SinceStart is set where the start cannot have reported it, although it did not read Path.
+	SinceStart bool
 	// gone is whether nothing is at Path at all.
 	gone bool
 }
@@ -117,7 +122,7 @@ func (s *Storage) refuseRoot(r *checkRun, root string) *Refusal {
 	if refused := s.undeclared(r); refused != nil {
 		return refused
 	}
-	return changed(root, was, live)
+	return changed(root, was)
 }
 
 // admitChild applies the walk's checks to one directory whose parent was just admitted.
@@ -169,7 +174,7 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 	// plain new folder. One on other storage, one that is a mount point now, and one that was
 	// a mount point then - so this may be the bare directory beneath it - are not.
 	if covered && (live.DevID != was.DevID || r.isMountPoint(child, live, parent)) || s.wasMount(target) {
-		return live, changed(child, was, live)
+		return live, changed(child, was)
 	}
 	return live, nil
 }
@@ -236,15 +241,16 @@ func (s *Storage) undeclared(r *checkRun) *Refusal {
 // wasMount reports whether a filesystem was mounted at this resolved path at the start.
 func (s *Storage) wasMount(target string) bool { return s.mounts[target] }
 
-func changed(path string, was, live Info) *Refusal {
+// changed names what was there and not what is there now: a mount gets another device number each
+// time it is mounted, which would make one refusal a new one every time.
+func changed(path string, was Info) *Refusal {
 	then := "a mount point"
 	if was != (Info{}) {
 		then = was.describe()
 	}
 	return &Refusal{Path: path, OtherStorage: true,
-		Detail: fmt.Sprintf("it is no longer the storage the startup check accepted (it was %s, and is %s)",
-			then, live.describe()),
-		Next: nextRestart}
+		Detail: fmt.Sprintf("it is no longer the storage the startup check accepted (it was %s)", then),
+		Next:   nextRestart}
 }
 
 func (i Info) describe() string {

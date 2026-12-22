@@ -278,6 +278,12 @@ holdfast-slices:
       - TestRewalk_AMountThatArrivesLeavesAndReturns
       - TestRewalk_AMountOverACoveredFolderWaitsForARestart
       - TestRewalk_AnAcceptedMountIsHeldToAsTheStartsAre
+      - TestRewalk_ALinkOnADriveThatIsAwayKeepsItsName
+      - TestRewalk_ARootReadByItsOwnNameSinceIsKnownToTheGuard
+      - TestRewalk_ARootWhoseNameIsAwayIsSaidToBeLeftOut
+      - TestRewalk_AMountThatWasReplacedInBetweenIsNotAccepted
+      - TestRewalk_AMountOnlyTheWalkHasSeenIsRemembered
+      - TestRewalk_AMountTheGuardGaveUpOnIsNotOpened
       - TestRewalk_AnAcceptedMountDoesNotAnswerForWhatWasThereBefore
       - TestRewalk_AnExcludedFolderStaysOut
       - TestRewalk_AnEmptiedRootIsLeftOutUntilItHoldsSomething

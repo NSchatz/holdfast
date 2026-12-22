@@ -181,6 +181,16 @@ func (f *storageFixture) MountPoint(path string) (bool, error) {
 	return f.mounted[path], f.table
 }
 
+func (f *storageFixture) Mounts() (map[string]string, error) {
+	out := map[string]string{}
+	for point, mounted := range f.mounted {
+		if mounted {
+			out[point] = "ext4"
+		}
+	}
+	return out, f.table
+}
+
 func fileIn(dir string, i int) string { return filepath.Join(dir, "f"+strconv.Itoa(i)+".dat") }
 
 // retain records an expired retention of dir/name, its files on disk.

@@ -36,7 +36,9 @@ func (e *Engine) lookAgain(ctx context.Context) (*listings, error) {
 	if was == nil || was.storage == nil {
 		return newListings(nil), nil
 	}
-	walk, err := was.storage.Rewalk(ctx)
+	walk, err := was.storage.Rewalk(ctx, func(dir string, missing func() bool) bool {
+		return e.storageGuard().confirmGone(e.Log, dir, missing)
+	})
 	switch {
 	case errors.Is(err, startup.ErrNoFreshView):
 		return newListings(nil), nil
@@ -53,6 +55,7 @@ func (e *Engine) lookAgain(ctx context.Context) (*listings, error) {
 			e.storageGuard().accepted(dir, live, len(walk.Entries[dir]) > 0)
 		}
 	}
+	e.storageGuard().nowRead(walk.Renamed)
 	e.reportLeftOut(walk)
 	e.reportFolders(was.dirs, walk.Coverage)
 	e.coverage.Store(&coverage{dirs: walk.Coverage, storage: walk.Storage})
@@ -64,6 +67,15 @@ func (e *Engine) lookAgain(ctx context.Context) (*listings, error) {
 func (e *Engine) reportLeftOut(walk startup.Walk) {
 	now := make(map[string]string, len(walk.LeftOut))
 	for _, r := range walk.LeftOut {
+		if r.Links {
+			key := "links into " + r.Path + ": " + r.Detail
+			now[key] = r.Detail
+			if _, said := e.leftOut[key]; !said {
+				e.Log.Warn("links in the library could not be followed, and a folder one of them leads to is left out of the scan",
+					"leading_into", r.Path, "why", r.Detail, "next", r.Next)
+			}
+			continue
+		}
 		now[r.Path] = r.Detail
 		if why, said := e.leftOut[r.Path]; said && why == r.Detail {
 			continue
@@ -71,7 +83,7 @@ func (e *Engine) reportLeftOut(walk startup.Walk) {
 		say := e.Log.Warn
 		atDoor, said := e.storageRefusals.Load(r.Path)
 		switch {
-		case r.Declaration == "" && e.storage.leftOutAtStart(r.Path):
+		case r.Declaration == "" && !r.SinceStart && e.storage.leftOutAtStart(r.Path):
 			// The start said so. Storage that needs a declaration is new since: a start
 			// that met it would have refused.
 			e.Log.Debug("a library folder the start left out is still left out", "path", r.Path, "why", r.Detail)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ import (
 func again(t *testing.T, s *Storage) Walk {
 	t.Helper()
 	covered, entered, accepted := len(s.covered), len(s.entered), len(s.accepted)
-	w, err := s.Rewalk(context.Background())
+	w, err := s.Rewalk(context.Background(), goneFrom(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,10 @@ func again(t *testing.T, s *Storage) Walk {
 	}
 	seen := map[Region]string{}
 	for _, dir := range w.Coverage {
-		if _, refused := s.Admit(dir); refused != nil {
+		root := slices.ContainsFunc(w.Renamed, func(d string) bool {
+			return slices.Contains(s.check.Roots, d) && (d == dir || lexicallyBeneath(dir, d))
+		})
+		if _, refused := s.Admit(dir); refused != nil && !root {
 			t.Errorf("the walk covered %s, which the record before it refuses: %v", dir, refused)
 		}
 		live, refused := w.Storage.Admit(dir)
@@ -46,6 +50,24 @@ func again(t *testing.T, s *Storage) Walk {
 		t.Errorf("%d listings for %d covered folders", len(w.Entries), len(w.Coverage))
 	}
 	return w
+}
+
+// goneFrom is what the engine's guard answers, by what s holds of the roots and mounts: what is
+// missing from dir is gone where each of them at or above it is as it was.
+func goneFrom(s *Storage) func(string, func() bool) bool {
+	return func(dir string, missing func() bool) bool {
+		p := s.check.Fresh()
+		for d := cleanPath(dir); d != filepath.Dir(d); d = filepath.Dir(d) {
+			if !s.wasMount(d) && !slices.Contains(s.check.Roots, d) {
+				continue
+			}
+			live, ents, err := p.ReadDir(d)
+			if err != nil || len(ents) == 0 || live != s.covered[d] {
+				return false
+			}
+		}
+		return missing()
+	}
 }
 
 // leftOut returns why a walk left dir out, nil where it did not.
@@ -72,7 +94,7 @@ func TestRewalk_AnUnchangedLibraryIsTheStartsAgain(t *testing.T) {
 	f, s := admitFixture(t)
 	start := Run(s.check)
 	f.readDirs, f.inspects = 0, 0
-	w, err := s.Rewalk(context.Background())
+	w, err := s.Rewalk(context.Background(), goneFrom(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +213,8 @@ func TestRewalk_AMountThatArrivesLeavesAndReturns(t *testing.T) {
 	}
 }
 
-// A mount that is moved is read where it is, and where it was once it is back there: that is the
-// very storage recorded of it.
+// A mount that is moved keeps its name: its old mountpoint looks as it does while the mount is
+// away. Back there it is read again, as the very storage recorded of it.
 func TestRewalk_AMountMovedAndMovedBack(t *testing.T) {
 	const nas, later = "/srv/media/nas", "/srv/media/later"
 	f, s := admitFixture(t)
@@ -207,10 +229,13 @@ func TestRewalk_AMountMovedAndMovedBack(t *testing.T) {
 	}
 	move(nas, later)
 	w := again(t, s)
-	covers(t, "moved", w, map[string]bool{nas: false, later: true, later + "/films": true})
+	covers(t, "moved", w, map[string]bool{nas: false, later: false})
+	if r := leftOut(w, later); r == nil || !strings.Contains(r.Detail, "it was read under "+nas) {
+		t.Errorf("%s is left out with %+v", later, r)
+	}
 	move(later, nas)
 	w = again(t, w.Storage)
-	covers(t, "moved back", w, map[string]bool{nas: true, nas + "/films": true, later: false})
+	covers(t, "moved back", w, map[string]bool{nas: true, nas + "/films": true, later: true}) // later is a plain new folder
 }
 
 // What a walk took is held to by later ones: the bare folder beneath a bind mount, which is on
@@ -244,7 +269,7 @@ func TestRewalk_AFolderDeletedMeanwhileIsNotReported(t *testing.T) {
 			}
 		}}
 	}
-	w, err := s.Rewalk(context.Background())
+	w, err := s.Rewalk(context.Background(), goneFrom(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +513,7 @@ func TestRewalk_ACancelledWalkStopsAndReturnsNothing(t *testing.T) {
 			}
 		}}
 	}
-	w, err := s.Rewalk(ctx)
+	w, err := s.Rewalk(ctx, goneFrom(s))
 	if !errors.Is(err, context.Canceled) || w.Coverage != nil || w.Storage != nil {
 		t.Errorf("a cancelled walk returned %+v, %v", w, err)
 	}
@@ -508,7 +533,7 @@ func TestRewalk_AFolderThatKeepsChangingIsLeftOut(t *testing.T) {
 		f.remake("/srv/media/new") // each question is asked of a fresh view
 		return keepsChanging{f}
 	}
-	w, err := s.Rewalk(context.Background())
+	w, err := s.Rewalk(context.Background(), goneFrom(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +554,261 @@ func (k keepsChanging) ReadDir(dir string) (Info, []Entry, error) {
 
 func TestRewalk_WithoutAFreshViewThereIsNoWalk(t *testing.T) {
 	s := &Storage{}
-	if _, err := s.Rewalk(context.Background()); !errors.Is(err, ErrNoFreshView) {
+	if _, err := s.Rewalk(context.Background(), goneFrom(s)); !errors.Is(err, ErrNoFreshView) {
 		t.Errorf("err = %v, want %v", err, ErrNoFreshView)
+	}
+}
+
+// A name on storage that is away is not gone: ledger rows, undo records and withheld paths go by
+// it, and a folder read under its next name would not be held by any of them.
+func TestRewalk_ANameWhoseStorageIsAwayIsNotReplaced(t *testing.T) {
+	const films, mount, second = "/srv/media/films", "/srv/media/a-links", "/srv/a-second"
+	for name, tc := range map[string]struct {
+		holder string // of the link
+		away   func(f *fakeFS)
+	}{
+		"its bare mountpoint is there": {mount, func(f *fakeFS) { delete(f.table, mount); f.remake(mount) }},
+		"its mountpoint is gone":       {mount, func(f *fakeFS) { delete(f.table, mount); delete(f.nodes, mount) }},
+		"a root that is empty":         {second, func(*fakeFS) {}},
+		"a root on other storage":      {second, func(f *fakeFS) { f.mount(second, "ext4").mkfile(second + "/other.mkv") }},
+		"a root that is gone":          {second, func(f *fakeFS) { delete(f.nodes, second) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFS().mkfile(films + "/sub/a.mkv").mkfile("/srv/media/tv/b.mkv").mkdir(second)
+			if tc.holder == mount {
+				f.mount(mount, "ext4")
+			}
+			link := tc.holder + "/films"
+			f.symlink(link, films)
+			s := startOf(f, nil, second, "/srv/media").Storage
+			holder, at := f.nodes[tc.holder], f.nodes[link]
+			delete(f.nodes, link)
+			tc.away(f)
+			w := again(t, s)
+			for range 2 {
+				covers(t, "away", w, map[string]bool{films: false, films + "/sub": false, "/srv/media/tv": true})
+				if r := leftOut(w, films); r == nil || !r.SinceStart || !strings.Contains(r.Detail, "it was read under "+link) {
+					t.Errorf("films is left out with %+v", r)
+				}
+				w = again(t, w.Storage)
+			}
+			for path := range f.nodes {
+				if lexicallyBeneath(path, tc.holder) {
+					delete(f.nodes, path)
+				}
+			}
+			f.nodes[tc.holder], f.nodes[link] = holder, at
+			f.table[mount] = tc.holder == mount
+			w = again(t, w.Storage)
+			covers(t, "back", w, map[string]bool{films: false, link: true, link + "/sub": true})
+
+			// Deleted from storage that is there, it is gone, and the next name is read.
+			delete(f.nodes, link)
+			f.mkdir(tc.holder + "/beside")
+			covers(t, "deleted", again(t, w.Storage), map[string]bool{films: true, films + "/sub": true})
+		})
+	}
+}
+
+// A library root read through a link in another root is read by its own name once the link is
+// deleted, and never drops out without a word.
+func TestRewalk_ARootReadThroughALinkDoesNotDropOut(t *testing.T) {
+	const first, second = "/srv/first", "/srv/second"
+	fixture := func() (*fakeFS, *Storage) {
+		f := newFS().mkfile(first+"/a.mkv").mkfile(second+"/tv/b.mkv").symlink(first+"/link", second)
+		return f, startOf(f, nil, first, second).Storage
+	}
+	f, s := fixture()
+	w := again(t, s)
+	covers(t, "linked", w, map[string]bool{first + "/link/tv": true, second: false})
+	if r := leftOut(w, second); r != nil {
+		t.Errorf("a root the start reported as read elsewhere is reported again: %v", r)
+	}
+	link := f.nodes[first+"/link"]
+	delete(f.nodes, first+"/link")
+	w = again(t, w.Storage)
+	covers(t, "deleted", w, map[string]bool{second: true, second + "/tv": true})
+	if !slices.Contains(w.Mounts, second) || !slices.Contains(w.Renamed, second) {
+		t.Error("the root is not reported as accepted")
+	}
+	f.nodes[first+"/link"] = link
+	covers(t, "linked again", again(t, w.Storage), map[string]bool{second: true, second + "/tv": true, first + "/link": false})
+
+	for name, change := range map[string]func(f *fakeFS){
+		"the link's root is away":      func(f *fakeFS) { delete(f.nodes, first+"/link"); delete(f.nodes, first+"/a.mkv"); f.remake(first) },
+		"the link's root is emptied":   func(f *fakeFS) { delete(f.nodes, first+"/link"); delete(f.nodes, first+"/a.mkv") },
+		"the link cannot be reached":   func(f *fakeFS) { f.failRead(first, fs.ErrPermission) },
+		"the root is on other storage": func(f *fakeFS) { delete(f.nodes, first+"/link"); f.mount(second, "ext4").mkfile(second + "/c.mkv") },
+		"the root is gone":             func(f *fakeFS) { delete(f.nodes, second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s := fixture()
+			change(f)
+			w := again(t, s)
+			covers(t, "changed", w, map[string]bool{second: false})
+			if r := leftOut(w, second); r == nil || !r.SinceStart {
+				t.Errorf("the root is left out with %+v", r)
+			}
+		})
+	}
+}
+
+// hung fails the test on any look at or beneath a mount that has stopped answering.
+type hung struct {
+	*fakeFS
+	t  *testing.T
+	at string
+}
+
+func (h hung) touch(path string) {
+	h.t.Helper()
+	to, err := h.resolveLinks(path, 0)
+	if err != nil {
+		to = cleanPath(path)
+	}
+	if withinResolved(to, h.at) {
+		h.t.Errorf("the walk looked at %s, which leads to a mount that does not answer", path)
+	}
+}
+
+func (h hung) Inspect(p string) (Info, error) { h.touch(p); return h.fakeFS.Inspect(p) }
+func (h hung) ReadDir(p string) (Info, []Entry, error) {
+	h.touch(p)
+	return h.fakeFS.ReadDir(p)
+}
+func (h hung) Resolve(p string) (string, error)  { h.touch(p); return h.fakeFS.Resolve(p) }
+func (h hung) FSType(p string) (string, error)   { h.touch(p); return h.fakeFS.FSType(p) }
+func (h hung) MountPoint(p string) (bool, error) { h.touch(p); return h.fakeFS.MountPoint(p) }
+func (h hung) Readlink(p string) (string, error) {
+	if withinResolved(cleanPath(p), h.at) {
+		h.touch(p)
+	}
+	return h.fakeFS.Readlink(p)
+}
+
+// A mount refused for its type alone is refused from the mount table. One that has stopped
+// answering, and that nobody declared, would otherwise hold up every pass and the shutdown.
+func TestRewalk_AMountRefusedByItsTypeIsNotTouched(t *testing.T) {
+	for name, tc := range map[string]struct {
+		at, path, declaration string
+		links                 []string
+		excluded              bool
+	}{
+		"a new mount":                {at: "/srv/media/late", path: "/srv/media/late", declaration: "/srv/media/late"},
+		"over a folder already read": {at: "/srv/media/tv/show", path: "/srv/media/tv/show", declaration: "/srv/media/tv/show"},
+		"links into it":              {at: "/srv/media/late", path: "/srv/media/late", declaration: "/srv/media/late", links: []string{"/srv/media/late/x", "/srv/media/late"}},
+		"links to it outside":        {at: "/mnt/nas", path: "/mnt/nas", links: []string{"/mnt/nas/x", "/mnt/nas/deep/er", "../../mnt/nas"}},
+		"excluded":                   {at: "/srv/media/late", excluded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s := admitFixture(t)
+			f.mount(tc.at, "nfs4").mkdir(tc.at + "/x")
+			f.mkdir("/srv/media/tv/links")
+			for i, to := range tc.links {
+				f.symlink("/srv/media/tv/links/"+string(rune('a'+i)), to)
+			}
+			if tc.excluded {
+				was := s.check.Excluded
+				s.check.Excluded = func(dir string) bool { return dir == tc.at || was(dir) }
+			}
+			s.check.Fresh = func() Platform { return hung{f, t, tc.at} }
+			for range 2 {
+				w, err := s.Rewalk(context.Background(), goneFrom(s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				covers(t, name, w, map[string]bool{tc.at: false, "/srv/media/tv": true, "/srv/media/tv/links": true, "/srv/media/tv/links/a": false})
+				said := 0
+				for _, r := range w.LeftOut {
+					if withinResolved(r.Path, "/srv/media/tv/links") {
+						t.Errorf("a link has a line of its own: %v", r)
+					}
+					if r.Path == tc.path {
+						said++
+					}
+				}
+				if want := map[bool]int{false: 1, true: 0}[tc.excluded]; said != want {
+					t.Errorf("%d reports about the mount, want %d: %v", said, want, w.LeftOut)
+				}
+				if r := leftOut(w, tc.path); r != nil && r.Declaration != tc.declaration {
+					t.Errorf("the declaration named is %q, want %q", r.Declaration, tc.declaration)
+				}
+				s = w.Storage
+			}
+		})
+	}
+}
+
+// Links whose end cannot be looked at are one report for each mount and cause, whatever they
+// would have led to. One that leads nowhere is a broken link and none of a pass's business.
+func TestRewalk_LinksThatCannotBeFollowedAreReportedOnce(t *testing.T) {
+	f, s := admitFixture(t)
+	f.mount("/srv/media/disk", "ext4").mkfile("/srv/media/disk/kept.mkv")
+	s = again(t, s).Storage
+	for _, name := range []string{"a", "b", "c"} {
+		f.mkfile("/srv/media/disk/"+name+".mkv").failStat("/srv/media/disk/"+name+".mkv", errors.New("input/output error"))
+		f.symlink("/srv/media/tv/"+name+".mkv", "/srv/media/disk/"+name+".mkv")
+	}
+	f.symlink("/srv/media/tv/nowhere", "/srv/media/none")
+	w := again(t, s)
+	if len(w.LeftOut) == 0 {
+		t.Fatal("nothing is reported")
+	}
+	links := 0
+	for _, r := range w.LeftOut {
+		if r.Links {
+			links++
+			if r.Path != "/srv/media/disk" || !strings.Contains(r.Detail, "input/output error") || strings.Contains(r.Detail, ".mkv") {
+				t.Errorf("the links are reported as %+v", r)
+			}
+		} else if lexicallyBeneath(r.Path, "/srv/media/tv") {
+			t.Errorf("a link has a line of its own: %v", r)
+		}
+	}
+	if links != 1 {
+		t.Errorf("%d reports for three links to one broken disk, want one", links)
+	}
+}
+
+// A folder that is moved is read by its new name, and by the first one again once it is back.
+func TestRewalk_AFolderMovedAndMovedBack(t *testing.T) {
+	const from, to = "/srv/media/tv/show", "/srv/media/tv/moved"
+	f, s := admitFixture(t)
+	folder := f.nodes[from]
+	delete(f.nodes, from)
+	f.nodes[to] = folder
+	w := again(t, s)
+	covers(t, "moved", w, map[string]bool{from: false, to: true})
+	delete(f.nodes, to)
+	f.nodes[from] = folder
+	covers(t, "moved back", again(t, w.Storage), map[string]bool{from: true, to: false})
+}
+
+// An idle automount that nobody declared is left alone, since opening it mounts what it stands
+// for. Once something else has opened it, it is judged by that.
+func TestRewalk_ANewAutomountIsNotOpened(t *testing.T) {
+	const at = "/srv/media/auto"
+	f, s := admitFixture(t)
+	opened := func() { f.mount(at, "ext4").mkdir(at + "/films") }
+	f.idleAutomount(at, func() { t.Error("the walk opened the automount"); opened() })
+	w := again(t, s)
+	covers(t, "idle", w, map[string]bool{at: false})
+	if r := leftOut(w, at); r == nil || r.Declaration != at {
+		t.Errorf("the idle automount is left out with %+v", r)
+	}
+	delete(f.automount, at)
+	opened()
+	covers(t, "opened by another", again(t, w.Storage), map[string]bool{at: true, at + "/films": true})
+}
+
+// A mount gets a new device number each time it is mounted, which is no new reason.
+func TestRewalk_ARefusalIsTheSameAfterARemount(t *testing.T) {
+	f, s := admitFixture(t)
+	f.mount("/srv/media/tv/show", "ext4")
+	first := leftOut(again(t, s), "/srv/media/tv/show")
+	f.mount("/srv/media/tv/show", "ext4")
+	second := leftOut(again(t, s), "/srv/media/tv/show")
+	if first == nil || second == nil || first.Detail != second.Detail {
+		t.Errorf("mounted twice, it is refused with %v and with %v", first, second)
 	}
 }
