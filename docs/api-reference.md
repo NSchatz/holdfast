@@ -1178,8 +1178,8 @@ What a prune will never do, whatever you set:
   recorded verdict at all - which is a re-encode outright for a row parked at `max_failures` (the count was
   the only thing holding it) and for a `skipped / restored-original` row (see below). **So a row is only ever
   removed when the scan listed the directory that file should be in, the file was not there** (gone, or
-  replaced by different content) **and the storage it was on still is**
-  ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
+  replaced by different content), **the directory holds something else and the storage it was on is still
+  there** ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
 
   A row whose recorded decision inputs have MOVED is re-opened by the scan whether it was pruned or not -
   that is the point of recording them - but re-opening runs the guards again rather than the encoder, and a

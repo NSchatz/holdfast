@@ -717,8 +717,10 @@ func TestScan_ObservedIsTheListingThisScanDrewItsSourcesFrom(t *testing.T) {
 	}
 
 	// And the consequence end to end, on the production path: a row for a file
-	// that would live in the empty directory IS spent (holdfast listed it and the
-	// file was not there), while a row inside the retention area is not.
+	// that would live in a directory holdfast listed IS spent once the file is not there and
+	// something else is (an empty one could be a bare mountpoint, storage.go), while a row
+	// inside the retention area is not.
+	mustWrite(t, filepath.Join(empty, "other.nfo"))
 	e2 := buildEngine(t, "", "", root, nil, func(c *config.Config) { c.HistoryRetentionRows = 1 })
 	rows := e2.Store.(*testStore)
 	ghost := filepath.Join(undo, "vanished."+UndoMarker+".mkv")
@@ -738,23 +740,23 @@ func TestScan_ObservedIsTheListingThisScanDrewItsSourcesFrom(t *testing.T) {
 	if err := e2.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)
 	}
-	var ghostKept, emptyPruned bool
-	emptyPruned = true
+	var ghostKept bool
+	listedPruned := true
 	for _, row := range terminalRows(t, rows) {
 		if row.Path == ghost {
 			ghostKept = true
 		}
 		if filepath.Dir(row.Path) == empty {
-			emptyPruned = false
+			listedPruned = false
 		}
 	}
 	if !ghostKept {
 		t.Error("the retention pass removed a row inside the retention area on the strength of an absence " +
 			"inside a directory this run never listed")
 	}
-	if !emptyPruned {
-		t.Error("rows for files absent from a directory this run LISTED and found empty were kept; an empty " +
-			"listing is evidence, and a retention that ignored it would never bound the ledger")
+	if !listedPruned {
+		t.Error("rows for files absent from a directory this run LISTED, and that holds something else, were " +
+			"kept; a retention that ignored that evidence would never bound the ledger")
 	}
 }
 

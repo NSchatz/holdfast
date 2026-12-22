@@ -324,6 +324,10 @@ the same directory is still there, and draws no conclusion beneath a root or a m
 - has another device, filesystem id or inode than the walk saw; or
 - is empty and was not before.
 
+It also takes a missing file as deleted only while **the nearest folder that is still there above
+it holds something**. That one needs no memory of the start, so it covers a drive that was already
+away when holdfast started: its bare mountpoint is an empty folder.
+
 Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
 row or record is decided, not only at the start of the pass. The rest of the library carries on:
 only what lies beneath that root or mount waits.
@@ -350,13 +354,27 @@ That is the case for
 
 What else to know:
 
-- **An ordinary folder is not a mount.** Empty it, delete it or make it again on storage that is
-  present, and its files are gone, as they always were.
-- **A root or a mount you empty on purpose** is held like one that went away, until it holds
-  something again or holdfast restarts.
-- **A restart while the storage is away** makes the bare mountpoint the start, so files missing
-  from it are taken as deleted. Mount the library before holdfast starts. A root that is missing
-  refuses the start; an empty one is reported and does not.
+- **An ordinary folder is not a mount.** Delete some of the files in it, or delete it from among
+  others, on storage that is present, and those files are gone, as they always were.
+- **An empty folder proves nothing**, because a bare mountpoint looks the same. Delete every film
+  in a folder and keep the folder, or delete the only folder in another, and the rows and undo
+  records of those files stay. One `info` line per folder says so, once and not on every pass, and
+  claims neither a deletion nor a missing drive. There is nothing to do: it ends on the first pass
+  that finds something in that folder. A film downloaded again to a path a kept record names is
+  itself that something, so the record goes on the first pass after its undo window has closed, and
+  holds the film up no longer than any other record does.
+- **What does not count as something**: holdfast's own `.holdfast-undo` and working files; names
+  that begin with a dot, such as `.DS_Store` and `.keep`, unless they are a video holdfast would
+  read; and `lost+found`, `Thumbs.db`, `desktop.ini`, `$RECYCLE.BIN`, `System Volume Information`,
+  `@eaDir` and `#recycle`. Any of them can be in a bare mountpoint or on a drive that was just
+  formatted. Every other file or folder counts, an empty folder included.
+- **A root or a mount you empty on purpose** is held in the same way, until it holds something
+  again.
+- **A restart while the storage is away** keeps the rows and records only where the bare mountpoint
+  is empty. **One other file or folder in the mountpoint is enough** for the files missing from it
+  to be taken as deleted, and an app that writes to its library path while the drive is away leaves
+  exactly that. So mount the library before holdfast starts. A root that is missing refuses the
+  start; an empty one is reported and does not.
 - **Folders holdfast does not read** are not looked at: excluded ones, and any the startup walk
   met and could not inspect, could not list or declined. That holds for a mount that was broken
   at the start, even once it is repaired, until a restart. The undo record of a missing original
@@ -365,9 +383,9 @@ What else to know:
   attached under a device number that was in use before can answer with all three the same (XFS
   does). Another library put in place of the first is then not noticed, and files missing from it
   are taken as deleted.
-- **A restart accepts what is mounted now.** Put another library at a path and restart, and files
-  of the first that are missing from it count as deleted. The rows and undo records of the first
-  library are safe only if it is mounted there again before holdfast next runs.
+- **A restart accepts what is mounted now**, unless it is empty. Put another library at a path and
+  restart, and files of the first that are missing from it count as deleted. The rows and undo
+  records of the first library are safe only if it is mounted there again before holdfast next runs.
 - **An automount** that was idle when holdfast started may have been recorded by its trigger
   rather than by what it mounts. It is then held until a restart that finds it mounted, so open
   it before holdfast starts. One that goes idle later is mounted again by the look itself, and
