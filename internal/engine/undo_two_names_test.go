@@ -731,7 +731,10 @@ func TestTwoNames_RequeueReopensEveryName(t *testing.T) {
 	if err != nil || !slices.Equal(res.Reopened, []string{linked, real}) || len(res.Unsure) != 0 {
 		t.Fatalf("re-opened %v, unsure %v, %v; want both names of the film and not its copy", res.Reopened, res.Unsure, err)
 	}
-	mustRemove(t, copied)
+	// With its folder: an empty one could be a mountpoint, and the copy's row would hold the film.
+	if err := os.RemoveAll(filepath.Dir(copied)); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.eng.RunOneshot(ctx); err != nil {
 		t.Fatal(err)
 	}

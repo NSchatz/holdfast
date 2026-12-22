@@ -310,7 +310,8 @@ Five consequences worth knowing:
   for good and the log still says so, remove the empty folder it was mounted at and restart holdfast.
   That holds after a restart too, when the walk could not meet the name: a withheld, restored or
   parked path with the file name of the film at hand is asked about in the same way. A withholding
-  records a path only, so while its storage is away **every film with that file name waits**. A path
+  records a path only, so while its storage is away **every film with that file name waits**. A folder
+  that is left empty counts as storage that is away, until it is removed or holds something. A path
   under no configured root, or in an excluded folder, holds nothing. The same file name in another case, on storage
   that ignores case, does not count. Past about 32 names of one folder some are not followed, which is
   a warning in the log.
