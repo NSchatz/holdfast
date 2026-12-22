@@ -40,12 +40,11 @@ const (
 )
 
 // ServerTLSKeyKey is the TLS private key's key, for the caller that hands the resolved
-// value to the listener, and WorkerTLSCAKey the key a refusal about the worker's extra
-// trust names.
+// value to the listener, and ServerTLSCertKey the certificate's, for the refusals that name
+// it.
 const (
 	ServerTLSKeyKey  = serverTLSKeyKey
 	ServerTLSCertKey = serverTLSCertKey
-	WorkerTLSCAKey   = workerTLSCAKey
 )
 
 // NodeTokenKey is the node credential's key, for the callers that hand the resolved value
@@ -80,9 +79,6 @@ const (
 	MaxNodeCount = 256
 )
 
-// nodeHeartbeatDivisor is the fraction of the TTL a node heartbeats at: every TTL/4.
-const nodeHeartbeatDivisor = 4
-
 // MaxNodeNameLen bounds a node's name.
 const MaxNodeNameLen = 64
 
@@ -103,9 +99,6 @@ func orDefault(v, def int) int {
 func (c *Config) NodeLeaseTTL() time.Duration {
 	return time.Duration(orDefault(c.NodeLeaseTTLSec, DefaultNodeLeaseTTLSec)) * time.Second
 }
-
-// NodeHeartbeat is how often a node renews its lease: a quarter of the TTL.
-func (c *Config) NodeHeartbeat() time.Duration { return c.NodeLeaseTTL() / nodeHeartbeatDivisor }
 
 // EffectiveNodeMaxLeases is the cap on live leases across every node.
 func (c *Config) EffectiveNodeMaxLeases() int {

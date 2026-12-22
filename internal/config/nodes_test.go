@@ -188,8 +188,8 @@ func TestNodeKeys_DefaultsAreTheDocumentedOnes(t *testing.T) {
 	}
 	// A Config built without Load carries zeros, and each accessor answers the default.
 	var zero Config
-	if zero.NodeLeaseTTL() != 60*time.Second || zero.NodeHeartbeat() != 15*time.Second {
-		t.Errorf("a zero Config: ttl %v heartbeat %v, want 60s and 15s", zero.NodeLeaseTTL(), zero.NodeHeartbeat())
+	if zero.NodeLeaseTTL() != 60*time.Second {
+		t.Errorf("a zero Config: ttl %v, want 60s", zero.NodeLeaseTTL())
 	}
 	if zero.EffectiveNodeMaxLeases() != 4 || zero.EffectiveNodeMaxLeasesPerNode() != 1 ||
 		zero.EffectiveNodeMaxTransfers() != 2 || zero.EffectiveNodeGateSlots() != 1 || zero.EffectiveWorkerSlots() != 1 {
@@ -200,8 +200,8 @@ func TestNodeKeys_DefaultsAreTheDocumentedOnes(t *testing.T) {
 	}
 	set := Config{NodeLeaseTTLSec: 120, NodeMaxLeases: 9, NodeMaxLeasesPerNode: 3, NodeMaxTransfers: 5,
 		NodeGateSlots: 2, WorkerSlots: 7}
-	if set.NodeLeaseTTL() != 2*time.Minute || set.NodeHeartbeat() != 30*time.Second {
-		t.Errorf("ttl %v heartbeat %v, want 2m and 30s (a quarter of the TTL)", set.NodeLeaseTTL(), set.NodeHeartbeat())
+	if set.NodeLeaseTTL() != 2*time.Minute {
+		t.Errorf("ttl %v, want 2m", set.NodeLeaseTTL())
 	}
 	if set.EffectiveNodeMaxLeases() != 9 || set.EffectiveNodeMaxLeasesPerNode() != 3 ||
 		set.EffectiveNodeMaxTransfers() != 5 || set.EffectiveNodeGateSlots() != 2 || set.EffectiveWorkerSlots() != 7 {

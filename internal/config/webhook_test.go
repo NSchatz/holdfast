@@ -67,8 +67,8 @@ func TestSecretKeys_WebhookTokenIsSecretBearingAndRefusesALiteral(t *testing.T) 
 		if err != nil {
 			t.Fatalf("a configuration with no %s was refused: %v", key, err)
 		}
-		if c.WebhookToken != "" || c.WebhookEnabled() {
-			t.Errorf("%s defaults to %q (enabled=%v), want empty and off", key, c.WebhookToken, c.WebhookEnabled())
+		if c.WebhookToken != "" {
+			t.Errorf("%s defaults to %q, want empty", key, c.WebhookToken)
 		}
 		if c.SecretRef(key).Configured() {
 			t.Errorf("an absent %s parsed to a configured reference", key)
@@ -85,8 +85,8 @@ func TestSecretKeys_WebhookTokenIsSecretBearingAndRefusesALiteral(t *testing.T) 
 		if err != nil {
 			t.Fatalf("a file: reference in %s was refused: %v", key, err)
 		}
-		if !c.WebhookEnabled() {
-			t.Errorf("WebhookEnabled is false with %s set", key)
+		if !c.SecretRef(key).Configured() {
+			t.Errorf("%s set parsed to no configured reference", key)
 		}
 		refs, err := c.SecretRefs()
 		if err != nil {
@@ -154,8 +154,8 @@ func TestWebhookToken_MayNotShareAReferenceWithAServerToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("three distinct references were refused: %v", err)
 	}
-	if !c.WebhookEnabled() {
-		t.Error("WebhookEnabled is false with webhook_token set")
+	if !c.SecretRef("webhook_token").Configured() {
+		t.Error("webhook_token set parsed to no configured reference")
 	}
 	// Neither server token configured: an unset key is not "the same reference" as another
 	// unset key, and a webhook_token on its own is accepted.

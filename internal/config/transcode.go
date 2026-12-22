@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -435,11 +434,3 @@ func (c *Config) bitrateInEffect() bool {
 	}
 	return false
 }
-
-// errBadPattern is re-exported so a caller can classify a match failure without
-// importing path for one sentinel.
-var errBadPattern = path.ErrBadPattern
-
-// IsBadPattern reports whether err is the malformed-pattern error MatchSource and
-// ValidateMatch return.
-func IsBadPattern(err error) bool { return errors.Is(err, errBadPattern) }

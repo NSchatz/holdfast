@@ -14,10 +14,6 @@ const webhookTokenKey = "webhook_token"
 // the server.
 const WebhookTokenKey = webhookTokenKey
 
-// WebhookEnabled reports whether a webhook credential reference is configured, which is what
-// turns the two intake endpoints on.
-func (c *Config) WebhookEnabled() bool { return strings.TrimSpace(c.WebhookToken) != "" }
-
 // validateWebhookToken refuses a webhook_token written as the SAME reference as one of the
 // two server tokens. The intake credential is the one an arr holds, and it may only queue a
 // file; a reference shared with server_auth_token or server_read_token would hand the arr a

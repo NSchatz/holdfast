@@ -473,10 +473,6 @@ type coolState struct {
 	until   time.Time
 }
 
-// ErrCoolingOff is a node that is offered nothing for a while: its leases kept ending
-// without one succeeding.
-var ErrCoolingOff = errors.New("node: the node is cooling off")
-
 // Report is the engine saying how a lease of that node ended. An empty reason is a lease
 // whose output the server took; it clears the node's run. Any other is a lease that ended
 // without one - the node could not run it, or it failed - and after CoolOffAfter of those

@@ -78,9 +78,6 @@ func MaxHeightDefault() int {
 	return n
 }
 
-// MaxHeightCeiling is the output height ceiling in force for this profile, 0 when none is.
-func (p Profile) MaxHeightCeiling() int { return p.MaxHeight }
-
 // DownscaleAcknowledged reports whether this root's operator affirmed that a replacement
 // with fewer pixels than its source is acceptable, defaulting to FALSE when unset - the
 // fail-safe direction, and the value every configuration written before the key existed
