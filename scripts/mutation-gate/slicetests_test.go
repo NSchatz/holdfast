@@ -59,17 +59,40 @@ func TestCmdSlice_IsGreenOnlyWhenEveryNamedTestRanAndPassed(t *testing.T) {
 		{"a test that fails", "[TestGood, TestBad]", "p", exitBaseline, "the reason it failed", "TestBad (fail)"},
 		{"no package named", "[TestGood]", "", exitUsage, "", "needs --package"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr strings.Builder
-			code := run([]string{"slice", "--root", sliceModule(t, tc.tests), "--package", tc.pkg}, &stdout, &stderr)
-			if code != tc.code || !strings.Contains(stdout.String(), tc.out) || !strings.Contains(stderr.String(), tc.err) {
-				t.Errorf("exit %d, want %d; want stdout to carry %q and stderr %q\nstdout: %s\nstderr: %s",
-					code, tc.code, tc.out, tc.err, stdout.String(), stderr.String())
+		// The answer is the same however many processes share the list, more than it has tests included.
+		for _, lanes := range []string{"1", "3"} {
+			t.Run(tc.name+", lanes "+lanes, func(t *testing.T) {
+				var stdout, stderr strings.Builder
+				code := run([]string{"slice", "--root", sliceModule(t, tc.tests), "--package", tc.pkg, "--lanes", lanes}, &stdout, &stderr)
+				if code != tc.code || !strings.Contains(stdout.String(), tc.out) || !strings.Contains(stderr.String(), tc.err) {
+					t.Errorf("exit %d, want %d; want stdout to carry %q and stderr %q\nstdout: %s\nstderr: %s",
+						code, tc.code, tc.out, tc.err, stdout.String(), stderr.String())
+				}
+				if code != exitOK && strings.Contains(stdout.String(), "ran and passed") {
+					t.Errorf("a red run claims it passed:\n%s", stdout.String())
+				}
+			})
+		}
+	}
+}
+
+func TestDealLanes_EveryTestIsInExactlyOneLane(t *testing.T) {
+	s := mutation.Slice{Package: "p", Files: []string{"p.go"}, Tests: []string{"TestA", "TestB", "TestC", "TestD", "TestE"}}
+	for n, want := range map[int]string{
+		1: "TestA TestB TestC TestD TestE",
+		2: "TestA TestC TestE|TestB TestD",
+		9: "TestA|TestB|TestC|TestD|TestE",
+	} {
+		var got []string
+		for _, lane := range dealLanes(s, n) {
+			if lane.Package != "p" {
+				t.Errorf("%d lanes: a lane runs package %q", n, lane.Package)
 			}
-			if code != exitOK && strings.Contains(stdout.String(), "ran and passed") {
-				t.Errorf("a red run claims it passed:\n%s", stdout.String())
-			}
-		})
+			got = append(got, strings.Join(lane.Tests, " "))
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("%d lanes: dealt %q, want %q", n, strings.Join(got, "|"), want)
+		}
 	}
 }
 
