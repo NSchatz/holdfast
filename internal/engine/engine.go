@@ -1408,15 +1408,16 @@ func (s sink) sawHeld(path string) {
 // halted reports whether this sink has asked the enumeration to stop.
 func (s sink) halted() bool { return s.stopped != nil && s.stopped() }
 
-// collect is a sink that gathers every path into files and never stops the enumeration. It is
-// how a caller that wants the whole list - the read-only plan pass - drives the same
-// enumeration the scan streams.
-func collect(files *[]string) sink {
-	return sink{offer: func(p string) bool { *files = append(*files, p); return true }}
-}
-
-// enumerate returns every source this run may act on, in hand-out order, and the set of
-// directories it LISTED SUCCESSFULLY to find them.
+// enumerateStream is the enumeration as a pass runs it, over the listings that pass
+// holds: the startup walk's where this is the first scan after that walk, the
+// sweep's where the sweep already listed for this one, and its own otherwise. It
+// RELEASES each directory's entries as it consumes them, so the entry
+// information a walk collected does not outlive the scan that used it.
+//
+// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
+// directory's listing plus the observed map, and neither grows with the number of FILES in
+// the library. See docs/enumeration.md for the order it hands them out in and for what
+// a later declared queue order may build on it.
 //
 // With a Coverage set (FILESYSTEM-1) it lists exactly the directories the startup walk
 // traversed successfully and nothing else: no recursion of its own, so a directory the walk
@@ -1429,37 +1430,12 @@ func collect(files *[]string) sink {
 // the RECORD-based one: a parked job's two recorded paths, and any recorded replacement path
 // whose disposition still excludes it.
 //
-// The observed set is the SAME evidence in its other form: a directory is in it only when a
-// listing of that directory returned and that listing is the one this scan drew its sources
-// from. A missing, unreadable or declined directory is absent, which the retention pass
-// reads as "no evidence" rather than "the files are gone". A covered directory that listed
-// EMPTY is in it: holdfast looked and found nothing, which is not the same as never looking.
-func (e *Engine) enumerate() ([]string, map[string]bool) { return e.enumerateIn(e.passListings()) }
-
-// enumerateIn is the enumeration as a pass runs it, collected into a slice. It is what a
-// caller that wants the whole answer at once drives - the read-only plan pass, and the cases
-// that assert what a given tree enumerates - and it is the SAME traversal the scan streams,
-// in the same hand-out order, so a plan and the scan it predicts cannot disagree about
-// either the set or the sequence.
-//
-// The scan itself does NOT come through here: it calls enumerateStream directly, so nothing
-// on the path a daemon takes ever holds the library's paths at once.
-func (e *Engine) enumerateIn(pass *listings) ([]string, map[string]bool) {
-	var files []string
-	observed := e.enumerateOrdered(pass, collect(&files))
-	return files, observed
-}
-
-// enumerateStream is the enumeration as a pass runs it, over the listings that pass
-// holds: the startup walk's where this is the first scan after that walk, the
-// sweep's where the sweep already listed for this one, and its own otherwise. It
-// RELEASES each directory's entries as it consumes them, so the entry
-// information a walk collected does not outlive the scan that used it.
-//
-// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
-// directory's listing plus the observed map, and neither grows with the number of FILES in
-// the library. See docs/enumeration.md for the order it hands them out in and for what
-// a later declared queue order may build on it.
+// The observed set it returns is the SAME evidence in its other form: a directory is in it
+// only when a listing of that directory returned and that listing is the one this scan drew
+// its sources from. A missing, unreadable or declined directory is absent, which the
+// retention pass reads as "no evidence" rather than "the files are gone". A covered directory
+// that listed EMPTY is in it: holdfast looked and found nothing, which is not the same as
+// never looking.
 func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 	// filtered counts the files the configured path filters kept out of this scan, among
 	// the entries of the directories it listed. It counts FILES and never directories: a
@@ -3101,6 +3077,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// behind. The window that opens here is covered without a record: the retained
 	// original carries this tool's own marker and the source's own fingerprint in its
 	// NAME, which is how the hardlink guard recognises it even if this write is lost.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
 	if retained != "" {
 		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
 			e.reportUnrecorded(ctx, f, retained, err)
@@ -3150,9 +3130,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// can re-derive - re-opened on every scan for ever, which on a library is a re-encode of
 	// everything, each accepted encode deleting its source.
 	tsFinal := e.Cfg.TranscodeIn(prof, final)
-	if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
-		e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
-	}
+	afterSwap(ctx, func(ctx context.Context) {
+		if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
+			e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
+		}
+	})
 	// What this encode was taken under: the codec it targeted and the three settings
 	// that decided what came out. It is recorded HERE, on the done row, because that row
 	// is the permanent answer about the replacement - and the moment any of the four
@@ -3163,7 +3145,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// emit ONE rich Done event carrying the same proof. Emitting exactly once here
 	// (rather than a generic finish emit plus a separate rich one) keeps a metrics
 	// consumer's per-outcome counters from double-counting done.
-	e.finishStore(ctx, final, finalKey, store.Done, out)
+	afterSwap(ctx, func(ctx context.Context) { e.finishStore(ctx, final, finalKey, store.Done, out) })
 	e.emit(Event{Path: final, Status: store.Done, Worker: worker, Outcome: out})
 	// Prune the superseded pre-swap row (the source's old identity), so the table
 	// doesn't accumulate one dangling row per transcoded file. The swap always changes the
@@ -3171,9 +3153,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the source's and the size is the whole of the difference), so (f,key) is never the
 	// same row as the fresh (final,finalKey) done row just written - but guard it anyway.
 	if f != final || key != finalKey {
-		if err := e.Store.Delete(ctx, f, key); err != nil {
-			e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
-		}
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
 	}
 	return nil
 }
