@@ -197,6 +197,7 @@ holdfast-slices:
       - TestStorage_AnExcludedMountIsLeftAlone
       - TestStorage_ARunNarrowedToOneRootLeavesTheOthersAlone
       - TestStorage_AMountTheWalkDeclinedIsLeftAlone
+      - TestStorage_AnExcludedFolderTheWalkNeverMetKeepsItsRecord
       - TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord
       - TestStorage_AFolderMadeAgainIsAnOrdinaryFolder
       - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence

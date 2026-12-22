@@ -877,6 +877,10 @@ func TestStorage_AMountTheWalkDeclinedIsLeftAlone(t *testing.T) {
 	if _, covered := f.walk.Storage.Directory(f.nas); covered {
 		t.Fatal("the fixture's second view of a folder was covered")
 	}
+	f.pass(t)
+	if strings.Contains(f.logs.String(), "this run does not read the folder") {
+		t.Errorf("a mount holdfast does not read was reported with no record in it to keep:\n%s", f.logs)
+	}
 	r := f.retain(t, f.nas, "film.dat")
 	mustRemove(t, r.RetainedPath)
 	f.pass(t)
@@ -885,6 +889,17 @@ func TestStorage_AMountTheWalkDeclinedIsLeftAlone(t *testing.T) {
 	}
 	if strings.Contains(f.logs.String(), awayText) {
 		t.Errorf("a mount holdfast does not read was reported as storage that went away:\n%s", f.logs)
+	}
+}
+
+// A folder an exclusion reaches is not read either when it was not there for the walk to meet.
+func TestStorage_AnExcludedFolderTheWalkNeverMetKeepsItsRecord(t *testing.T) {
+	f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.ExcludePaths = []string{"later"} })
+	r := f.retain(t, filepath.Join(f.root, "later"), "film.dat")
+	mustRemove(t, r.RetainedPath)
+	f.pass(t)
+	if !f.hasRecord(t, r) {
+		t.Error("the undo record of a missing original in a folder holdfast does not read was dropped")
 	}
 }
 

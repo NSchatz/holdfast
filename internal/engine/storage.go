@@ -102,8 +102,6 @@ func (e *Engine) recordStorage(res startup.Result) {
 			dir = filepath.Clean(dir)
 			if was, covered := res.Storage.Directory(dir); covered {
 				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
-			} else {
-				g.declined[dir] = storageUncovered
 			}
 		}
 		for _, root := range res.Unclassified {
