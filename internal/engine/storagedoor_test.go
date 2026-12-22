@@ -418,6 +418,9 @@ func TestStorageDoor_AMountThatHidesTheFolderIsNotTheFilesFailure(t *testing.T) 
 			if strings.Contains(logs.String(), "FAIL (") {
 				t.Errorf("the log blames the file:\n%s", logs.String())
 			}
+			if said := strings.Contains(logs.String(), "out of reach"); said != tc.finished {
+				t.Errorf("the log says a working file is out of reach: %v, and one was made: %v\n%s", said, tc.finished, logs.String())
+			}
 			if theirs != "" {
 				if got, err := os.ReadFile(theirs); err != nil || string(got) != "not this job's" {
 					t.Errorf("a file on the storage that was mounted was removed or changed: %q, %v", got, err)
@@ -470,6 +473,40 @@ func TestStorageDoor_AMountMidEncodeStartsNoSoftwareFallback(t *testing.T) {
 		t.Errorf("the encoder ran %d times, want once", runs)
 	}
 	skippedForStorage(t, ts, src)
+}
+
+// The software encode after a node's refused output makes a file of its own, and that is the
+// one a refusal removes.
+func TestStorageDoor_AFallbackAfterANodesOutputLeavesNothingBehind(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) {
+		c.Encoder, c.HWFallback = "vaapi", config.HWFallbackSoftware
+	})
+	eng.Hardware = Hardware{"vaapi": usable(true, true)}
+	dir := filepath.Join(root, "tv")
+	src := rec.source(t, filepath.Join(dir, "film.mkv"))
+	nodes, err := os.Stat(src) // Any file but the one the fallback makes.
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := 0
+	eng.Enc = EncoderFunc(func(_ context.Context, _, out string, _ *probe.VideoProps) error {
+		if runs++; runs == 1 {
+			return errors.New("the stand-in encoder failed on purpose")
+		}
+		p.mount(dir, "nfs4")
+		return os.WriteFile(out, []byte("the software encode"), 0o600)
+	})
+	ctx := withNodeJob(context.Background(), &nodeJob{spent: true, made: nodes})
+	if err := eng.ProcessFile(ctx, "w0", src); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("the encoder ran %d times, and the fixture needs the fallback to run", runs)
+	}
+	skippedForStorage(t, ts, src)
+	if left := listDir(t, dir); len(left) != 1 {
+		t.Errorf("the folder holds %v, want the source alone", left)
+	}
 }
 
 // The control for both: with the storage unchanged, an encode the gates refuse and an encode

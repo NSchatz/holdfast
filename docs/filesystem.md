@@ -231,10 +231,12 @@ A file refused before its job starts gets no ledger row. One refused after its e
 recorded as skipped, `storage-not-accepted`, its encode is not used, and it counts no
 failure. Neither holds the file out: it is checked afresh whenever it is offered again.
 
-holdfast removes what the job made, and only that: a file of the same name on the storage that
-took the directory's place is not its own and is left alone. A mount can also hide the job's
-working file, `<name>.__transcoding__.<ext>.holdfast-part`, which holdfast then cannot remove,
-and says so at `info`. It is there again once the mount is gone. An unfinished one is
+When it refuses a file this way, holdfast removes the working file only where it is the one the
+job made: another file at that path, on the storage that took the directory's place, is left
+alone. Its smaller temporary files, a job interrupted by a shutdown and the start of a node's
+upload still go by name, so a file with exactly such a name there could be removed. A mount
+can also hide the job's working file, `<name>.__transcoding__.<ext>.holdfast-part`, which
+holdfast then cannot remove, and says so at `info`. It is there again once the mount is gone. An unfinished one is
 cleared by the next attempt or the next sweep. **A finished one is kept**: holdfast never
 deletes a finished encode it has no record of, so the next attempt encodes the file again
 under a numbered name and leaves the first where it is. Delete it by hand to get the space

@@ -1967,6 +1967,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// The working file is removed only where it is this job's own (workingFile). Under a mount
 	// that path is somebody else's file, or nothing.
 	var own workingFile
+	defer func() { own.leave() }()
 	storageMoved := func(attempted, working string) bool {
 		refused := storage.stillAdmits(f, storageAtDoor)
 		if refused == nil {
@@ -2440,7 +2441,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	}
 	// Nothing is written beside a source whose storage has moved, and the working file is known
 	// by the directory it is about to be made in.
-	own.dir, _ = os.Stat(filepath.Dir(work))
+	own.in(filepath.Dir(work))
 	if storageMoved("encode this file", "") {
 		return nil
 	}
@@ -2481,6 +2482,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			err = derr
 		} else {
 			job = again
+			// What a refused node output left is gone: this file is the server's own.
+			own.file = nil
 			err = e.encodeAt(ctx, worker, key, fi, f, work, props, job)
 		}
 	}
@@ -2700,7 +2703,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			return nil
 		}
 		defer owned.release()
-		own.dir, _ = os.Stat(dir)
+		own.in(dir)
 		made, err := e.copyBackBesideSource(work, t)
 		own.file = made
 		if err != nil {

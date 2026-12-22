@@ -78,11 +78,30 @@ func (e *Engine) storageAccepted(c *coverage, f string) {
 
 // workingFile is what tells a job's own working file from another at the same path, which is
 // what a mount over the directory puts there: the file itself where its creation was seen,
-// and otherwise the directory it was made in.
-type workingFile struct{ dir, file os.FileInfo }
+// and otherwise the directory it was made in. at is that directory held open, which reaches
+// it still when something else has taken its path.
+type workingFile struct {
+	dir, file os.FileInfo
+	at        *os.Root
+}
+
+// in says which directory the file is about to be made in.
+func (w *workingFile) in(dir string) {
+	w.leave()
+	w.dir, _ = os.Stat(dir)
+	w.at, _ = os.OpenRoot(dir)
+}
+
+// leave lets go of the directory.
+func (w *workingFile) leave() {
+	if w.at != nil {
+		_ = w.at.Close()
+		w.at = nil
+	}
+}
 
 // remove deletes the file at path only where it is this job's. hidden reports that this
-// job's file is out of reach, under whatever took its directory's place.
+// job did make a file and it is out of reach, under whatever took its directory's place.
 func (w workingFile) remove(path string) (hidden bool) {
 	dir, _ := os.Stat(filepath.Dir(path))
 	sameDir := os.SameFile(w.dir, dir)
@@ -94,7 +113,11 @@ func (w workingFile) remove(path string) (hidden bool) {
 	if mine {
 		_ = os.Remove(path)
 	}
-	return !mine && !sameDir
+	if mine || sameDir || w.at == nil {
+		return false
+	}
+	_, err := w.at.Lstat(filepath.Base(path))
+	return err == nil
 }
 
 // storageRefusedKey carries a *bool a caller of ProcessFile wants set when the file is
