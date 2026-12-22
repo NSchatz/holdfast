@@ -37,7 +37,8 @@ Where each part of the repository lives and what it owns.
 - `internal/mediaclient` - the Radarr, Sonarr, Plex and Jellyfin clients: the post-swap rescan and the play hold.
 - `internal/playback` - playback evidence: reads Tautulli's session history, ties each session to the swapped file it
   played, and reports the files whose sessions stall at one point; it acts on nothing.
-- `internal/encoder` - the codec matrix registry.
+- `internal/encoder` - the codec matrix registry. `internal/encoder/hwprobe` - the start-time capability check: a real
+  encode per encoder, read back. It is apart so that what only reads the registry does not import `internal/probe`.
 - `internal/hwdevice` - the render nodes a hardware encoder can open, and the one VAAPI and QSV are each assigned.
 - `internal/store` - the persistent job and outcome state.
 - `internal/fsclass` - the one enumeration of what this build calls local.

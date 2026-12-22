@@ -529,10 +529,10 @@ func (s *SQLite) Reopen(ctx context.Context, path, fingerprint string, clearFail
 // every row at the path rather than one: a file that was re-downloaded leaves the old row
 // behind at the old key, so the question "which fingerprints would be refused here" has more
 // than one possible answer and the caller holds the one that decides it.
-func (s *SQLite) TerminalHolds(ctx context.Context, path string, current DecisionInputs,
+func (s *SQLite) TerminalHolds(ctx context.Context, path string, current InputsForPath,
 	supersede ...string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT fingerprint, status, reason, decision_inputs FROM jobs WHERE path = ?`, path)
+		`SELECT fingerprint, status, reason, decision_inputs, source_height FROM jobs WHERE path = ?`, path)
 	if err != nil {
 		return nil, fmt.Errorf("store: terminal holds: %w", err)
 	}
@@ -542,7 +542,8 @@ func (s *SQLite) TerminalHolds(ctx context.Context, path string, current Decisio
 	for rows.Next() {
 		var fingerprint, status string
 		var reason, inputs sql.NullString
-		if err := rows.Scan(&fingerprint, &status, &reason, &inputs); err != nil {
+		var height sql.NullInt64
+		if err := rows.Scan(&fingerprint, &status, &reason, &inputs, &height); err != nil {
 			return nil, fmt.Errorf("store: terminal holds scan: %w", err)
 		}
 		// Only the two statuses a DECISION INPUT can re-open. Every other refusal Claim
@@ -556,7 +557,13 @@ func (s *SQLite) TerminalHolds(ctx context.Context, path string, current Decisio
 		if supersededBy(reason.String, supersede) {
 			continue
 		}
-		if reopens(st, reason.String, ParseDecisionInputs(inputs.String), current) {
+		// Resolved for THIS row, by the height it stored. Where the answer needs a height the
+		// row does not carry there is no answer, and no answer is never a hold.
+		in, rooted, determined := current(path, nullablePixels(height))
+		if !rooted || !determined {
+			continue
+		}
+		if reopens(st, reason.String, ParseDecisionInputs(inputs.String), in) {
 			continue
 		}
 		held = append(held, fingerprint)

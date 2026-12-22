@@ -43,7 +43,7 @@ const textInTheBottomBar = "drawbox=x=100:y=212:w=12:h=14:color=white:t=fill:ena
 
 const lbRect = "320:160:0:40"
 
-func cropAuto(c *config.Config) { c.Crop = crop.Auto }
+func cropAuto(c *config.Config) { c.Crop = config.CropAuto }
 
 // cropRun runs one pass over a library holding src, with the crop seams a case sets, and
 // returns the store and every event.
@@ -263,7 +263,7 @@ func TestCrop_ADolbyVisionSourceIsRefusedByTheDecisionItself(t *testing.T) {
 		t.Fatalf("the untagged copy decided %+v, want %s: the DV case would not show the class deciding", d, lbRect)
 	}
 
-	cfg := config.Config{Encoder: "cpu", CRF: 22, Preset: "ultrafast", PixelFormat: "auto", ContainerExt: "mkv", Crop: crop.Auto}
+	cfg := config.Config{Encoder: "cpu", CRF: 22, Preset: "ultrafast", PixelFormat: "auto", ContainerExt: "mkv", Crop: config.CropAuto}
 	prof := cfg.TopLevelProfile()
 	streams, _ := prober.Streams(context.Background(), src)
 	job, err := deriveEncodePlan(planInputs{
@@ -317,7 +317,7 @@ func TestCrop_TheChainRunsDeinterlaceThenCropThenScale(t *testing.T) {
 	}
 	ack := true
 	cfg := config.Config{Encoder: "cpu", CRF: 22, Preset: "ultrafast", PixelFormat: "auto", ContainerExt: "mkv",
-		Crop: crop.Auto, Deinterlace: "yadif", MaxHeight: 240, DownscaleAck: &ack}
+		Crop: config.CropAuto, Deinterlace: "yadif", MaxHeight: 240, DownscaleAck: &ack}
 	prof := cfg.TopLevelProfile()
 	streams, _ := prober.Streams(context.Background(), src)
 	agreed := crop.Consensus{Edges: crop.Edges{Top: 60, Bottom: 60}, Samples: 10, Valid: 10}
@@ -380,7 +380,7 @@ func TestCrop_TheGateHoldsTheOutputToTheDeclaredSize(t *testing.T) {
 	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-c:v", "libx265", "-preset", "ultrafast",
 		"-x265-params", "log-level=error", "--", out)
 	prober := probe.New(ffmpeg, ffprobe)
-	cfg := config.Config{Encoder: "cpu", CRF: 22, Preset: "ultrafast", PixelFormat: "auto", ContainerExt: "mkv", Crop: crop.Auto}
+	cfg := config.Config{Encoder: "cpu", CRF: 22, Preset: "ultrafast", PixelFormat: "auto", ContainerExt: "mkv", Crop: config.CropAuto}
 	prof := cfg.TopLevelProfile()
 	props := prober.VideoProps(context.Background(), src)
 	streams, _ := prober.Streams(context.Background(), src)

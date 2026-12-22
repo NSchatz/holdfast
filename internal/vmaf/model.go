@@ -60,7 +60,7 @@ var ErrModelUnresolved = fmt.Errorf("libvmaf model does not resolve in this ffmp
 // ffmpeg build, and returns a loud, self-explaining error naming the configured
 // value when one does not.
 //
-// It is deliberately shaped like encoder.RequireAvailable, and for the same reason:
+// It is deliberately shaped like hwprobe.RequireAvailable, and for the same reason:
 // the existence of a capability is not the same claim as the capability working.
 // Available() only greps the filter list, which says the build has libvmaf and says
 // nothing about whether the build ships the model that libvmaf was asked for - the

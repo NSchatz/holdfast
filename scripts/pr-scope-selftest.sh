@@ -42,6 +42,18 @@ want "a change to internal/engine runs its fast tests" "$out" "^engine_fast=true
 out="$(plan internal/event/event.go)"
 want "a package that imports it is tested"       "$out" "^pkgs=.*$m/internal/server( |$)"
 
+# internal/config declares the values of its own keys and internal/encoder is a registry, so what
+# only reads a configuration has nothing of these four to break. An import of one of them from
+# internal/config, internal/encoder or their tests brings all of it back.
+for f in crop/crop playability/playability vmaf/vmaf probe/probe; do
+  out="$(plan "internal/$f.go")"
+  want "a change to internal/${f%/*} tests it"   "$out" "^pkgs=.*$m/internal/${f%/*}( |$)"
+  want "and the binary"                          "$out" "^pkgs=.*$m/cmd/holdfast( |$)"
+  want "and runs the engine's fast tests"        "$out" "^engine_fast=true$"
+  deny "but not internal/config"                 "$out" "^pkgs=.*$m/internal/config( |$)"
+  deny "or internal/server"                      "$out" "^pkgs=.*$m/internal/server( |$)"
+done
+
 out="$(plan .gremlins.yaml)"
 want "a change to the fast tests' list runs them" "$out" "^engine_fast=true$"
 

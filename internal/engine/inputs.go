@@ -181,7 +181,9 @@ func DecisionInputsFor(cfg config.Config) store.DecisionInputs {
 }
 
 // DecisionInputsPerPath is how the ledger survey behind the startup report and `validate`
-// asks the read-set question: once per row, about that row's own path. The read it replaces
+// asks the read-set question: once per row, about that row's own path. The feed's hold-out
+// asks through it too (feedHoldOut), so what the survey counts as still matching is what the
+// feed declines to spend a worker on. The read it replaces
 // compared the whole ledger against one value with no path in hand, so no encode profile
 // could move either side and a row decided under one was counted as still matching for ever.
 //
@@ -191,7 +193,7 @@ func DecisionInputsFor(cfg config.Config) store.DecisionInputs {
 // because Config.validateProfiles refuses an empty or duplicated one; a Config that has never
 // been through Validate (which the engine's own tests assemble freely) can therefore collapse
 // two same-named profiles into one cached resolution. The closure is stateful and is called
-// row by row from the survey's one goroutine.
+// row by row from the one goroutine of the survey, or of the enumeration.
 //
 // # A root that bands its files
 //

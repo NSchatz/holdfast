@@ -1,10 +1,12 @@
 package encoder
 
 import (
-	"context"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
+
+	"github.com/NSchatz/holdfast/internal/version"
 )
 
 // tools fails loud (never skips) if ffmpeg is missing - a skip here would be a
@@ -105,67 +107,6 @@ func TestLookup_Unknown(t *testing.T) {
 	}
 }
 
-// TestAvailable_CPURealEncoderIsTrue proves Available says yes for a real,
-// always-encodable CPU spec (libx265). REDS if the temp-file-and-ffprobe check is
-// broken in a way that false-negatives a working encoder.
-func TestAvailable_CPURealEncoderIsTrue(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	spec, ok := Lookup("cpu")
-	if !ok {
-		t.Fatal("Lookup(cpu) failed")
-	}
-	if c := Available(context.Background(), ffmpeg, ffprobe, spec, standIn(ffmpeg)); !c.EightBit || !c.TenBit {
-		t.Errorf("Available(cpu/libx265) = %+v, want usable at 8 and 10 bits - libx265 always works", c)
-	}
-}
-
-// TestAvailable_SVTAV1RealEncoderIsTrue proves Available says yes for the other
-// fully-testable-in-this-container encoder, SVT-AV1 (CPU-only, no device needed).
-func TestAvailable_SVTAV1RealEncoderIsTrue(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	spec, ok := Lookup("svtav1")
-	if !ok {
-		t.Fatal("Lookup(svtav1) failed")
-	}
-	if c := Available(context.Background(), ffmpeg, ffprobe, spec, standIn(ffmpeg)); !c.EightBit || !c.TenBit {
-		t.Errorf("Available(svtav1/libsvtav1) = %+v, want usable at 8 and 10 bits - libsvtav1 runs on CPU", c)
-	}
-}
-
-// TestAvailable_BogusCodecIsFalse proves Available says no for a codec name
-// ffmpeg has never heard of - the base case a naive exit-code check would also
-// catch, kept here as the negative control for the two real-encoder positives
-// above.
-func TestAvailable_BogusCodecIsFalse(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	spec := Spec{Key: "bogus", FFmpegCodec: "definitely_not_a_codec", TargetCodec: "hevc"}
-	if c := Available(context.Background(), ffmpeg, ffprobe, spec, standIn(ffmpeg)); c.Usable() {
-		t.Errorf("Available(bogus codec) = %+v, want unusable", c)
-	}
-}
-
-// TestRequireAvailable_UnknownKeyErrors proves an unknown encoder key fails loud
-// with a clear error rather than silently doing nothing.
-func TestRequireAvailable_UnknownKeyErrors(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	if _, _, err := RequireAvailable(context.Background(), ffmpeg, ffprobe, "not_a_real_encoder", standIn(ffmpeg)); err == nil {
-		t.Error("RequireAvailable(unknown key) = nil error, want an error")
-	}
-}
-
-// TestRequireAvailable_CPUSucceeds proves the happy path: a known, working
-// encoder resolves cleanly with no error.
-func TestRequireAvailable_CPUSucceeds(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	spec, _, err := RequireAvailable(context.Background(), ffmpeg, ffprobe, "cpu", standIn(ffmpeg))
-	if err != nil {
-		t.Fatalf("RequireAvailable(cpu): %v", err)
-	}
-	if spec.TargetCodec != "hevc" {
-		t.Errorf("spec.TargetCodec = %q, want hevc", spec.TargetCodec)
-	}
-}
-
 // TestBetterFamily_RanksH264BelowHEVCBelowAV1: a source in a family ranked above the target is
 // better (H.264 < HEVC < AV1, h265 read as hevc); an equal family, a worse one, and a codec
 // this build does not write are not - so a codec with no rank is decided as it always was.
@@ -235,5 +176,90 @@ func TestRegistry_T27Encoders(t *testing.T) {
 		if spec.Hardware != (spec.API != "") {
 			t.Errorf("%s: Hardware %v with API %q", key, spec.Hardware, spec.API)
 		}
+	}
+}
+
+// `auto` is a value, not a registry key: Valid accepts it, Lookup does not resolve it, its
+// target codec is HEVC, and every encoder it may choose - and the software encoder it falls
+// back to - writes HEVC, so a file's target codec does not depend on the host's hardware.
+func TestAuto_IsAValueEveryChoiceOfWhichWritesHEVC(t *testing.T) {
+	if !Valid(Auto) || !Valid("cpu") || !Valid("hevc_vaapi") || Valid("automatic") || Valid("") {
+		t.Error("Valid disagrees with the registry plus auto")
+	}
+	if _, ok := Lookup(Auto); ok {
+		t.Error("Lookup resolves auto, which is not an encoder a job can run")
+	}
+	if codec, ok := TargetCodecOf(Auto); !ok || codec != "hevc" || AutoTargetCodec != "hevc" {
+		t.Errorf("TargetCodecOf(auto) = %q, %v", codec, ok)
+	}
+	if codec, ok := TargetCodecOf("av1_nvenc"); !ok || codec != "av1" {
+		t.Errorf("TargetCodecOf(av1_nvenc) = %q, %v", codec, ok)
+	}
+	if _, ok := TargetCodecOf("bogus"); ok {
+		t.Error("TargetCodecOf(bogus) is ok")
+	}
+	if strings.Join(AutoOrder, " ") != "nvenc qsv vaapi amf" {
+		t.Errorf("AutoOrder = %v", AutoOrder)
+	}
+	for _, key := range AutoOrder {
+		spec, ok := Lookup(key)
+		if !ok || !spec.Hardware || spec.TargetCodec != AutoTargetCodec {
+			t.Errorf("auto may choose %s (%+v), which is not a hardware HEVC encoder", key, spec)
+		}
+		if fb := SoftwareFallback(spec); fb.Key != "cpu" {
+			t.Errorf("SoftwareFallback(%s) = %s, want cpu", key, fb.Key)
+		}
+	}
+	av1, _ := Lookup("av1_nvenc")
+	if fb := SoftwareFallback(av1); fb.Key != "svtav1" {
+		t.Errorf("SoftwareFallback(av1_nvenc) = %s, want svtav1", fb.Key)
+	}
+	for _, key := range []string{"cpu", "svtav1"} {
+		spec, _ := Lookup(key)
+		if fb := SoftwareFallback(spec); fb.Key != key {
+			t.Errorf("SoftwareFallback(%s) = %s, want itself", key, fb.Key)
+		}
+	}
+	all := KnownWithAuto()
+	if all[len(all)-1] != Auto || len(all) != len(Known())+1 {
+		t.Errorf("KnownWithAuto = %v", all)
+	}
+}
+
+// The registry's half of P3 (internal/encoder/hwprobe grades the probe's half): in the image
+// only the AMF encoders are refused, each naming its VAAPI sibling, and outside it none is.
+func TestRefusedInImage_OnlyTheAMFEncodersAndOnlyInTheImage(t *testing.T) {
+	orig := version.Packaging
+	t.Cleanup(func() { version.Packaging = orig })
+
+	version.Packaging = version.PackagingImage
+	// Only the AMF encoders: every other encoder is probed in the image as anywhere else, and
+	// each AMF encoder's refusal names the VAAPI encoder of its own codec.
+	for _, key := range Known() {
+		spec, _ := Lookup(key)
+		if spec.API != APIAMF && RefusedInImage(spec) != "" {
+			t.Errorf("%s is refused in the image", key)
+		}
+	}
+	for key, sibling := range map[string]string{"h264_amf": "h264_vaapi", "av1_amf": "av1_vaapi"} {
+		spec, _ := Lookup(key)
+		why := RefusedInImage(spec)
+		if !strings.Contains(why, `encoder "`+key+`"`) || !strings.Contains(why, `"encoder: `+sibling+`"`) ||
+			!strings.Contains(why, "AMDGPU PRO EULA") {
+			t.Errorf("RefusedInImage(%s) in the image = %q, want its key, the EULA and %s", key, why, sibling)
+		}
+	}
+	// amf is still a key: it resolves to itself (hevc_amf), never to vaapi.
+	if spec, ok := Lookup("amf"); !ok || spec.Key != "amf" || spec.FFmpegCodec != "hevc_amf" {
+		t.Errorf("Lookup(amf) = %+v, %v", spec, ok)
+	}
+	if spec, _ := Lookup("hevc_amf"); spec.Key != "amf" {
+		t.Errorf("Lookup(hevc_amf) = %+v", spec)
+	}
+
+	version.Packaging = ""
+	amf, _ := Lookup("amf")
+	if RefusedInImage(amf) != "" {
+		t.Error("amf refused outside the image")
 	}
 }

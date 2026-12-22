@@ -3,8 +3,6 @@ package config
 import (
 	"fmt"
 	"strconv"
-
-	"github.com/NSchatz/holdfast/internal/playability"
 )
 
 // The playability gate's two keys (docs/design/swap.md#playability), each the one place it is
@@ -20,12 +18,16 @@ const (
 	playabilitySegmentsKey   = "playability_segments"
 )
 
+// DefaultPlayabilityColdStarts is how many keyframes spread across an output are each decoded
+// from a cold start where nothing says otherwise.
+const DefaultPlayabilityColdStarts = 16
+
 // PlayabilityColdStartCount is how many keyframes spread across an output under this root are
 // each decoded from a cold start: the root's playability_cold_starts, or
-// playability.DefaultColdStarts where it is unset. 0 is off.
+// DefaultPlayabilityColdStarts where it is unset. 0 is off.
 func (p Profile) PlayabilityColdStartCount() int {
 	if p.PlayabilityColdStarts == nil {
-		return playability.DefaultColdStarts
+		return DefaultPlayabilityColdStarts
 	}
 	return *p.PlayabilityColdStarts
 }
@@ -47,7 +49,7 @@ func (p Profile) playabilityValues() []string {
 func playabilityDigestSilent(knob, value string) (silent, ok bool) {
 	switch knob {
 	case playabilityColdStartsKey:
-		return value == strconv.Itoa(playability.DefaultColdStarts), true
+		return value == strconv.Itoa(DefaultPlayabilityColdStarts), true
 	case playabilitySegmentsKey:
 		return value == "true", true
 	}

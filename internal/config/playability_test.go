@@ -3,14 +3,12 @@ package config
 import (
 	"strings"
 	"testing"
-
-	"github.com/NSchatz/holdfast/internal/playability"
 )
 
 // The shipped sample is the one the documentation and config.example.yaml state.
 func TestPlayability_TheShippedSampleIs16(t *testing.T) {
-	if playability.DefaultColdStarts != 16 {
-		t.Errorf("playability.DefaultColdStarts = %d; the documents say 16", playability.DefaultColdStarts)
+	if DefaultPlayabilityColdStarts != 16 {
+		t.Errorf("DefaultPlayabilityColdStarts = %d; the documents say 16", DefaultPlayabilityColdStarts)
 	}
 }
 
@@ -46,7 +44,7 @@ func TestPlayability_TheDefaultIsOnAndDigestsAsBefore(t *testing.T) {
 	// A Profile assembled in Go is the default too: the gate runs, and the digest is the one
 	// the build before the keys computed for the same literal.
 	p := Profile{Encoder: "cpu", CRF: 22, Preset: "slow", PixelFormat: "auto", ContainerExt: "mkv"}
-	if p.PlayabilityColdStartCount() != playability.DefaultColdStarts || !p.PlayabilitySegmentsOn() {
+	if p.PlayabilityColdStartCount() != DefaultPlayabilityColdStarts || !p.PlayabilitySegmentsOn() {
 		t.Errorf("an unset profile: %d cold starts, segments %v", p.PlayabilityColdStartCount(), p.PlayabilitySegmentsOn())
 	}
 	if got := p.Digest(); got != digestBeforeHWFallback {
