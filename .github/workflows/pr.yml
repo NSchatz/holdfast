@@ -63,8 +63,8 @@ jobs:
           set -euo pipefail
           ./scripts/pr-scope.sh "origin/${BASE_REF}" | tee -a "$GITHUB_OUTPUT"
 
-  # Everything but `go test`: the whole-tree scans, gofmt, the UI, vet, staticcheck, and each
-  # check or selftest whose inputs changed.
+  # Everything but `go test` and the slowest selftests (the two jobs below): the whole-tree
+  # scans, gofmt, the UI, vet, staticcheck, and each other check or selftest whose inputs changed.
   changed:
     needs: plan
     runs-on: ubuntu-latest
@@ -117,7 +117,7 @@ jobs:
           go run "honnef.co/go/tools/cmd/staticcheck@$(sed -n 's/^STATICCHECK_VERSION *?= *//p' Makefile)" $PKGS
 
       - name: install ffmpeg (the pin the image ships; libx265 + libvmaf)
-        if: needs.plan.outputs.happy_path_selftest == 'true' || needs.plan.outputs.mutation_selftest == 'true'
+        if: needs.plan.outputs.happy_path_selftest == 'true'
         run: |
           set -euo pipefail
           sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
@@ -149,14 +149,8 @@ jobs:
           done
 
       # Each selftest runs when its own inputs changed (scripts/pr-scope.sh names them).
-      - { name: check-pins-selftest,           if: needs.plan.outputs.check_pins_selftest == 'true',      run: make check-pins-selftest }
-      - { name: install-ffmpeg-selftest,       if: needs.plan.outputs.install_ffmpeg_selftest == 'true',  run: make install-ffmpeg-selftest }
-      - { name: install-dynhdr-tools-selftest, if: needs.plan.outputs.install_dynhdr_selftest == 'true',  run: make install-dynhdr-tools-selftest }
-      - { name: secret-scan-selftest,          if: needs.plan.outputs.secret_scan_selftest == 'true',     run: make secret-scan-selftest }
-      - { name: identity-scan-selftest,        if: needs.plan.outputs.identity_scan_selftest == 'true',   run: make identity-scan-selftest }
       - { name: api-schema-diff-selftest,      if: needs.plan.outputs.api_schema_diff_selftest == 'true', run: make api-schema-diff-selftest }
       - { name: mutation-shape,                if: needs.plan.outputs.mutation_shape == 'true',           run: make mutation-shape }
-      - { name: mutation-selftest,             if: needs.plan.outputs.mutation_selftest == 'true',        run: make mutation-selftest }
       - { name: happy-path-log-selftest,       if: needs.plan.outputs.happy_path_selftest == 'true',      run: make happy-path-log-selftest }
       - { name: govulncheck-selftest,          if: needs.plan.outputs.govulncheck_selftest == 'true',     run: make govulncheck-selftest }
       - { name: pr-scope-selftest,             if: needs.plan.outputs.pr_scope_selftest == 'true',        run: ./scripts/pr-scope-selftest.sh }
@@ -167,6 +161,62 @@ jobs:
       - { name: release-tag-selftest,                                                                      run: ./scripts/release-tag-selftest.sh }
       # Hermetic (the dealing's --plan mode on fixtures, no go test) and a second long: every PR.
       - { name: pr-shard-selftest,                                                                         run: ./scripts/pr-shard-selftest.sh }
+
+  # The slowest selftests, out of `changed` so a PR that runs everything (a Makefile or workflow
+  # change) waits for the longest job and not for their sum. Neither job starts on a PR that
+  # touches none of its inputs. A selftest added to `script-selftests` joins the job's `if` too,
+  # or it is skipped with the job.
+  script-selftests:
+    needs: plan
+    if: >-
+      needs.plan.outputs.check_pins_selftest == 'true' ||
+      needs.plan.outputs.install_ffmpeg_selftest == 'true' ||
+      needs.plan.outputs.install_dynhdr_selftest == 'true' ||
+      needs.plan.outputs.secret_scan_selftest == 'true' ||
+      needs.plan.outputs.identity_scan_selftest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
+
+      - { name: check-pins-selftest,           if: needs.plan.outputs.check_pins_selftest == 'true',      run: make check-pins-selftest }
+      - { name: install-ffmpeg-selftest,       if: needs.plan.outputs.install_ffmpeg_selftest == 'true',  run: make install-ffmpeg-selftest }
+      - { name: install-dynhdr-tools-selftest, if: needs.plan.outputs.install_dynhdr_selftest == 'true',  run: make install-dynhdr-tools-selftest }
+      - { name: secret-scan-selftest,          if: needs.plan.outputs.secret_scan_selftest == 'true',     run: make secret-scan-selftest }
+      - { name: identity-scan-selftest,        if: needs.plan.outputs.identity_scan_selftest == 'true',   run: make identity-scan-selftest }
+
+  mutation-selftest:
+    needs: plan
+    if: needs.plan.outputs.mutation_selftest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
+
+      - name: install ffmpeg and the dynamic-HDR tools (the pins the image ships)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
+          sudo chown "$USER" /opt/ffmpeg /opt/dynhdr-tools
+          ./scripts/install-ffmpeg.sh /opt/ffmpeg
+          ./scripts/install-dynhdr-tools.sh /opt/dynhdr-tools
+          echo "/opt/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
+
+      - name: mutation-selftest
+        run: make mutation-selftest
 
   # `go test` of the changed packages and their dependents, in parallel shards
   # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too.
@@ -271,7 +321,7 @@ jobs:
 
   # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
   elapsed:
-    needs: [plan, changed, test, package]
+    needs: [plan, changed, script-selftests, mutation-selftest, test, package]
     if: always()
     runs-on: ubuntu-latest
     permissions:
