@@ -293,7 +293,7 @@ appeared in between is enumerated by the next scan, not that one: every later
 scan in a `serve` process lists for itself, so the wait is until the next scan
 rather than until the next restart.
 
-Four consequences worth knowing:
+Five consequences worth knowing:
 
 - On a cold cache over a slow network mount, startup can take a while. That is
   the traversal, not the encoder.
@@ -302,6 +302,10 @@ Four consequences worth knowing:
   again, and a bind loop or a symlink cycle terminates instead of running for
   ever. The same bound applies to the scan that follows: a source is enumerated
   only from a directory that this run's startup walk traversed successfully.
+- A folder with several names is covered under one, and a submission may use another. A path you
+  withheld, an original you restored and a failure that is parked hold the file under **every name
+  the walk met**. A name that is gone, such as a removed link, no longer counts, and neither does the
+  same file name in another case on storage that ignores case.
 - Each file costs one look at its directory before its job starts, and one before its
   swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the

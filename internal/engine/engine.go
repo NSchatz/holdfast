@@ -1848,13 +1848,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the file is left for the next scan. That is the same shape as the claim error below
 	// and the opposite trade from the record-based hold-backs, deliberately - those fall
 	// back on a name and on Claim, and this one has nothing behind it.
-	withheld, err := e.Store.PathIsExcluded(ctx, f)
+	//
+	// It is asked of every name the file is known to have (othernames.go).
+	otherNames := storage.otherNames(f)
+	withheldAs, err := e.withheldAs(ctx, f, otherNames)
 	if err != nil {
 		e.Log.Warn("cannot read the withheld paths (skipping this pass, will retry)", "file", f, "err", err)
 		return nil
 	}
-	if withheld {
-		e.Log.Info("skip (an operator withheld this path from the pipeline)", "file", f)
+	if withheldAs != "" {
+		e.Log.Info("skip (an operator withheld this path from the pipeline)", "file", f, "withheld_as", withheldAs)
 		// The row carries what the rule resolution's snapshot read about the source where
 		// this root's configuration took one, and nothing where it took none: no probe is
 		// spent on a file a person withheld.
@@ -1987,6 +1990,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// It is taken through takeClaim, which counts the job live from here until it returns, so
 	// a pass starting meanwhile - another pool's, or another engine's on this ledger - does
 	// not reset this row and hand the source to a second claimant (S0163).
+	//
+	// A row under another name of this file refuses it as one under this name does. It is not
+	// copied: it stays the one row to requeue.
+	if name, err := e.refusedAs(ctx, otherNames, key, e.inputsFor(prof, ts)); err != nil {
+		e.Log.Warn("cannot read what is recorded for this file under its other names (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	} else if name != "" {
+		e.Log.Debug("skip (this file is already decided or in progress under another name of its folder)", "file", f, "recorded_as", name)
+		return nil
+	}
 	claimed, leaveClaim, err := e.takeClaim(func(st store.Store) (bool, error) {
 		return st.Claim(ctx, f, key, worker, e.Cfg.MaxFailures, e.inputsFor(prof, ts), mutableGuardSkips...)
 	})

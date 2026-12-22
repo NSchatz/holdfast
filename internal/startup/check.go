@@ -367,6 +367,7 @@ func newCheckRun(c Check) *checkRun {
 		regionMedia: map[Region]bool{},
 		regionKids:  map[Region][]Region{},
 		declined:    map[string]bool{},
+		names:       map[string][]string{},
 	}
 	for _, root := range c.Roots {
 		r.roots = append(r.roots, cleanPath(root))
@@ -395,6 +396,7 @@ type checkRun struct {
 	regionMedia map[Region]bool        // this region's own directory holds a media file
 	regionKids  map[Region][]Region    // regions of the subdirectories of a region
 	declined    map[string]bool        // configured roots the region rule declined
+	names       map[string][]string    // a folder met under several paths -> all of them, under each
 }
 
 func (r *checkRun) run() {

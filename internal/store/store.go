@@ -921,6 +921,12 @@ type Store interface {
 	// counts what it changed rather than what it asked for.
 	Reopen(ctx context.Context, path, fingerprint string, clearFailures bool) (bool, error)
 
+	// RefusesClaim reports whether Claim, with the same arguments, would refuse because of the row
+	// at path+fingerprint. It is a read. It is for a file that has a row under another name of
+	// its folder: that row holds the file as if it were claimed under that name.
+	RefusesClaim(ctx context.Context, path, fingerprint string, maxFailures int,
+		current DecisionInputs, supersede ...string) (bool, error)
+
 	// TerminalHolds reports which fingerprints recorded AT THIS PATH would turn a Claim
 	// away because their row is terminal and its recorded decision inputs still match what
 	// current resolves for the path. It is the read-only half of the question Claim answers, taken with the

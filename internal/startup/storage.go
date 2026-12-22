@@ -17,6 +17,8 @@ type Storage struct {
 	// linked is every link the walk covered a directory through, by where it led: a folder
 	// covered only under a link's name is found by its own name through it.
 	linked map[string]string
+	// names is every folder the walk met under more than one path, with all of them (names.go).
+	names map[string][]string
 	// entered is every region the walk met: covered, unlistable or pruned.
 	entered map[Region]regionEntry
 	// check is the configuration the start was decided over, and declarations its
@@ -39,7 +41,7 @@ func (s *Storage) Accepted() []Record { return slices.Clone(s.accepted) }
 // storage snapshots what this check established. The maps are handed over, not copied:
 // it is the last thing the check does, and nothing writes them afterwards.
 func (r *checkRun) storage(declarations []string) *Storage {
-	s := &Storage{covered: r.covered, linked: r.linked, entered: r.entered, check: r.c, declarations: declarations, mounts: map[string]bool{}}
+	s := &Storage{covered: r.covered, linked: r.linked, names: r.names, entered: r.entered, check: r.c, declarations: declarations, mounts: map[string]bool{}}
 	for _, rec := range r.res.Records {
 		if rec.Kind != KindScratchDir && !rec.Missing && !rec.Denied && (rec.Class.IsLocal() || rec.Covered) {
 			s.accepted = append(s.accepted, rec)

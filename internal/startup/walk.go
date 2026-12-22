@@ -64,6 +64,7 @@ func (r *checkRun) walkRoot(root string, info Info) {
 		return
 	}
 	r.declined[root] = true
+	r.alsoNamed(root, info.Region)
 	r.notice(NoticeRegionWalked, root, fmt.Sprintf(
 		"this configured library root exposes storage this run already walked under %s; every source under it is enumerated exactly once, from there", prev.path))
 }
@@ -262,6 +263,7 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 		r.considerDirectory(child, ci, info)
 		if _, covered := r.covered[child]; covered && e.IsLink {
 			r.linked[target] = child
+			r.nameTogether(child, target)
 		}
 	}
 }
@@ -270,6 +272,8 @@ func (r *checkRun) descend(dir string, info Info, isRoot bool) {
 func (r *checkRun) considerDirectory(child string, ci, parent Info) {
 	if r.meet(child, ci, parent) {
 		r.descend(child, ci, false)
+	} else {
+		r.alsoNamed(child, ci.Region)
 	}
 }
 

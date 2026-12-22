@@ -548,6 +548,36 @@ func (s *SQLite) Reopen(ctx context.Context, path, fingerprint string, clearFail
 	return n > 0, nil
 }
 
+// RefusesClaim is documented on the Store interface. Its cases are Claim's, and
+// TestRefusesClaim_AgreesWithClaim holds the two together.
+func (s *SQLite) RefusesClaim(ctx context.Context, path, fingerprint string, maxFailures int,
+	current DecisionInputs, supersede ...string) (bool, error) {
+	var status string
+	var failCount int
+	var reason, inputs sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT status, fail_count, reason, decision_inputs FROM jobs WHERE path = ? AND fingerprint = ?`,
+		path, fingerprint).Scan(&status, &failCount, &reason, &inputs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: refuses claim: %w", err)
+	}
+	switch st := Status(status); {
+	case st == Skipped && supersededBy(reason.String, supersede):
+		return false, nil
+	case st == Done || st == Skipped:
+		return !reopens(st, reason.String, ParseDecisionInputs(inputs.String), current), nil
+	case st == Failed:
+		return failCount >= maxFailures, nil
+	case st == Pending || st == WouldTranscode:
+		return false, nil
+	default: // parked, applied, held by a worker, or a status this build does not know
+		return true, nil
+	}
+}
+
 // TerminalHolds is documented on the Store interface.
 //
 // It answers with the SAME two predicates Claim decides by - supersededBy and reopens - and

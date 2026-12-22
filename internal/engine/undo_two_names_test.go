@@ -224,3 +224,112 @@ func TestUndoTwoNames_ACopysRecordIsNotThisLinks(t *testing.T) {
 		})
 	}
 }
+
+// eachName runs a case with the verdict written under one name of the folder and the film offered
+// under the other, both ways round.
+func eachName(t *testing.T, run func(t *testing.T, r *undoRig, written, offered string)) {
+	t.Helper()
+	for _, name := range []string{"written under the link", "written under the real folder"} {
+		t.Run(name, func(t *testing.T) {
+			r, linked, real := twoNames(t)
+			r.restart(t, nil)
+			if name == "written under the link" {
+				run(t, r, linked, real)
+			} else {
+				run(t, r, real, linked)
+			}
+		})
+	}
+}
+
+func TestTwoNames_AWithheldFilmIsWithheldUnderBoth(t *testing.T) {
+	eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+		if _, err := r.ts.ExcludePath(context.Background(), written); err != nil {
+			t.Fatal(err)
+		}
+		r.process(t, offered)
+		if encoded(r.rec, offered) {
+			t.Error("a film an operator withheld was encoded under its other name")
+		}
+		if row, ok := ledgerRowFor(t, r.ts, offered); !ok || row.Outcome.Reason != SkipOperatorExcluded {
+			t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipOperatorExcluded)
+		}
+		if !strings.Contains(r.logs.String(), `"withheld_as":"`+written+`"`) {
+			t.Errorf("the log does not say which name was withheld:\n%s", r.logs)
+		}
+		if _, err := r.ts.UnexcludePath(context.Background(), written); err != nil {
+			t.Fatal(err)
+		}
+		r.process(t, offered)
+		if codecOf(t, r.ffprobe, offered) != "hevc" {
+			t.Error("the film stayed out once it was no longer withheld")
+		}
+	})
+}
+
+func TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther(t *testing.T) {
+	eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+		h := r.swap(t, written)
+		if _, err := r.eng.Restore(context.Background(), written); err != nil {
+			t.Fatal(err)
+		}
+		r.process(t, offered)
+		if encoded(r.rec, offered) || sha256f(t, offered) != h.sum {
+			t.Error("an original an operator put back was encoded again under its other name")
+		}
+	})
+}
+
+func TestTwoNames_AParkedFailureIsParkedUnderBoth(t *testing.T) {
+	eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+		tries := 0
+		r.eng.Enc = EncoderFunc(func(context.Context, string, string, *probe.VideoProps) error {
+			tries++
+			return errors.New("this film cannot be encoded")
+		})
+		for range r.eng.Cfg.MaxFailures + 1 {
+			r.process(t, written)
+		}
+		want := tries
+		if row, ok := ledgerRowFor(t, r.ts, written); !ok || row.Status != store.Failed || want == 0 {
+			t.Fatalf("the fixture's film is %s (found %v) after %d tries, want it parked", row.Status, ok, want)
+		}
+		r.process(t, offered)
+		if tries != want {
+			t.Error("a parked film was tried again under its other name")
+		}
+	})
+}
+
+// A ledger that cannot answer for the other name leaves the film alone, and a file that is no
+// longer the same one under both names is not held by the other's row.
+func TestTwoNames_WhereTheOtherNameSaysNothing(t *testing.T) {
+	r, linked, real := twoNames(t)
+	r.restart(t, nil)
+	r.eng.Store = unansweringStore{r.ts}
+	r.process(t, real)
+	if encoded(r.rec, real) {
+		t.Error("a film was encoded though the ledger could not say what is recorded for it")
+	}
+	r.eng.Store = r.ts
+
+	if _, err := r.ts.ExcludePath(context.Background(), linked); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(r.root, "elsewhere", "film.mkv")
+	r.rec.source(t, elsewhere)
+	if err := errors.Join(os.Remove(filepath.Dir(linked)), os.Symlink(filepath.Dir(elsewhere), filepath.Dir(linked))); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, real)
+	if codecOf(t, r.ffprobe, real) != "hevc" {
+		t.Error("a film was held back by a name that leads to another film now")
+	}
+}
+
+// unansweringStore cannot say what a row under another name would do.
+type unansweringStore struct{ store.Store }
+
+func (unansweringStore) RefusesClaim(context.Context, string, string, int, store.DecisionInputs, ...string) (bool, error) {
+	return false, errors.New("disk I/O error")
+}

@@ -27,7 +27,9 @@ re-opened - the file is handed to a worker and costs what it always did:
   every pre-claim question about the file: whether there is a file at the other end of the
   path at all, the source's size, the fingerprint its row is keyed by, and the hard-link
   count.
-- **one store READ**, of the withheld paths (`PathIsExcluded`).
+- **one store READ**, of the withheld paths (`PathIsExcluded`). A file in a folder the startup walk
+  met under several names, through a link or a bind mount, costs that read and one of its row for
+  each other name too.
 - **one store CLAIM**, which for a file whose row is terminal and whose recorded decision
   inputs still match is a `BEGIN` / `SELECT` / `ROLLBACK` that writes nothing.
 - **no store WRITE at all.** A file that needs nothing done issues no write statement.
