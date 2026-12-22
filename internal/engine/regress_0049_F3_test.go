@@ -22,45 +22,63 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 )
 
+// The link alone is what an interrupted swap leaves, since a record is written only after the
+// rename: that file is processed. With a live record as well, which no run is known to leave, a
+// swap would write no new record and strand that one, so the file waits for it (undo_live.go) and
+// is processed once its window has closed. Neither is ever `hardlinked`.
 func TestRegress0049F3_OurOwnRetainedLinkTripsTheHardlinkGuardOnceTheWindowIsOff(t *testing.T) {
-	ffmpeg, ffprobe := tools(t)
-	d := t.TempDir()
-	src := filepath.Join(d, "movie.mkv")
-	mkH264(t, ffmpeg, src, "8M")
+	for name, recorded := range map[string]bool{"the link alone": false, "the link and a live record": true} {
+		t.Run(name, func(t *testing.T) {
+			ffmpeg, ffprobe := tools(t)
+			d := t.TempDir()
+			src := filepath.Join(d, "movie.mkv")
+			mkH264(t, ffmpeg, src, "8M")
 
-	// The state an interrupted run leaves: the source present, plus this tool's own
-	// second link in the retention area. Recorded in the ledger, which is the more
-	// favourable of the two shapes the AC6 grader drives.
-	eng, ts := undoEngine(t, ffmpeg, ffprobe, d, 24, nil)
-	u := eng.undo()
-	retained, err := u.retain(context.Background(), src, probe.Fingerprint(src))
-	if err != nil {
-		t.Fatalf("retain: %v", err)
-	}
-	if err := u.record(context.Background(), src, src, retained, probe.FileSize(src)); err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	if n := nlinkOf(t, src); n != 2 {
-		t.Fatalf("the fixture has %d links, want 2", n)
-	}
+			eng, ts := undoEngine(t, ffmpeg, ffprobe, d, 24, nil)
+			u := eng.undo()
+			retained, err := u.retain(context.Background(), src, probe.Fingerprint(src))
+			if err != nil {
+				t.Fatalf("retain: %v", err)
+			}
+			if recorded {
+				if err := u.record(context.Background(), src, src, retained, probe.FileSize(src)); err != nil {
+					t.Fatalf("record: %v", err)
+				}
+			}
+			if n := nlinkOf(t, src); n != 2 {
+				t.Fatalf("the fixture has %d links, want 2", n)
+			}
 
-	// The operator turns the window off. The link this tool took is still there.
-	eng.Cfg.UndoWindowHours = 0
+			// The operator turns the window off. The link this tool took is still there.
+			eng.Cfg.UndoWindowHours = 0
+			pass := func() {
+				t.Helper()
+				if err := eng.RunOneshot(context.Background()); err != nil {
+					t.Fatalf("RunOneshot: %v", err)
+				}
+				for _, row := range skippedRows(t, ts) {
+					if row.Outcome.Reason == SkipHardlinked {
+						t.Errorf("AC6: a hardlinked skip was recorded for %s, whose only extra link this tool holds", row.Path)
+					}
+				}
+			}
 
-	if err := eng.RunOneshot(context.Background()); err != nil {
-		t.Fatalf("RunOneshot: %v", err)
-	}
-
-	if got := codecOf(t, ffprobe, src); got != "hevc" {
-		t.Errorf("AC6: the file was not processed (codec %q) - this tool's own retained link was read as a foreign one", got)
-	}
-	for _, row := range skippedRows(t, ts) {
-		if row.Outcome.Reason == SkipHardlinked {
-			t.Errorf("AC6: a hardlinked skip was recorded for %s, whose only extra link this tool holds", row.Path)
-		}
+			pass()
+			if recorded {
+				if got := codecOf(t, ffprobe, src); got != "h264" {
+					t.Fatalf("the file was swapped (codec %q) while a live undo record named it", got)
+				}
+				eng.undoNow = func() time.Time { return time.Now().Add(25 * time.Hour) }
+				pass()
+			}
+			if got := codecOf(t, ffprobe, src); got != "hevc" {
+				t.Errorf("AC6: the file was not processed (codec %q) - this tool's own retained link was read as a foreign one", got)
+			}
+		})
 	}
 }
