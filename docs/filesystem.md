@@ -347,6 +347,9 @@ Every ledger row and every undo record beneath it is kept. This is asked again a
 row or record is decided, not only at the start of the pass. The rest of the library carries on:
 only what lies beneath that root or mount waits.
 
+A [health sweep](design/health-sweep.md#storage-away) does not finish while such a root or mount is
+away. It does not follow the rule about empty folders.
+
 A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
 cleared. Neither is repeated on every pass.
 

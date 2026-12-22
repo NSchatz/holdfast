@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,6 +80,7 @@ type storageGuard struct {
 	excluded func(dir string) bool
 	declined map[string]string // what the walk did not cover, and why
 	mounted  map[string]bool   // every mount the walk met, covered or not
+	unread   map[string]bool   // what of that it could not read, rather than chose not to
 
 	mu     sync.Mutex
 	points map[string]storagePoint // by cleaned path
@@ -116,6 +118,16 @@ func (e *Engine) recordStorage(res startup.Result) {
 		for _, dir := range res.Mounts {
 			g.mounted[filepath.Clean(dir)] = true
 		}
+		g.unread = map[string]bool{}
+		for _, n := range res.Notices {
+			switch n.Kind {
+			case startup.NoticeExcluded, startup.NoticeRegionExcluded, startup.NoticeRegionWalked, startup.NoticeLinkLeavesRoots:
+			default:
+				if dir := filepath.Clean(n.Path); g.declined[dir] == storageUncovered {
+					g.unread[dir] = true
+				}
+			}
+		}
 		for _, root := range res.Unclassified {
 			g.declined[filepath.Clean(root)] = storageUnchecked
 		}
@@ -148,6 +160,24 @@ func (g *storageGuard) point(dir string) (storagePoint, bool) {
 	defer g.mu.Unlock()
 	p, ok := g.points[dir]
 	return p, ok
+}
+
+// known is every root and mount there is a point for, in order.
+func (g *storageGuard) known() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Sorted(maps.Keys(g.points))
+}
+
+// unreadAtStart reports whether dir itself is one the startup walk could not read. One it
+// declined, as a second path to a folder it read, or as excluded, is not.
+func (g *storageGuard) unreadAtStart(dir string) bool { return g.unread[dir] && !g.excluded(dir) }
+
+// unidentified reports whether check's answer is about an ordinary folder that could not be
+// looked at. Storage is known by its root and its mounts, and those were looked at first.
+func (g *storageGuard) unidentified(at, why string) bool {
+	_, point := g.point(at)
+	return !point && strings.HasPrefix(why, storageUnidentified)
 }
 
 // update changes the point at dir, making one where there is none.

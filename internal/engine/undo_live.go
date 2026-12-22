@@ -184,7 +184,8 @@ func (e *Engine) reportUnrecorded(ctx context.Context, f, retained string, err e
 }
 
 // sayNotRetained says that f, at fingerprint key, is skipped because its original could not be
-// retained. It is a warning where a link that may be the last copy of an original is left behind.
+// retained. It is a warning where a link that may be the last copy of an original is left behind, and
+// where somebody has to change who owns or may write the files.
 func (e *Engine) sayNotRetained(f, key, state string, err error) {
 	if errors.Is(err, errLinkUnproven) {
 		e.Log.Warn("skip (the original was linked, but the link or the source could not be read afterwards, so the link is kept - "+state+")",
@@ -197,5 +198,15 @@ func (e *Engine) sayNotRetained(f, key, state string, err error) {
 			"next", "unless `holdfast restore` lists it, move it back or remove it by hand; the file is taken on the next scan after that")
 		return
 	}
-	e.Log.Info("skip (the original could not be retained, so the swap could not be undone - "+state+")", "file", f, "err", err)
+	say := e.Log.Info
+	args := []any{"file", f, "err", err}
+	if refused := (*linkRefusedError)(nil); errors.As(err, &refused) {
+		if _, said := e.ownersSaid.LoadOrStore(refused.uid, true); !said {
+			say = e.Log.Warn // once for each owner, since it is the same for all their files
+			args = append(args, "owner", userName(refused.uid),
+				"next", "run holdfast as the owner of these files, or give it write access to them, or set undo_window_hours: 0; "+
+					"every other file of this owner it may not write to is skipped too")
+		}
+	}
+	say("skip (the original could not be retained, so the swap could not be undone - "+state+")", args...)
 }

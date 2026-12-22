@@ -923,7 +923,13 @@ func TestUndoTwoNames_LinksThatShowTwoFilesCostNoEncode(t *testing.T) {
 	r := newUndoRig(t, nil, "tv")
 	dir, tests := filepath.Join(r.root, "tv"), 0
 	films := []string{r.rec.source(t, filepath.Join(dir, "one.mkv")), r.rec.source(t, filepath.Join(dir, "two.mkv"))}
-	r.eng.sameLink = func(string, string) bool { tests++; return false }
+	r.eng.lookAtLink = func(p string) (os.FileInfo, error) {
+		if strings.HasSuffix(p, ".link") {
+			tests++
+			return os.Lstat(films[0]) // another file
+		}
+		return os.Lstat(p)
+	}
 	for _, f := range films {
 		r.process(t, f)
 		if row, ok := ledgerRowFor(t, r.ts, f); encoded(r.rec, f) || !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
@@ -937,7 +943,7 @@ func TestUndoTwoNames_LinksThatShowTwoFilesCostNoEncode(t *testing.T) {
 		t.Errorf("the test left something behind: %v %v", ents, err)
 	}
 	r.restart(t, windowOff)
-	r.eng.sameLink = func(string, string) bool { t.Error("asked with the window off"); return false }
+	r.eng.lookAtLink = func(p string) (os.FileInfo, error) { t.Error("asked with the window off"); return os.Lstat(p) }
 	r.process(t, films[0])
 	if codecOf(t, r.ffprobe, films[0]) != "hevc" {
 		t.Error("a file was held back with the window off")
