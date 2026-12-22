@@ -253,33 +253,46 @@ Two things holdfast does rest on a file being gone: the
 removes its row, and the [undo window](undo.md#when-the-window-closes) drops the record of a
 retained original.
 
-So holdfast records, when it starts, what storage each library root and each mount beneath one is
-on, and takes a missing file as deleted only while that storage is still there. It draws no
-conclusion about anything beneath a root or a mount that
+So holdfast keeps what the startup walk saw at each library root and each mount beneath one: the
+device, the filesystem and the directory's inode. It takes a missing file as deleted only while
+the same directory is still there, and draws no conclusion beneath a root or a mount that
 
 - is not there, or cannot be listed or identified;
-- is on other storage than at the start; or
+- is another directory than the walk saw; or
 - is empty and was not before.
 
 Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
-row or record is decided, not only at the start of the pass, so storage that goes away in between
-is covered too. The rest of the library carries on: only what lies beneath that root or mount
-waits.
+row or record is decided, not only at the start of the pass. The rest of the library carries on:
+only what lies beneath that root or mount waits.
 
 A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
 cleared. Neither is repeated on every pass.
 
-What to know about it:
+**An ordinary outage clears by itself**: storage that held files, then an empty mountpoint, then
+the same storage again. Where holdfast has seen two storages that may both have held files, it
+cannot know which of them a missing file was on, so it concludes nothing there **until it is
+restarted with the storage mounted**, and a second `warn` says so if the first storage returns.
+That is the case for
 
-- **An ordinary folder is not a mount.** Empty or delete one on storage that is present and its
-  files are gone, as they always were.
+- a root or mount that was **empty when holdfast started**, once other storage has been there;
+- a mount that **appeared over a folder** after the start;
+- **another library** in place of the first, or a mountpoint with a stray file of its own in it.
+
+What else to know:
+
+- **An ordinary folder is not a mount.** Empty it, delete it or make it again on storage that is
+  present, and its files are gone, as they always were.
 - **A root or a mount you empty on purpose** is held like one that went away, until it holds
-  something again or holdfast restarts. A restart records the storage as it finds it.
-- **A restart while the storage is away** records the bare mountpoint as the storage, so nothing
-  tells the two apart from then on. Mount the library before holdfast starts. A root that is
-  missing refuses the start; an empty one is reported and does not.
-- **Some network and FUSE mounts have no identity of their own**, only a number the kernel gives
-  each mount. One that returns under another number stays held until holdfast restarts. Nothing is
-  lost by that: rows and records are kept for longer than they needed to be.
-- **A pool that loses one of its disks** keeps its own identity and still lists the rest, so the
-  files that were on that disk look deleted. holdfast cannot see that from the outside.
+  something again or holdfast restarts.
+- **A restart while the storage is away** makes the bare mountpoint the start, so files missing
+  from it are taken as deleted. Mount the library before holdfast starts. A root that is missing
+  refuses the start; an empty one is reported and does not.
+- **Excluded folders** are not looked at. The undo record of a missing original in one is kept,
+  and one `info` line says so.
+- **Some mounts come back as another device**, or with another inode at their root: network and
+  FUSE mounts, and a disk that is given another device number. They stay held until a restart.
+  That keeps rows and records for longer than needed and loses nothing.
+- **A pool that loses one of its disks** is still the same directory and still lists the rest, so
+  the files that were on that disk look deleted. holdfast cannot see that from the outside.
+- **Storage that goes away and comes back within one decision**, between two checks a moment
+  apart, is not noticed.

@@ -184,10 +184,15 @@ holdfast-slices:
       - TestStorage_StorageThatComesBackIsEvidenceAgain
       - TestStorage_AnOrdinaryDeletionIsStillADeletion
       - TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty
-      - TestStorage_AMountThatAppearsAfterTheStart
+      - TestStorage_APathWhereStorageChangedProvesNothingAgain
+      - TestStorage_AMountOnlyASwapHasSeenIsRemembered
+      - TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway
+      - TestStorage_AnExcludedMountIsLeftAlone
+      - TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord
+      - TestStorage_AFolderMadeAgainIsAnOrdinaryFolder
       - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
-      - TestStorage_ARestoreKeepsTheRecordWhereTheSwappedFileIsMissingToo
+      - TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft
       - TestStorage_AReplacedFileGivesUpItsOldRow
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom

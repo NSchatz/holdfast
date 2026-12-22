@@ -278,8 +278,8 @@ type Engine struct {
 	// scan racing it gets nothing rather than a shared half-consumed map.
 	carried atomic.Pointer[listings]
 
-	// storage is what storage each root and mount was on at the start (storage.go); reach it
-	// through storageGuard, which records the roots at first use.
+	// storage is what storage each root and mount was on at the start (storage.go): SetWalk
+	// records it, and every question goes through storageGuard.
 	storage     storageGuard
 	storageOnce sync.Once
 
@@ -922,7 +922,7 @@ func (e *Engine) rowIsSpent(observed map[string]bool, stillInLibrary, notObserve
 			*stillInLibrary++
 			return false
 		}
-		if !e.storageGuard().confirmGone(e.Log, path, func() bool {
+		if !e.storageGuard().confirmGone(e.Log, filepath.Dir(path), func() bool {
 			again, err := nothingHeldBy(path, fingerprint)
 			return err == nil && again
 		}) {
@@ -1497,6 +1497,7 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			// as a file that is gone, and expires the undo record that is the only route
 			// back to the original bytes.
 			observed[dir] = true
+			e.storageGuard().sighted(e.Log, dir)
 			// The hand-out order within one directory is entry-NAME order, imposed here
 			// rather than inherited from whatever produced the listing.
 			sortEntriesByName(got.entries)

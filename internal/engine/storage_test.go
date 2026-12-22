@@ -20,10 +20,11 @@ import (
 // The missing-storage guard (storage.go): a file that is not there is taken as deleted only
 // while the storage it was on is there.
 //
-// A test cannot mount, so a mount is its files plus an injected identity: unmounting moves the
-// files aside and answers with the identity of the storage underneath, and mounting puts both
-// back. No file here has a source's name, so a pass lists and prunes and never probes: these
-// need no ffmpeg, and the rows are what the retention pass reads whatever the name.
+// A test cannot mount, so a mount is its files plus what the host says of their directory:
+// unmounting moves the files aside and answers for the storage underneath, and mounting puts
+// both back. The startup walk is the real one, over that host. No file here has a source's
+// name, so a pass lists and prunes and never probes: these need no ffmpeg, and the rows are
+// what the retention pass reads whatever the name.
 
 const (
 	diskRoot = "disk-root"
@@ -32,68 +33,114 @@ const (
 )
 
 type storageFixture struct {
+	startup.Platform // the real host, for what the fixture does not answer
+
 	eng  *Engine
 	ts   *testStore
 	logs *bytes.Buffer
-	root string            // a library root, itself a mount
-	nas  string            // a mount beneath it
-	dir  string            // an ordinary directory beneath it
-	ids  map[string]string // storage identity by path; the longest one holding a path answers
+	root string // a library root, itself a mount
+	nas  string // a mount beneath it
+	dir  string // an ordinary directory beneath it
 	now  time.Time
+	walk startup.Result
+
+	disks   map[string]string // the storage by path; the longest one holding a path answers
+	inodes  map[string]string // a directory's inode, where it is not the one it started with
+	mounted map[string]bool   // what the mount table lists
+	inspect func(path string) error
+	table   error // why the mount table cannot be read
 }
 
 // newStorageFixture builds a library with n files directly under each of the root, the nested
-// mount and the ordinary directory, a ledger row for every one, and a retention bound of 1.
-func newStorageFixture(t *testing.T, n int) *storageFixture {
+// mount and the ordinary directory (with n 0, an empty root and nothing else), a ledger row for
+// every file and a retention bound of 1, and starts an engine over it.
+func newStorageFixture(t *testing.T, n int, configure ...func(*storageFixture, *config.Config)) *storageFixture {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "media")
-	f := &storageFixture{
-		logs: &bytes.Buffer{}, root: root, nas: filepath.Join(root, "nas"), dir: filepath.Join(root, "films"),
-		now: time.Now(),
-	}
-	f.ids = map[string]string{f.root: diskRoot, f.nas: diskNAS}
-	f.eng = buildEngine(t, "no-ffmpeg-is-run", "no-ffprobe-is-run", root, nil, func(c *config.Config) {
-		c.HistoryRetentionRows = 1
-		c.UndoWindowHours = 1
-	})
-	f.eng.Log = captureLogger(f.logs)
-	f.eng.undoNow = func() time.Time { return f.now }
-	f.eng.storage.identify = f.identify
-	f.ts = f.eng.Store.(*testStore)
-	for _, d := range []string{f.root, f.nas, f.dir} {
-		if n == 0 { // the root alone, and nothing in it
-			d = f.root
-		}
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for i := range n {
-			p := fileIn(d, i)
-			mustWrite(t, p)
-			seedRowForRealFile(t, f.ts, p, store.Skipped, &store.Outcome{Reason: SkipLowBitrate})
-		}
-	}
-	f.eng.RecordStorage(startup.Result{Records: []startup.Record{
-		{Kind: startup.KindMount, Path: f.nas},
-	}})
+	f := prepareStorageFixture(t, n, configure...)
+	f.start(t)
 	return f
 }
 
-func fileIn(dir string, i int) string { return filepath.Join(dir, "f"+strconv.Itoa(i)+".dat") }
-
-func (f *storageFixture) identify(path string) (string, error) {
-	if _, err := os.Stat(path); err != nil {
-		return "", err
+// prepareStorageFixture stops where the startup walk is done and the engine does not have it.
+func prepareStorageFixture(t *testing.T, n int, configure ...func(*storageFixture, *config.Config)) *storageFixture {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "media")
+	f := &storageFixture{
+		Platform: startup.System(func(string) (string, error) { return "ext4", nil }, nil),
+		logs:     &bytes.Buffer{}, root: root, nas: filepath.Join(root, "nas"), dir: filepath.Join(root, "films"),
+		now: time.Now(), inodes: map[string]string{},
 	}
-	for d := path; ; d = filepath.Dir(d) {
-		if id, ok := f.ids[d]; ok {
-			return id, nil
+	f.disks = map[string]string{f.root: diskRoot, f.nas: diskNAS}
+	f.mounted = map[string]bool{f.root: true, f.nas: true}
+	f.eng = buildEngine(t, "no-ffmpeg-is-run", "no-ffprobe-is-run", root, nil, func(c *config.Config) {
+		c.HistoryRetentionRows = 1
+		c.UndoWindowHours = 1
+		for _, set := range configure {
+			set(f, c)
 		}
-		if d == filepath.Dir(d) {
-			return "", errors.New("the fixture has no storage at " + path)
-		}
+	})
+	f.eng.Log = captureLogger(f.logs)
+	f.eng.undoNow = func() time.Time { return f.now }
+	f.eng.storage.host = func() startup.Platform { return f }
+	f.ts = f.eng.Store.(*testStore)
+	if err := os.MkdirAll(f.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{f.root, f.nas, f.dir} {
+		f.fill(t, d, n)
+	}
+	f.walk = startup.Run(startup.Check{
+		Roots:       []string{f.root},
+		StateDir:    t.TempDir(),
+		IsMediaFile: func(string) bool { return false },
+		Excluded:    f.eng.Cfg.DirectoryExcluded(),
+		Platform:    f,
+	})
+	if !f.walk.Start {
+		t.Fatalf("the startup check refused the fixture: %+v", f.walk.Causes)
+	}
+	return f
+}
+
+// start gives the engine the walk, and lets go of the listings that came with it: a later pass
+// lists for itself, and that is the pass these cases are about.
+func (f *storageFixture) start(t *testing.T) {
+	t.Helper()
+	f.eng.SetWalk(f.walk)
+	f.eng.passListings()
+}
+
+// fill writes n files directly in d, each with its ledger row.
+func (f *storageFixture) fill(t *testing.T, d string, n int) {
+	t.Helper()
+	for i := range n {
+		mustWrite(t, fileIn(d, i))
+		seedRowForRealFile(t, f.ts, fileIn(d, i), store.Skipped, &store.Outcome{Reason: SkipLowBitrate})
 	}
 }
+
+func (f *storageFixture) Inspect(path string) (startup.Info, error) {
+	if f.inspect != nil {
+		if err := f.inspect(path); err != nil {
+			return startup.Info{}, err
+		}
+	}
+	if _, err := os.Stat(path); err != nil {
+		return startup.Info{}, err
+	}
+	disk := "the-rest"
+	for d := path; d != filepath.Dir(d); d = filepath.Dir(d) {
+		if id, ok := f.disks[d]; ok {
+			disk = id
+			break
+		}
+	}
+	return startup.Info{IsDir: true, DevID: "dev-" + disk, Region: startup.Region{FS: disk, Node: path + f.inodes[path]}}, nil
+}
+
+func (f *storageFixture) MountPoint(path string) (bool, error) { return f.mounted[path], f.table }
+
+func fileIn(dir string, i int) string { return filepath.Join(dir, "f"+strconv.Itoa(i)+".dat") }
 
 // retain records an expired retention of dir/name, its files on disk.
 func (f *storageFixture) retain(t *testing.T, dir, name string) store.Retained {
@@ -181,10 +228,10 @@ func moveOut(t *testing.T, dir string) (back func()) {
 func (f *storageFixture) unmount(t *testing.T, dir string) (mount func()) {
 	t.Helper()
 	back := moveOut(t, dir)
-	was := f.ids[dir]
-	f.ids[dir] = diskBare
+	was := f.disks[dir]
+	f.disks[dir] = diskBare
 	return func() {
-		f.ids[dir] = was
+		f.disks[dir] = was
 		back()
 	}
 }
@@ -223,13 +270,12 @@ func TestStorage_NothingIsConcludedWhileARootOrAMountIsAway(t *testing.T) {
 		}},
 		{"not identifiable", storageUnidentified, func(t *testing.T, f *storageFixture, dir string) {
 			moveOut(t, dir)
-			inner := f.eng.storage.identify
-			f.eng.storage.identify = func(p string) (string, error) {
-				if p == dir {
-					return "", errors.New("stale file handle")
-				}
-				return inner(p)
-			}
+			f.inspect = staleAt(dir)
+		}},
+		{"the bare directory of the same filesystem, with a stray file", storageOther, func(t *testing.T, f *storageFixture, dir string) {
+			moveOut(t, dir)
+			f.inodes[dir] = "-bare"
+			mustWrite(t, filepath.Join(dir, ".stray"))
 		}},
 	}
 	for _, way := range ways {
@@ -287,7 +333,7 @@ func (s *unmountBeforePrune) PruneTerminal(ctx context.Context, maxRows, maxFail
 // three things confirmGone does after the caller's own look.
 func TestStorage_AMountThatMovesDuringTheDecisionIsNotADeletion(t *testing.T) {
 	ask := func(f *storageFixture, gone func() bool) bool {
-		return f.eng.storage.confirmGone(f.eng.Log, fileIn(f.nas, 0), gone)
+		return f.eng.storage.confirmGone(f.eng.Log, f.nas, gone)
 	}
 	t.Run("away when it is checked", func(t *testing.T) {
 		f := newStorageFixture(t, 1)
@@ -421,34 +467,181 @@ func TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty(t *testing.T) {
 	}
 }
 
-// A mount that appears after the start is not known storage, so nothing is concluded beneath
-// it; and once a swap has retained an original there, its going away again keeps that record.
-func TestStorage_AMountThatAppearsAfterTheStart(t *testing.T) {
-	f := newStorageFixture(t, 3)
-	deep := filepath.Join(f.dir, "2020", "x")
-	if err := os.MkdirAll(deep, 0o755); err != nil {
-		t.Fatal(err)
+// Two storages at one path in one process: which of them a missing file was on is unknown, so
+// nothing is concluded there again, whatever is there now.
+func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
+	// keeps runs a pass and wants every row and the record.
+	keeps := func(t *testing.T, f *storageFixture, dir string, r store.Retained, when string) {
+		t.Helper()
+		f.pass(t)
+		if got := f.rows(t, dir); got != 3 || !f.hasRecord(t, r) {
+			t.Fatalf("%s: %d of 3 rows left, undo record kept %v; want all of them and the record:\n%s", when, got, f.hasRecord(t, r), f.logs)
+		}
 	}
-	f.ids[f.dir] = "disk-late"
-	if at, _ := f.eng.storage.check(deep); at != f.dir {
-		t.Errorf("the mount is reported at %q, want the directory it covers, %s", at, f.dir)
+	t.Run("a root that was bare at the start", func(t *testing.T) {
+		f := newStorageFixture(t, 0)
+		bare := f.disks[f.root]
+		f.disks[f.root] = diskNAS
+		f.fill(t, f.root, 3)
+		r := f.retain(t, f.root, "film.dat")
+		f.open(t, r)
+		keeps(t, f, f.root, r, "mounted")
+		f.now = f.now.Add(2 * time.Hour)
+		f.unmount(t, f.root)
+		f.disks[f.root] = bare
+		for range 2 {
+			keeps(t, f, f.root, r, "gone again")
+		}
+		if f.logged("INFO", backText) != 0 {
+			t.Errorf("the bare mountpoint was reported as the storage being back:\n%s", f.logs)
+		}
+		if got := f.logged("WARN", awayText, storageChanged); got != 1 {
+			t.Errorf("%d warnings that this will not clear, want 1:\n%s", got, f.logs)
+		}
+	})
+	t.Run("one library in place of another", func(t *testing.T) {
+		f := newStorageFixture(t, 0)
+		mustWrite(t, filepath.Join(f.root, "first-library.dat"))
+		f.pass(t)
+		back := f.unmount(t, f.root)
+		f.disks[f.root] = diskNAS
+		f.fill(t, f.root, 3)
+		r := f.retain(t, f.root, "film.dat")
+		f.open(t, r)
+		keeps(t, f, f.root, r, "the second library")
+		f.now = f.now.Add(2 * time.Hour)
+		moveOut(t, f.root)
+		back()
+		keeps(t, f, f.root, r, "the first library again")
+	})
+	late := []struct {
+		name string
+		disk string // of the mount that appears over the ordinary folder
+	}{{"a mount over a folder", "disk-late"}, {"a mount of the same filesystem over a folder", diskRoot}}
+	for _, c := range late {
+		t.Run(c.name, func(t *testing.T) {
+			f := newStorageFixture(t, 0)
+			f.fill(t, f.root, 1)
+			if err := os.Mkdir(f.dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.rewalk(t)
+			f.disks[f.dir], f.inodes[f.dir], f.mounted[f.dir] = c.disk, "-mounted", true
+			f.fill(t, f.dir, 3)
+			// The record was there from the start, so no swap says anything about the mount:
+			// only the pass that lists it does.
+			r := f.retain(t, f.dir, "film.dat")
+			r.ExpiresAt = f.now.Add(time.Hour).Unix()
+			if err := f.ts.Retain(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			keeps(t, f, f.dir, r, "mounted")
+			f.now = f.now.Add(2 * time.Hour)
+			moveOut(t, f.dir)
+			f.disks[f.dir], f.inodes[f.dir], f.mounted[f.dir] = diskRoot, "", false
+			for range 2 {
+				keeps(t, f, f.dir, r, "gone again")
+			}
+			if got := f.logged("WARN", awayText); got != 1 {
+				t.Errorf("%d warnings, want 1:\n%s", got, f.logs)
+			}
+		})
 	}
-	mustRemove(t, fileIn(f.dir, 0))
-	f.pass(t)
-	if got := f.rows(t, f.dir); got != 3 {
-		t.Errorf("%d of 3 rows are left under a mount that covered their directory after the start", got)
-	}
+}
 
-	r := f.retain(t, deep, "film.dat")
-	if err := f.eng.undo().record(context.Background(), r.SourcePath, r.SwappedPath, r.RetainedPath, 1); err != nil {
-		t.Fatal(err)
+// A mount that appears where the walk never listed is seen by the swap that retains an original
+// there, and is one point however deep the swap was.
+func TestStorage_AMountOnlyASwapHasSeenIsRemembered(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	made := filepath.Join(f.dir, "made-since")
+	r := f.retain(t, filepath.Join(made, "2020", "x"), "film.dat")
+	f.disks[made] = "disk-late"
+	f.open(t, r)
+	if at, _ := f.eng.storage.check(filepath.Dir(r.SourcePath)); at != made {
+		t.Errorf("the mount is reported at %q, want where it is mounted, %s", at, made)
 	}
 	f.now = f.now.Add(2 * time.Hour)
-	f.unmount(t, f.dir)
-	f.ids[f.dir] = diskRoot // the directory underneath belongs to the root's own storage
+	f.unmount(t, made)
+	f.disks[made] = diskRoot
 	f.pass(t)
 	if !f.hasRecord(t, r) {
 		t.Error("the undo record of an original on a mount that appeared after the start was dropped when that mount went away")
+	}
+}
+
+// What the walk saw is the start, not what is there when the engine is given it: the encoder
+// checks and the store's migrations run in between.
+func TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway(t *testing.T) {
+	f := prepareStorageFixture(t, 3)
+	r := f.retain(t, f.nas, "film.dat")
+	mount := f.unmount(t, f.nas)
+	f.start(t)
+	f.pass(t)
+	if got := f.rows(t, f.nas); got != 3 || !f.hasRecord(t, r) {
+		t.Errorf("%d of 3 rows left, undo record kept %v; want all of them and the record", got, f.hasRecord(t, r))
+	}
+	mount()
+	f.pass(t)
+	if got := f.logged("INFO", backText, "path="+f.nas+" "); got != 1 {
+		t.Errorf("%d lines say the storage the walk saw is back, want 1:\n%s", got, f.logs)
+	}
+}
+
+// Storage the owner excluded is not asked about by a pass, so it cannot hold one up, and is not
+// warned about. A record in it is kept without a word from the storage: nothing reads that folder.
+func TestStorage_AnExcludedMountIsLeftAlone(t *testing.T) {
+	f := newStorageFixture(t, 3, func(f *storageFixture, c *config.Config) { c.ExcludePaths = []string{"nas"} })
+	f.inspect = func(p string) error {
+		if p == f.nas || strings.HasPrefix(p, f.nas+"/") {
+			t.Errorf("a pass asked the host about %s, which is excluded", p)
+		}
+		return nil
+	}
+	r := f.retain(t, f.nas, "film.dat")
+	f.unmount(t, f.nas)
+	f.disks[f.nas] = diskRoot
+	for range 2 {
+		f.pass(t)
+	}
+	if !f.hasRecord(t, r) {
+		t.Error("the undo record of an original on an excluded mount that is away was dropped")
+	}
+	if strings.Contains(f.logs.String(), awayText) {
+		t.Errorf("the owner was warned about storage they excluded:\n%s", f.logs)
+	}
+	if got := f.logged("INFO", "holdfast does not read the folder"); got != 1 {
+		t.Errorf("%d lines say why the record is kept, want 1:\n%s", got, f.logs)
+	}
+}
+
+// A pattern that reaches the retention area itself says nothing about the folder it is in.
+func TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord(t *testing.T) {
+	f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.ExcludePaths = []string{"**/" + UndoDirName} })
+	r := f.retain(t, f.dir, "film.dat")
+	mustRemove(t, r.RetainedPath)
+	f.pass(t)
+	if f.hasRecord(t, r) {
+		t.Error("the record of a deleted original was kept")
+	}
+}
+
+// A folder deleted and made again is another inode of the same storage. The mount table is what
+// tells it from a mount, so without one nothing is concluded.
+func TestStorage_AFolderMadeAgainIsAnOrdinaryFolder(t *testing.T) {
+	for _, table := range []error{nil, startup.ErrMountInfoUnavailable} {
+		t.Run("mount table error "+strconv.FormatBool(table != nil), func(t *testing.T) {
+			f := newStorageFixture(t, 3)
+			moveOut(t, f.dir)
+			f.inodes[f.dir], f.table = "-again", table
+			f.pass(t)
+			want := 0
+			if table != nil {
+				want = 3
+			}
+			if got := f.rows(t, f.dir); got != want {
+				t.Errorf("%d rows for the files that were in the folder, want %d:\n%s", got, want, f.logs)
+			}
+		})
 	}
 }
 
@@ -457,12 +650,7 @@ func TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence(t *testing.T) {
 	f := newStorageFixture(t, 3)
 	r := f.retain(t, f.dir, "film.dat")
 	moveOut(t, f.dir)
-	f.eng.storage.identify = func(p string) (string, error) {
-		if p == f.dir {
-			return "", errors.New("stale file handle")
-		}
-		return f.identify(p)
-	}
+	f.inspect = staleAt(f.dir)
 	f.pass(t)
 	if got := f.rows(t, f.dir); got != 3 || !f.hasRecord(t, r) {
 		t.Errorf("%d of 3 rows left, undo record kept %v; want all of them and the record", got, f.hasRecord(t, r))
@@ -485,31 +673,72 @@ func TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway(t *testing.T) {
 	}
 }
 
-// `holdfast restore` runs on its own and has nothing recorded to compare with. The file the
-// swap left beside the original is what shows it the right storage.
-func TestStorage_ARestoreKeepsTheRecordWhereTheSwappedFileIsMissingToo(t *testing.T) {
+// `holdfast restore` runs on its own and has nothing recorded to compare with. Only the very
+// file the swap left beside the original shows it the right storage.
+func TestStorage_ARestoreDropsARecordOnlyBesideTheFileTheSwapLeft(t *testing.T) {
+	cases := []struct {
+		name string
+		away func(t *testing.T, r store.Retained)
+	}{
+		{"nothing there", func(*testing.T, store.Retained) {}},
+		{"another file at its path", func(t *testing.T, r store.Retained) { mustWrite(t, r.SwappedPath) }},
+		{"a path that cannot be read", func(t *testing.T, r store.Retained) {
+			if err := os.Symlink(r.SwappedPath, r.SwappedPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, r := newSwappedFixture(t)
+			moveOut(t, f.newRoot)
+			c.away(t, r)
+			_, err := f.u.Restore(context.Background(), r.SourcePath)
+			if !errors.Is(err, ErrRetentionStorageAway) || !strings.Contains(err.Error(), "the record is kept") {
+				t.Errorf("Restore error = %v, want ErrRetentionStorageAway saying the record is kept", err)
+			}
+			if !f.kept(t, r.SourcePath) {
+				t.Error("a restore with nothing to show it the right storage dropped the record")
+			}
+		})
+	}
+
+	t.Run("the swapped file in place", func(t *testing.T) {
+		f, r := newSwappedFixture(t)
+		mustRemove(t, r.RetainedPath)
+		if _, err := f.u.Restore(context.Background(), r.SourcePath); !errors.Is(err, ErrUnrestorable) {
+			t.Errorf("Restore error = %v, want ErrUnrestorable", err)
+		}
+		if f.kept(t, r.SourcePath) {
+			t.Error("the record of an original deleted from beside its swapped file was kept")
+		}
+	})
+
+	// The storage was away for the first look and came back before the swapped file was asked for.
+	t.Run("the original back at the last look", func(t *testing.T) {
+		f, r := newSwappedFixture(t)
+		mustRemove(t, r.RetainedPath)
+		f.u.beforeLastLook = func() { mustWrite(t, r.RetainedPath) }
+		if _, err := f.u.Restore(context.Background(), r.SourcePath); !errors.Is(err, ErrRetentionStorageAway) {
+			t.Errorf("Restore error = %v, want ErrRetentionStorageAway", err)
+		}
+		if !f.kept(t, r.SourcePath) {
+			t.Error("the record of an original that is there was dropped")
+		}
+	})
+}
+
+// newSwappedFixture is an expired retention with the original and the file the swap left both on
+// disk, the second under the fingerprint its record names.
+func newSwappedFixture(t *testing.T) (*unrootedFixture, store.Retained) {
+	t.Helper()
 	f := newUnrootedFixture(t)
 	r := f.retain(t, filepath.Join(f.newRoot, "film.mkv"), true)
-	back := moveOut(t, f.newRoot)
-
-	_, err := f.u.Restore(context.Background(), r.SourcePath)
-	if !errors.Is(err, ErrRetentionStorageAway) || !strings.Contains(err.Error(), "the record is kept") {
-		t.Fatalf("Restore error = %v, want ErrRetentionStorageAway saying the record is kept", err)
-	}
-	if !f.kept(t, r.SourcePath) {
-		t.Fatal("a restore run while the storage was away dropped the record")
-	}
-
-	back()
-	if err := os.Remove(r.RetainedPath); err != nil {
+	r.SwappedFingerprint = probe.Fingerprint(r.SwappedPath)
+	if err := f.st.Retain(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.u.Restore(context.Background(), r.SourcePath); !errors.Is(err, ErrUnrestorable) {
-		t.Fatalf("Restore error = %v, want ErrUnrestorable once the swapped file shows the storage is there", err)
-	}
-	if f.kept(t, r.SourcePath) {
-		t.Error("the record of an original deleted from beside its swapped file was kept")
-	}
+	return f, r
 }
 
 // A replaced file still gives up its old row, and a file that is there keeps its own.
@@ -532,6 +761,35 @@ func TestStorage_AReplacedFileGivesUpItsOldRow(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Errorf("%d rows for the replaced file, want 1", rows)
+	}
+}
+
+// open records r as the swap that just retained it would, its undo window opening now.
+func (f *storageFixture) open(t *testing.T, r store.Retained) {
+	t.Helper()
+	if err := f.eng.undo().record(context.Background(), r.SourcePath, r.SwappedPath, r.RetainedPath, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rewalk starts the fixture's engine again, as a new process would, over the library as it is.
+func (f *storageFixture) rewalk(t *testing.T) {
+	t.Helper()
+	f.walk = startup.Run(startup.Check{
+		Roots: []string{f.root}, StateDir: t.TempDir(), IsMediaFile: func(string) bool { return false }, Platform: f,
+	})
+	next := New(f.eng.Cfg, f.eng.Probe, f.eng.Enc, f.ts, f.eng.Log)
+	next.undoNow, next.storage.host = f.eng.undoNow, f.eng.storage.host
+	f.eng = next
+	f.start(t)
+}
+
+func staleAt(dir string) func(string) error {
+	return func(p string) error {
+		if p == dir {
+			return errors.New("stale file handle")
+		}
+		return nil
 	}
 }
 

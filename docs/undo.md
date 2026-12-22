@@ -259,11 +259,12 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 
 - **Nothing is retained for that path** - never was, or the window closed and the
   retention was released, or it has already been restored.
-- **The retained original is gone**, and the file that replaced it is still there. Reported as
-  unrestorable; the record is dropped.
-- **Neither the retained original nor the file that replaced it is there.** The record is
-  **kept**: that is what storage that is not mounted looks like. Mount it and restore again. If
-  both files really were deleted, the running daemon drops the record once its window has closed.
+- **The retained original is gone**, and the file holdfast swapped in is still there, unchanged.
+  Reported as unrestorable; the record is dropped.
+- **The retained original is not there, and neither is the file holdfast swapped in**, or what is
+  at its path is another file or cannot be read. The record is **kept**: that is what storage that
+  is not mounted looks like. Mount it and restore again. If the original really was deleted, the
+  running daemon drops the record once its window has closed.
 - **The retained original could not be read**, for a reason other than its absence. The record is
   kept: that is no finding about the file.
 - **The retained original is not at its recorded path, and that path lies under no configured

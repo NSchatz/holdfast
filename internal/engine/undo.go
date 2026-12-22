@@ -155,6 +155,10 @@ type UndoWindow struct {
 	// whose storage is away. nil outside an engine, where nothing recorded the storage at a
 	// start to compare with.
 	storage *storageGuard
+
+	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
+	// place and looking for the retained original again. Production leaves it nil.
+	beforeLastLook func()
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -403,7 +407,7 @@ func sameFile(a, b string) bool {
 func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retainedPath string, sourceBytes int64) error {
 	nowT := u.clock()
 	if u.storage != nil {
-		u.storage.recordNewMount(filepath.Dir(sourcePath))
+		u.storage.sighted(u.Log, filepath.Dir(sourcePath))
 	}
 	return u.Store.Retain(ctx, store.Retained{
 		SourcePath:         sourcePath,
@@ -646,7 +650,7 @@ func (u *UndoWindow) releaseOne(r store.Retained) (int64, releaseKind) {
 		if !u.underARoot(r.RetainedPath) {
 			return 0, releasedUnrooted
 		}
-		if u.storage != nil && !u.storage.confirmGone(u.Log, r.RetainedPath, func() bool { return isGone(r.RetainedPath) }) {
+		if u.storage != nil && !u.storage.confirmGone(u.Log, areaParent(r), func() bool { return isGone(r.RetainedPath) }) {
 			return 0, releasedStorageAway
 		}
 		u.Log.Warn("the retained original is no longer on disk - nothing to release",
@@ -704,11 +708,11 @@ var (
 	// other than its absence (a permission, an I/O error, a stale handle). The record is
 	// KEPT: that is no finding about the file.
 	ErrRetentionUnreadable = errors.New("the retained original could not be read")
-	// ErrRetentionStorageAway means neither the retained original nor the file the swap left
-	// beside it is there, which is what storage that is not mounted looks like. The record is
-	// KEPT: a restore runs on its own, with nothing recorded at a start to compare with, so
-	// the swapped file is its only evidence that it is looking at the right storage.
-	ErrRetentionStorageAway = errors.New("neither the retained original nor the file that replaced it is on disk")
+	// ErrRetentionStorageAway means the retained original is not there and neither is anything
+	// that shows its storage is, which is what storage that is not mounted looks like. The
+	// record is KEPT: a restore runs on its own, with nothing recorded at a start to compare
+	// with, so the very file the swap left is its only evidence (swappedInPlace).
+	ErrRetentionStorageAway = errors.New("the retained original is not on disk, and nothing shows that its storage is there")
 )
 
 // notThere reports whether a stat error says the path does not exist: no entry at it, or a
@@ -721,6 +725,14 @@ func notThere(err error) bool {
 func isGone(path string) bool {
 	_, err := os.Stat(path)
 	return notThere(err)
+}
+
+// swappedInPlace reports whether the file the swap left is at its path, with the fingerprint
+// recorded for it. A stat that fails for any reason, and another file at that path, show
+// nothing about the storage.
+func swappedInPlace(r store.Retained) bool {
+	fi, err := os.Stat(r.SwappedPath)
+	return err == nil && probe.AttributesOf(fi).String() == r.SwappedFingerprint
 }
 
 // underARoot reports whether p lies under one of the configured library roots: the test
@@ -770,10 +782,15 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		}
 		// The swapped file is asked for BEFORE the second look at the retained original, so
 		// storage that comes back in between is seen rather than taken for a deletion.
-		if isGone(r.SwappedPath) || !isGone(r.RetainedPath) {
-			return res, fmt.Errorf("%w: %s and %s (recorded for %s); the record is kept - if that storage is not mounted, "+
-				"mount it and restore again; if both files were deleted, the running daemon drops the record once its undo window has closed",
-				ErrRetentionStorageAway, r.RetainedPath, r.SwappedPath, r.SourcePath)
+		proven := swappedInPlace(r)
+		if u.beforeLastLook != nil {
+			u.beforeLastLook()
+		}
+		if !proven || !isGone(r.RetainedPath) {
+			return res, fmt.Errorf("%w: %s (recorded for %s) is missing, and the file holdfast swapped in at %s is not there as "+
+				"it was left; the record is kept - if that storage is not mounted, mount it and restore again; if the original was "+
+				"deleted, the running daemon drops the record once its undo window has closed",
+				ErrRetentionStorageAway, r.RetainedPath, r.SourcePath, r.SwappedPath)
 		}
 		// AC13: report it, drop the record, return nothing. A record promising a
 		// restore it cannot perform is worse than no record: it is the ledger lying
