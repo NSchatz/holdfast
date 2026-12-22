@@ -148,10 +148,14 @@ the record up to date. With the window off that file waits as well, since no new
 written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
-that has happened, but a run that is killed between the two, or a ledger that cannot be written,
-leaves the original in `.holdfast-undo`, and no command lists, restores or releases it. The log
-line `swapped, but could not record the retained original` names it where holdfast was still able
-to log.
+that has happened, but three things still leave an original in `.holdfast-undo` that no command
+lists, restores or releases:
+
+- a run that is killed between the swap and its record;
+- a ledger that cannot be written. The log line `swapped, but could not record the retained
+  original` names the file;
+- a rename that reported an error although it took effect, or may have (`applied-despite-error` and
+  `indeterminate`). The ledger records that outcome, but no undo record.
 
 ## When the window closes
 

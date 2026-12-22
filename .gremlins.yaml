@@ -201,7 +201,7 @@ holdfast-slices:
       # swap.go: what is recorded once a rename has been attempted, whatever became of the job.
       - TestAfterSwap_ACancelledJobStillRecordsItsSwap
       - TestAfterSwap_ACancelledJobStillRecordsAFailedSwap
-      - TestAfterSwap_IsBounded
+      - TestAfterSwap_EachWriteHasTheWholeBound
       # storage.go: what a missing file means while its storage is away.
       - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
       - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows

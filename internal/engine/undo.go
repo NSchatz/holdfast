@@ -412,7 +412,7 @@ func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retain
 		// pass reports it.
 		_, _ = u.storage.check(filepath.Dir(sourcePath))
 	}
-	return u.Store.Retain(ctx, store.Retained{
+	r := store.Retained{
 		SourcePath:         sourcePath,
 		SwappedPath:        swappedPath,
 		RetainedPath:       retainedPath,
@@ -420,7 +420,10 @@ func (u *UndoWindow) record(ctx context.Context, sourcePath, swappedPath, retain
 		SwappedFingerprint: probe.Fingerprint(swappedPath),
 		RetainedAt:         nowT.Unix(),
 		ExpiresAt:          nowT.Add(u.Cfg.UndoWindow()).Unix(),
-	})
+	}
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { err = u.Store.Retain(ctx, r) })
+	return err
 }
 
 // heldLinks counts how many of f's hard links are retained originals THIS TOOL holds:
