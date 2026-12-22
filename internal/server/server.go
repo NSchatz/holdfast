@@ -118,8 +118,9 @@ func (s *Server) SetSubmissions(subs Submissions) { s.subs = subs }
 // Wait joins the background work this server started: the scan goroutine, any in-flight
 // targeted submission and any refresh of the whole-ledger figures, and admits no further
 // refresh. Call it during shutdown, after the base ctx is cancelled and BEFORE the store
-// handles are closed, so none of them can issue a store call against a closed handle. Submissions still waiting in the queue are dropped unprocessed and
-// unrecorded - nothing looked at them, so there is no decision to record.
+// handles are closed, so none of them can issue a store call against a closed handle.
+// Submissions still waiting in the queue are dropped unprocessed and unrecorded - nothing
+// looked at them, so there is no decision to record.
 func (s *Server) Wait() {
 	s.ctrl.Wait()
 	if s.subs != nil {
