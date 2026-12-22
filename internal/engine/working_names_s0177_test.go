@@ -975,8 +975,8 @@ func TestS0177AC12_ARetentionCarriesAnUnrecordedEarlierLinkToTheNewName(t *testi
 		if err := eng.RunOneshot(ctx); err != nil {
 			t.Fatalf("RunOneshot: %v", err)
 		}
-		if got := skipReason(t, ts, "movie.mkv"); got != SkipUndoRetentionFailed {
-			t.Errorf("the job ended %q, want %q", got, SkipUndoRetentionFailed)
+		if got := skipReason(t, ts, "movie.mkv"); got != SkipEarlierOriginalHeld {
+			t.Errorf("the job ended %q, want %q", got, SkipEarlierOriginalHeld)
 		}
 		if sha256f(t, f.src) != f.sum {
 			t.Error("the source changed")

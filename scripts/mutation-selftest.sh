@@ -122,6 +122,23 @@ restore_clone() {  # put back anything a shape case rewrote
   git -C "$repo" checkout -q -- .gremlins.yaml docs/mutation-testing.md .github/workflows/mutation.yml
 }
 
+# narrow_domain: the clone's domain becomes one plain package (internal/schedule) and a slice of
+# two tests. The two unscoped cases below grade what `--mode full` does BEFORE the runner starts,
+# and over the whole domain that is every suite in it, twice: 2 minutes of nothing but green tests
+# no case grades (pr.yml's shards and engine-fast run them). The route through the gate is the same,
+# and AC-6 asserts that both kinds of package were run on it. restore_clone puts it back.
+narrow_domain() {
+  local others
+  others="$(cd "$repo" && go list -f '{{.Dir}}' ./... | sed "s|^$(cd "$repo" && pwd -P)/||" | grep -vx 'internal/schedule')" \
+    || { echo "::error::mutation selftest: could not list the clone's packages - it did NOT run" >&2; exit 1; }
+  awk -v others="$others" '
+    { if (tests && /^      - /) { if (++named > 2) next } else if (!/^ *#/) tests = 0; print }
+    /^  exclude-files:$/ { n = split(others, d, "\n"); for (i = 1; i <= n; i++) printf "    - '"'"'^%s/'"'"'\n", d[i] }
+    /^    tests:$/ { tests = 1; named = 0 }
+  ' "$repo/.gremlins.yaml" > "$work/gremlins.yaml"
+  cp "$work/gremlins.yaml" "$repo/.gremlins.yaml"
+}
+
 echo "mutation selftest: defeating the gate inside $repo"
 
 # --- 1-4. the floor still bites, in both modes (AC-2) ---------------------------------
@@ -234,8 +251,10 @@ fi
 # GOPROXY=off makes the pin unresolvable without inventing a network failure, and the
 # version is one that has never existed. Both halves of O4 are asserted: which dependency
 # and what was tried, and what happens next - which is stop, with NO number in its place.
+narrow_domain
 cmd=(env GOPROXY=off "$repo/scripts/mutation.sh" --version v0.0.0-never-published --mode full --out "$repo/mutation-report.json")
 run_expect 4 AC-6 "an unobtainable runner stops the gate" \
+  'suite is green across 1 package' "internal/engine slice's 2 named test\(s\) are green" \
   'COULD NOT BE OBTAINED' 'github.com/go-gremlins/gremlins/cmd/gremlins' 'v0\.0\.0-never-published' 'command that failed' 'STOPPING'
 refute_output AC-6 "an unobtainable runner reports no score, no coverage and no number" '[0-9]+\.[0-9]+%' 'mutation score [0-9]'
 
@@ -254,6 +273,7 @@ cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode full --out "$repo/mutat
 run_expect 9 AC-2 "a RED suite is refused rather than scored at 100%" 'SUITE IS NOT GREEN' 'STOPPING'
 refute_output AC-2 "a red suite produces no score at all" 'mutation score [0-9]'
 rm -f "$repo/internal/schedule/selftest_red_test.go"
+restore_clone
 
 # --- 11-16. the hermetic agreement gate still bites (AC-8, AC-4, AC-5) ----------------
 # Through `go run` rather than `make mutation-shape` so the case grades the gate's own
