@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -62,7 +62,7 @@ type jobDTO struct {
 	UpdatedAt int64  `json:"updated_at"`
 
 	// Reason: the error text for a failed job, or WHICH GUARD skipped a skipped one
-	// (a stable token - see internal/engine's Skip* constants).
+	// (a stable token - see internal/event's Skip* constants).
 	Reason string `json:"reason,omitempty"`
 	// Encoder that ran (cpu / svtav1 / nvenc / …).
 	Encoder string `json:"encoder,omitempty"`
@@ -646,7 +646,7 @@ type aggregatesDTO struct {
 	VmafMin      spreadDTO    `json:"vmaf_min"`
 }
 
-// Hub is the engine.Observer and the SSE fan-out. Engine workers call Observe
+// Hub is the event.Observer and the SSE fan-out. Engine workers call Observe
 // (non-blocking); a single Run goroutine coalesces events, rebuilds the snapshot
 // from the store (the source of truth), and broadcasts to subscribers. Decoupling
 // this way is a hard requirement: an engine worker must NEVER block on a slow HTTP
@@ -659,7 +659,7 @@ type Hub struct {
 	// events is the non-blocking hand-off from engine workers to Run. Buffered and
 	// coalesced: if it is full the event is dropped, because the next snapshot
 	// re-reads full state anyway - granularity is lost, never correctness.
-	events chan engine.Event
+	events chan event.Event
 
 	// bytesReclaimed accumulates the reclaimed-space total for this PROCESS, and
 	// resets when the daemon does. Updated in Observe with atomics so it is never lost
@@ -684,7 +684,7 @@ type Hub struct {
 	// job leaves `encoding` for ANY state (see Observe), and it is pruned against the
 	// store's own encoding rows on every snapshot (a Done event names the POST-swap path,
 	// so the pre-swap key would otherwise linger).
-	progress map[string]engine.Progress
+	progress map[string]event.Progress
 
 	// figures is the whole-ledger figure set between refreshes - the six aggregates and
 	// the two row totals, each held with the time it was read. See ledgerfigures.go for
@@ -731,9 +731,9 @@ func NewHub(st store.Store, ctrl *Controller, log *slog.Logger) *Hub {
 		store:             st,
 		ctrl:              ctrl,
 		log:               log,
-		events:            make(chan engine.Event, 256),
+		events:            make(chan event.Event, 256),
 		subs:              make(map[chan []byte]struct{}),
-		progress:          make(map[string]engine.Progress),
+		progress:          make(map[string]event.Progress),
 		reclaimedBaseline: baseline,
 		now:               time.Now,
 	}
@@ -744,7 +744,7 @@ func NewHub(st store.Store, ctrl *Controller, log *slog.Logger) *Hub {
 // double-count-free.
 func (h *Hub) ReclaimedLifetime() int64 { return h.reclaimedBaseline + h.bytesReclaimed.Load() }
 
-// Observe implements engine.Observer. It runs on an engine worker goroutine - and, for a
+// Observe implements event.Observer. It runs on an engine worker goroutine - and, for a
 // progress report, on the goroutine draining a running encoder's progress pipe - so it
 // only does cheap, non-blocking things: bump the reclaimed-bytes counter, record or drop
 // the job's live progress, and hand the event to Run (dropping it if the buffer is full).
@@ -762,7 +762,7 @@ func (h *Hub) ReclaimedLifetime() int64 { return h.reclaimedBaseline + h.bytesRe
 // Note the drop happens BEFORE the hand-off below, which may be dropped when the buffer
 // is full. Losing an event costs granularity; losing this would leave a stale figure on
 // the wire, which is correctness.
-func (h *Hub) Observe(ev engine.Event) {
+func (h *Hub) Observe(ev event.Event) {
 	if n := ev.BytesReclaimed(); n > 0 {
 		h.bytesReclaimed.Add(n)
 	}
@@ -780,7 +780,7 @@ func (h *Hub) Observe(ev engine.Event) {
 	}
 }
 
-func (h *Hub) setProgress(path string, p engine.Progress) {
+func (h *Hub) setProgress(path string, p event.Progress) {
 	if path == "" {
 		return
 	}
@@ -810,7 +810,7 @@ func (h *Hub) clearProgress(path string) {
 // live only while that process is running. A verifying or re-pended row is an active row
 // with NO progress figure - which the wire states as an explicit null, never as the
 // finished encode's last percentage frozen in place.
-func (h *Hub) liveProgressFor(jobs []store.Job) map[string]engine.Progress {
+func (h *Hub) liveProgressFor(jobs []store.Job) map[string]event.Progress {
 	encoding := make(map[string]struct{}, len(jobs))
 	for _, j := range jobs {
 		if j.Status == store.Encoding {
@@ -824,7 +824,7 @@ func (h *Hub) liveProgressFor(jobs []store.Job) map[string]engine.Progress {
 			delete(h.progress, path)
 		}
 	}
-	out := make(map[string]engine.Progress, len(h.progress))
+	out := make(map[string]event.Progress, len(h.progress))
 	for path, p := range h.progress {
 		out[path] = p
 	}
@@ -867,7 +867,7 @@ func (h *Hub) queueDTOs(jobs []store.Job) []jobDTO {
 // is published ONLY when the duration is known and positive: with no length to measure
 // against there is no fraction to compute, and inventing one is the failure mode this
 // whole surface exists to avoid.
-func applyProgress(d *jobDTO, p engine.Progress) {
+func applyProgress(d *jobDTO, p event.Progress) {
 	pos := p.PositionSec
 	if !(pos > 0) { // also catches NaN
 		pos = 0
@@ -892,7 +892,7 @@ func applyProgress(d *jobDTO, p engine.Progress) {
 
 // Trigger forces a broadcast without an engine event (used by the controller's
 // onChange so a pause/scan-state flip reaches SSE clients promptly). Non-blocking.
-func (h *Hub) Trigger() { h.Observe(engine.Event{}) }
+func (h *Hub) Trigger() { h.Observe(event.Event{}) }
 
 // BytesReclaimed returns the session reclaimed-space total.
 func (h *Hub) BytesReclaimed() int64 { return h.bytesReclaimed.Load() }

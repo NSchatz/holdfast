@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -69,7 +69,7 @@ func TestNotify_AC1_TheResolvedURLIsWhatTheOutboundRequestReaches(t *testing.T) 
 	defer cancel()
 	go n.Run(ctx)
 
-	n.Observe(engine.Event{Status: store.Failed, Path: "/lib/movie.mkv"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/lib/movie.mkv"})
 
 	select {
 	case r := <-received:
@@ -110,9 +110,9 @@ func TestNotify_AC2_TheResolvedURLIsAbsentFromTheLogAtEveryLevel(t *testing.T) {
 	defer cancel()
 	go n.Run(ctx)
 
-	n.Observe(engine.Event{Status: store.Failed, Path: "/lib/a.mkv"})
+	n.Observe(event.Event{Status: store.Failed, Path: "/lib/a.mkv"})
 	n.ScanStarted()
-	n.Observe(engine.Event{Status: store.Done, Path: "/lib/b.mkv"})
+	n.Observe(event.Event{Status: store.Done, Path: "/lib/b.mkv"})
 	n.ScanFinished()
 	time.Sleep(300 * time.Millisecond)
 
@@ -136,7 +136,7 @@ func TestNotify_AC8_TheQueueFullLineCarriesNoDestination(t *testing.T) {
 	n := New(ref, v, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	// Run is deliberately NOT started, so nothing drains the queue and it fills.
 	for i := 0; i < 200; i++ {
-		n.Observe(engine.Event{Status: store.Failed, Path: "/lib/x.mkv"})
+		n.Observe(event.Event{Status: store.Failed, Path: "/lib/x.mkv"})
 	}
 	logged := buf.String()
 	if !strings.Contains(logged, "queue full") {

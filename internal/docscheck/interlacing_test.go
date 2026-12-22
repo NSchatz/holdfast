@@ -7,7 +7,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/corpus"
 	"github.com/NSchatz/holdfast/internal/docscheck"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 )
 
 // shippedCorpus is every document this repository ships, from the package's own one way of
@@ -109,7 +109,7 @@ func TestInterlacingPosture_BitesOnAStatementMissingAClause(t *testing.T) {
 // payload and a metrics label - so one nobody can look up is a verdict with no explanation
 // attached to it.
 func TestGuardTableListsEverySkipToken(t *testing.T) {
-	tokens := engine.SkipVocabulary
+	tokens := event.SkipVocabulary
 	// Anti-vacuity: an empty vocabulary would make the check below true of any table,
 	// including one with no rows at all.
 	if len(tokens) < 10 {
@@ -125,7 +125,7 @@ func TestGuardTableListsEverySkipToken(t *testing.T) {
 // the criterion exists for: a token the engine can record and the table does not name.
 func TestGuardTable_BitesOnAnUndocumentedToken(t *testing.T) {
 	files := shippedCorpus(t)
-	next := append(append([]string(nil), engine.SkipVocabulary...), "a-guard-nobody-documented")
+	next := append(append([]string(nil), event.SkipVocabulary...), "a-guard-nobody-documented")
 	err := docscheck.CheckGuardTable(next, files)
 	if err == nil {
 		t.Fatal("a token with no row passed: the table is not being read against the vocabulary, so " +

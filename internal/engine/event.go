@@ -1,64 +1,82 @@
 package engine
 
-import (
-	"github.com/NSchatz/holdfast/internal/store"
+import "github.com/NSchatz/holdfast/internal/event"
+
+// The event contract and the skip and gate vocabularies are declared in internal/event, a
+// leaf an observer can import without importing the engine. These are the same types and
+// constants under the engine's names. A new token is declared THERE and re-exported here:
+// one declared here alone has no metric series and no place in the lists below, and
+// TestVocabulary_TheEngineDeclaresNoTokenOfItsOwn (internal/metrics/enginetest) refuses it.
+type (
+	Event    = event.Event
+	Observer = event.Observer
+	Progress = event.Progress
 )
 
-// Event is a job-state change the engine emits to an optional Observer: a copy of
-// already-committed facts. Emission sits beside the store writes, never in place of
-// them, and nothing is read back, so no observer can slow, stall or alter file handling.
-type Event struct {
-	// Path is the FINAL post-swap path for a Done event, the source path otherwise.
-	Path string
-	// Status is the job's new state.
-	Status store.Status
-	// Worker owns the transition, "" when a skip was decided before any claim.
-	Worker string
+// The skip reasons, and the one failure reason that is a token.
+const (
+	SkipAlreadyTargetCodec            = event.SkipAlreadyTargetCodec
+	SkipLowBitrate                    = event.SkipLowBitrate
+	SkipHardlinked                    = event.SkipHardlinked
+	SkipInterlaced                    = event.SkipInterlaced
+	SkipDolbyVision                   = event.SkipDolbyVision
+	SkipHDR10Plus                     = event.SkipHDR10Plus
+	SkipIncompleteHDRMetadata         = event.SkipIncompleteHDRMetadata
+	SkipExoticPixelFormat             = event.SkipExoticPixelFormat
+	SkipDolbyVisionProfile7           = event.SkipDolbyVisionProfile7
+	SkipDolbyVisionNoMasteringDisplay = event.SkipDolbyVisionNoMasteringDisplay
+	SkipDolbyVisionFrameRate          = event.SkipDolbyVisionFrameRate
+	SkipDynamicHDRToolMissing         = event.SkipDynamicHDRToolMissing
+	SkipHDR10PlusUnreadable           = event.SkipHDR10PlusUnreadable
+	SkipDolbyVisionConversionFailed   = event.SkipDolbyVisionConversionFailed
+	SkipBetterCodecFamily             = event.SkipBetterCodecFamily
+	SkipHardwareUnavailable           = event.SkipHardwareUnavailable
+	SkipTargetExists                  = event.SkipTargetExists
+	SkipSymlink                       = event.SkipSymlink
+	SkipMultiVideoStream              = event.SkipMultiVideoStream
+	SkipUnreadableStreamList          = event.SkipUnreadableStreamList
+	SkipSourceDamaged                 = event.SkipSourceDamaged
+	SkipUndoRetentionFailed           = event.SkipUndoRetentionFailed
+	SkipNoRoom                        = event.SkipNoRoom
+	SkipUndeterminedSourceHeight      = event.SkipUndeterminedSourceHeight
+	SkipDownscaleUnacknowledged       = event.SkipDownscaleUnacknowledged
+	SkipTelecineCadence               = event.SkipTelecineCadence
+	SkipUnknownFieldOrder             = event.SkipUnknownFieldOrder
+	SkipOperatorExcluded              = event.SkipOperatorExcluded
+	SkipRestoredOriginal              = event.SkipRestoredOriginal
+	FailUnreadable                    = event.FailUnreadable
+)
 
-	// Gate is WHICH gate or stage rejected this job, on a FAILED event and on no other
-	// (see the Gate* constants). It is decided at the line that refused the job and
-	// carried out from there, never read back off the Reason text: a consumer that
-	// classified failures by matching on an error message would drift the moment one was
-	// reworded, and the message is unbounded where this is a closed vocabulary.
-	//
-	// It rides the EVENT rather than the Outcome deliberately. The Outcome is the durable
-	// row, and this is an observer's label: carrying it here answers "what rejected this"
-	// for the live surfaces without changing the shape of anything stored.
-	//
-	// "" is "not attributed", which a consumer counts under GateOther rather than dropping
-	// - a failure that vanished from a per-gate count would make those counts disagree
-	// with the failure count beside them.
-	Gate string
+// The gate vocabulary.
+const (
+	GateProbe             = event.GateProbe
+	GateEncode            = event.GateEncode
+	GateCodec             = event.GateCodec
+	GateLength            = event.GateLength
+	GateSize              = event.GateSize
+	GateStreamParity      = event.GateStreamParity
+	GateChapters          = event.GateChapters
+	GateFidelity          = event.GateFidelity
+	GateDecode            = event.GateDecode
+	GatePlayability       = event.GatePlayability
+	GateAudio             = event.GateAudio
+	GateLoudness          = event.GateLoudness
+	GateCrop              = event.GateCrop
+	GateDolbyVisionRecord = event.GateDolbyVisionRecord
+	GateDolbyVisionRPU    = event.GateDolbyVisionRPU
+	GateHDR10Plus         = event.GateHDR10Plus
+	GateDolbyVisionL5     = event.GateDolbyVisionL5
+	GateVmafMean          = event.GateVmafMean
+	GateVmafMin           = event.GateVmafMin
+	GateVmafChroma        = event.GateVmafChroma
+	GateVmafUnmeasured    = event.GateVmafUnmeasured
+	GateSwap              = event.GateSwap
+	GateOther             = event.GateOther
+)
 
-	// Outcome is the proof of a TERMINAL transition and nil on every other event. It is
-	// the SAME value handed to Store.Finish, so an observer and the ledger cannot drift
-	// apart. A nil numeric in it is "not recorded", never 0, and Done is emitted exactly
-	// once, so a consumer may sum across Done events without double-counting.
-	Outcome *store.Outcome
-
-	// Progress, when non-nil, makes this a live report rather than a state TRANSITION:
-	// the job has not moved. These carry no Outcome and count towards nothing, so a
-	// consumer switching on Status is unaffected and must stay that way. Not persisted:
-	// after a restart an in-flight job simply has no progress reported yet.
-	Progress *Progress
-}
-
-// BytesReclaimed is the space a successful swap freed, derived from the Outcome rather
-// than carried as a second field so the event and the ledger cannot disagree about it.
-// It is 0 for any event that did not record both sizes, and never negative: the clamp
-// means a bug in the strictly-smaller gate cannot make a reclaimed total run backwards.
-func (e Event) BytesReclaimed() int64 {
-	if e.Outcome == nil || e.Outcome.SourceBytes == nil || e.Outcome.OutputBytes == nil {
-		return 0
-	}
-	n := *e.Outcome.SourceBytes - *e.Outcome.OutputBytes
-	if n < 0 {
-		return 0
-	}
-	return n
-}
-
-// Observer receives engine Events. It MUST be non-blocking and safe for concurrent
-// calls: several workers emit at once, and one that blocked here would stall an encode.
-// nil disables emission.
-type Observer func(Event)
+// The vocabularies as lists.
+var (
+	SkipVocabulary = event.SkipVocabulary
+	SkipGuards     = event.SkipGuards
+	GateVocabulary = event.GateVocabulary
+)

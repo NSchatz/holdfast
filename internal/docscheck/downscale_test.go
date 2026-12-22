@@ -9,7 +9,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/corpus"
 	"github.com/NSchatz/holdfast/internal/docscheck"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 )
 
 // The shipped documentation's statement about RESOLUTION DOWNSCALING.
@@ -44,7 +44,7 @@ func TestDownscalePostureStatementIsPresent(t *testing.T) {
 func publishedIdentifiers(t *testing.T) []string {
 	t.Helper()
 	ids := append(config.ProfileKnobs(), config.RuleKnobs()...)
-	ids = append(ids, engine.SkipVocabulary...)
+	ids = append(ids, event.SkipVocabulary...)
 	// Anti-vacuity in the direction this one can fail: too FEW names read as claims, so an
 	// empty or truncated vocabulary would red on the documents that merely name a key.
 	if len(ids) < 20 {

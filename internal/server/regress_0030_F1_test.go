@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -42,7 +42,7 @@ func TestRegress0030F1_VerifyingRowCarriesTheFinishedEncodesProgress(t *testing.
 	if err := h.st.Advance(ctx, "/lib/active.mkv", "1:1", store.Verifying); err != nil {
 		t.Fatalf("Advance to verifying: %v", err)
 	}
-	h.hub.Observe(engine.Event{Path: "/lib/active.mkv", Status: store.Verifying, Worker: "w0"})
+	h.hub.Observe(event.Event{Path: "/lib/active.mkv", Status: store.Verifying, Worker: "w0"})
 
 	row := queueRowFor(t, snapshotOf(t, h.hub), "/lib/active.mkv")
 	if row.Status != string(store.Verifying) {
