@@ -401,6 +401,8 @@ type Engine struct {
 	// grows; a bounded pass reads the difference across itself rather than the absolute
 	// figure (see budget).
 	terminal atomic.Int64
+	// requeued counts the jobs sent back to the queue with no verdict (backToQueue).
+	requeued atomic.Int64
 
 	// passes counts the scan passes IN FLIGHT, raised by RunOneshot just after it publishes
 	// this pass's snapshot and lowered when the pass returns. It answers one question: is
@@ -2145,7 +2147,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			// No verdict on the file, so none is recorded: the job goes back to the queue.
 			e.Log.Warn("the ledger could not say whether a live undo record is in the way of this swap, so nothing is "+
 				"swapped (source untouched, offered again on the next scan)", "file", f, "target", final, "err", err)
-			e.advance(ctx, f, key, store.Pending)
+			e.backToQueue(ctx, f, key)
 			return true, nil
 		}
 		e.Log.Info("skip (the undo window still holds an earlier original this swap would strand - source untouched)",
@@ -2955,7 +2957,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		e.advance(ctx, f, key, store.Pending)
+		e.backToQueue(ctx, f, key)
 		return nil
 	}
 	// abandon undoes the retention on every path below that decides NOT to swap. Such a link
@@ -3626,6 +3628,16 @@ func (e *Engine) advance(ctx context.Context, path, key string, s store.Status) 
 		e.Log.Warn("store advance failed (continuing)", "file", path, "status", s, "err", err)
 	}
 	e.emit(Event{Path: path, Status: s})
+}
+
+// backToQueue ends a job that reached no verdict on its file, because something it had to know
+// first could not be established: the row goes back to pending, and the next scan offers the file
+// again. It spends a bounded run's --limit as a verdict would. What stopped this job stops the
+// next one too, each perhaps after its encode, and a run asked for N files must not go through
+// the whole library that way.
+func (e *Engine) backToQueue(ctx context.Context, path, key string) {
+	e.requeued.Add(1)
+	e.advance(ctx, path, key, store.Pending)
 }
 
 // admitToEncoder records the decision facts on the row this job holds, as it leaves probing.

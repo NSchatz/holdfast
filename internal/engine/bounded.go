@@ -270,6 +270,8 @@ type budget struct {
 	// start is the engine's terminal count when this pass began, so the pass measures
 	// ITSELF rather than the lifetime of the process.
 	start int64
+	// startRequeued is the same for the jobs sent back to the queue without a verdict.
+	startRequeued int64
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -285,7 +287,7 @@ func (e *Engine) budgetFor(b Bound) *budget {
 	if b.Limit <= 0 && b.LimitEncodes <= 0 {
 		return nil
 	}
-	bud := &budget{e: e, start: e.terminal.Load()}
+	bud := &budget{e: e, start: e.terminal.Load(), startRequeued: e.requeued.Load()}
 	if b.Limit > 0 {
 		bud.limit = b.Limit
 	}
@@ -298,6 +300,10 @@ func (e *Engine) budgetFor(b Bound) *budget {
 
 // recorded is how many terminal outcomes THIS pass has recorded so far.
 func (b *budget) recorded() int64 { return b.e.terminal.Load() - b.start }
+
+// spent is how much of the terminal bound is used: the outcomes recorded, and the files that were
+// taken and sent back without one (backToQueue).
+func (b *budget) spent() int64 { return b.recorded() + b.e.requeued.Load() - b.startRequeued }
 
 // met reports that a bound is REACHED: this pass has recorded its full count of terminal
 // outcomes, or carried its full count of files to an encode. It only ever becomes true, so
@@ -317,7 +323,7 @@ func (b *budget) metLocked() bool {
 }
 
 // limitMet is the terminal bound reached; false where there is no terminal bound.
-func (b *budget) limitMet() bool { return b.limit > 0 && b.recorded() >= int64(b.limit) }
+func (b *budget) limitMet() bool { return b.limit > 0 && b.spent() >= int64(b.limit) }
 
 // encodesMetLocked is the encode bound reached; false where there is no encode bound.
 func (b *budget) encodesMetLocked() bool { return b.limitEncodes > 0 && b.encodes >= b.limitEncodes }
@@ -325,7 +331,7 @@ func (b *budget) encodesMetLocked() bool { return b.limitEncodes > 0 && b.encode
 // roomLocked reports whether one more file can be handed out without either bound being
 // overshot whatever every file in flight turns out to do.
 func (b *budget) roomLocked() bool {
-	if b.limit > 0 && b.recorded()+int64(b.inFlight) >= int64(b.limit) {
+	if b.limit > 0 && b.spent()+int64(b.inFlight) >= int64(b.limit) {
 		return false
 	}
 	if b.limitEncodes > 0 && b.encodes+(b.inFlight-b.inFlightEncoded) >= b.limitEncodes {
@@ -383,7 +389,7 @@ func (b *budget) reportReached() {
 		switch {
 		case limitMet:
 			e.Log.Info("bounded run: the bound was reached", "bound", boundLimit, "bound_value", b.limit,
-				"terminal_outcomes_recorded", got)
+				"terminal_outcomes_recorded", got, "sent_back_without_one", b.spent()-got)
 		case encodesMet:
 			e.Log.Info("bounded run: the bound was not reached, because the encode bound was reached first",
 				"bound", boundLimit, "bound_value", b.limit, "terminal_outcomes_recorded", got,

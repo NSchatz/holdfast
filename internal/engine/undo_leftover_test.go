@@ -173,3 +173,39 @@ func TestUndoLeftover_ASlowSweepDropsNoNewerRecord(t *testing.T) {
 		t.Errorf("the ledger holds %+v, want the second original's record", got)
 	}
 }
+
+// A ledger that fails at the one question before the swap fails for the next file too. A run asked
+// for one file must not encode the whole library to find that out.
+func TestUndoLeftover_AJobSentBackSpendsTheBound(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	var films []string
+	for _, name := range []string{"a.mkv", "b.mkv", "c.mkv"} {
+		films = append(films, r.rec.source(t, filepath.Join(r.root, "tv", name)))
+	}
+	r.restart(t, nil)
+	count := func() (n int) {
+		for _, f := range films {
+			if encoded(r.rec, f) {
+				n++
+			}
+		}
+		return n
+	}
+	r.eng.Store = &gatedStore{Store: r.ts, live: func(path string) error {
+		if encoded(r.rec, path) { // only ever at the check before the swap
+			return errors.New("disk I/O error")
+		}
+		return nil
+	}}
+	if err := r.eng.RunBounded(context.Background(), Bound{Limit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); got != 1 {
+		t.Errorf("a run bounded to one file encoded %d", got)
+	}
+	for _, f := range films {
+		if codecOf(t, r.ffprobe, f) != "h264" {
+			t.Errorf("%s was swapped", f)
+		}
+	}
+}
