@@ -269,6 +269,10 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Skipped, 0)
 			l.replace(l.src, "the encode")
 		}, "another ledger"},
+		"a link made since the swap gives the scan another path": {func(l *keptLibrary) {
+			l.swapped(l.src)
+			l.must(os.Symlink(filepath.Dir(l.src), filepath.Join(l.root, "A link")))
+		}, "another ledger"},
 		"a restored record names it": {func(l *keptLibrary) {
 			l.swapped(l.src)
 			l.record(l.src, l.kept)
@@ -352,13 +356,15 @@ func TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure(t *testing.T) {
 // exclude_paths reaches, which the walk names instead.
 func TestFindUnrecorded_CoversWhatAScanCovers(t *testing.T) {
 	l := newKeptLibrary(t, "film.mkv")
-	l.swapped(l.src)
-	l.must(os.Symlink(filepath.Dir(l.src), filepath.Join(l.root, "A link")))
-	if u := l.one(); u.Unsure != "" || !strings.HasPrefix(u.Path, filepath.Join(l.root, "A link")) {
+	link := filepath.Join(l.root, "A link")
+	l.must(os.Symlink(filepath.Dir(l.src), link))
+	byLink := filepath.Join(link, "film.mkv") // the walk reaches the folder by this name first
+	l.swapped(byLink)
+	if u := l.one(); u.Unsure != "" || u.From != byLink || u.At != AtOutput {
 		t.Errorf("got %+v, want it once, by the path the scan uses", u)
 	}
 	l.exclude = "**/Film*/**"
-	l.must(os.Remove(filepath.Join(l.root, "A link")))
+	l.must(os.Remove(link))
 	if got := l.find(); len(got) != 0 {
 		t.Errorf("an excluded folder was read: %+v", got)
 	}

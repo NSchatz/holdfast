@@ -292,7 +292,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, records []store.Retained, r
 	}
 	if !known {
 		return "this ledger has no trace of the job that kept it, so it may belong to another ledger, " +
-			"such as an earlier state_dir or a second holdfast"
+			"such as an earlier state_dir or a second holdfast, or its folder had another path then"
 	}
 	return ""
 }

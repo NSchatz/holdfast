@@ -340,8 +340,8 @@ the original may be the only copy.
 
 - the ledger is missing or cannot be read, or was written by another version of holdfast;
 - the ledger has no trace of the job that kept the file: no finished swap of a source of that size
-  at that path, and no interrupted job on that very file. The ledger may then be the wrong one, or
-  the row was pruned;
+  at that path, and no interrupted job on that very file. The ledger may then be the wrong one,
+  the row was pruned, or a scan reaches the folder by another path than it did then;
 - a job is at work on that path, or a swap there is waiting for `holdfast resolve`. A killed run
   looks like a job at work until holdfast has started again and begun a scan;
 - the file was put there, or changed in any way, less than an hour ago;
