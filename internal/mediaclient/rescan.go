@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -50,7 +50,7 @@ type Target interface {
 	Rescan(ctx context.Context, dir string) Result
 }
 
-// Hook is the post-swap rescan: an engine.Observer that, for every job that ended with a
+// Hook is the post-swap rescan: an event.Observer that, for every job that ended with a
 // replacement at its path, asks each configured target once to look at that file's
 // directory.
 //
@@ -122,11 +122,11 @@ func (h *Hook) Start() {
 	}()
 }
 
-// Observe implements engine.Observer. It acts on a TRANSITION to `done` or
+// Observe implements event.Observer. It acts on a TRANSITION to `done` or
 // `applied-despite-error` only - the two states in which the file at the path IS the
 // replacement - and on nothing else: not a progress report, not a skip, a failure, a parked
 // job or a dry run's decision. It never blocks: a full queue drops the request and says so.
-func (h *Hook) Observe(ev engine.Event) {
+func (h *Hook) Observe(ev event.Event) {
 	if ev.Progress != nil {
 		return
 	}

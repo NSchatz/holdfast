@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -50,7 +50,7 @@ func TestHook_AC2_RadarrRescansTheMovieThatOwnsTheDirectory(t *testing.T) {
 			t.Run(string(status)+"/"+tc.name, func(t *testing.T) {
 				radarr := newFake(t, arrList("/api/v3/movie", movieList))
 				logs, log := newRecorder()
-				run(t, []Target{radarrAt(radarr)}, log, engine.Event{Path: tc.file, Status: status})
+				run(t, []Target{radarrAt(radarr)}, log, event.Event{Path: tc.file, Status: status})
 
 				posts := radarr.posts()
 				if len(posts) != 1 {
@@ -106,7 +106,7 @@ func TestHook_AC3_SonarrRescansTheSeriesThatOwnsTheSeasonDirectory(t *testing.T)
 			t.Run(string(status)+"/"+tc.name, func(t *testing.T) {
 				sonarr := newFake(t, arrList("/api/v3/series", seriesList))
 				_, log := newRecorder()
-				run(t, []Target{sonarrAt(sonarr)}, log, engine.Event{Path: tc.file, Status: status})
+				run(t, []Target{sonarrAt(sonarr)}, log, event.Event{Path: tc.file, Status: status})
 
 				posts := sonarr.posts()
 				if len(posts) != 1 || posts[0].Path != "/api/v3/command" {
@@ -144,7 +144,7 @@ func TestHook_AC4_PlexGetsAPartialScanOfTheDirectoryAndNeverAWholeSection(t *tes
 			t.Run(string(status)+"/"+tc.name, func(t *testing.T) {
 				plex := newFake(t, plexSectionsHandler(sectionList))
 				_, log := newRecorder()
-				run(t, []Target{plexAt(plex)}, log, engine.Event{Path: tc.file, Status: status})
+				run(t, []Target{plexAt(plex)}, log, event.Event{Path: tc.file, Status: status})
 
 				posts := plex.posts()
 				if len(posts) != 1 {
@@ -245,7 +245,7 @@ func TestHook_AC5_NothingIsSentForAnyOtherEvent(t *testing.T) {
 	logs, log := newRecorder()
 
 	const file = "/mnt/media/movies/Film/film.mkv"
-	events := []engine.Event{
+	events := []event.Event{
 		{Path: file, Status: store.Skipped, Outcome: &store.Outcome{}},
 		{Path: file, Status: store.Failed, Outcome: &store.Outcome{}},
 		{Path: file, Status: store.Indeterminate, Outcome: &store.Outcome{}},
@@ -253,9 +253,9 @@ func TestHook_AC5_NothingIsSentForAnyOtherEvent(t *testing.T) {
 		{Path: file, Status: store.Probing},
 		{Path: file, Status: store.Encoding},
 		{Path: file, Status: store.Verifying},
-		{Path: file, Status: store.Encoding, Progress: &engine.Progress{}},
-		{Path: file, Status: store.Done, Progress: &engine.Progress{}},
-		{Path: file, Status: store.AppliedDespiteError, Progress: &engine.Progress{}},
+		{Path: file, Status: store.Encoding, Progress: &event.Progress{}},
+		{Path: file, Status: store.Done, Progress: &event.Progress{}},
+		{Path: file, Status: store.AppliedDespiteError, Progress: &event.Progress{}},
 	}
 	run(t, []Target{radarrAt(radarr), sonarrAt(sonarr), plexAt(plex)}, log, events...)
 

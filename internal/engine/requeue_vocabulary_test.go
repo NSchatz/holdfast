@@ -36,9 +36,9 @@ var mutableSkipGuards = map[string]bool{
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every
-// terminal Skip* token this package declares is in SkipGuards, apart from the mutable
-// guards above. Its subject is this package's own vocabulary, so it is asserted in the
-// package whose declarations it reads.
+// terminal Skip* token is in SkipGuards, apart from the mutable guards above. The tokens
+// are declared in internal/event, so that is the source it reads; it is asserted here,
+// beside the Requeue that answers from the list.
 //
 // A terminal row records the configuration keys its decision actually READ, and a scan
 // re-opens a row whose recorded values no longer match the configuration in force. A
@@ -58,12 +58,12 @@ func TestSkipGuards_EveryTerminalSkipTokenIsRequeueable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("locate the repository root: %v", err)
 	}
-	declared := skipVocabulary(t, filepath.Join(root, "internal", "engine"))
+	declared := skipVocabulary(t, filepath.Join(root, "internal", "event"))
 
 	// Anti-vacuity, both halves: a parse that found nothing, or a vocabulary the verb
 	// accepts nothing out of, satisfies the loop below without checking anything.
 	if len(declared) < 10 {
-		t.Fatalf("only %d Skip* constant(s) were parsed out of the engine package (%v) - the "+
+		t.Fatalf("only %d Skip* constant(s) were parsed out of internal/event (%v) - the "+
 			"vocabulary is not being read, so nothing below is being checked",
 			len(declared), sortedNames(declared))
 	}
@@ -86,7 +86,7 @@ func TestSkipGuards_EveryTerminalSkipTokenIsRequeueable(t *testing.T) {
 	sort.Strings(orphans)
 
 	if len(orphans) > 0 {
-		t.Errorf("%v declared in internal/engine but absent from SkipGuards, and not one of "+
+		t.Errorf("%v declared in internal/event but absent from SkipGuards, and not one of "+
 			"the mutable guards SkipGuards is documented as omitting (%v).\n"+
 			"A terminal guard that reads no configuration key records nothing read, so no "+
 			"configuration change re-opens its rows; `requeue --guard <token>` is the only "+

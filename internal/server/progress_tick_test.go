@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -45,10 +45,10 @@ func TestSnapshot_ProgressTickDoesNotRunTheAggregates(t *testing.T) {
 	cs.reset()
 	for i := 0; i < 5; i++ {
 		pos := float64(i)
-		hub.Observe(engine.Event{
+		hub.Observe(event.Event{
 			Path:     "/lib/running.mkv",
 			Status:   store.Encoding,
-			Progress: &engine.Progress{PositionSec: pos},
+			Progress: &event.Progress{PositionSec: pos},
 		})
 		advance(ledgerFigureInterval)
 		after := frameFrom(t, sub, "the frame a progress report published")
@@ -77,7 +77,7 @@ func TestSnapshot_ProgressTickDoesNotRunTheAggregates_ATransitionStillRefreshes(
 
 	cs.reset()
 	advance(ledgerFigureInterval)
-	hub.Observe(engine.Event{Path: "/lib/done.mkv", Status: store.Done})
+	hub.Observe(event.Event{Path: "/lib/done.mkv", Status: store.Done})
 	frameFrom(t, sub, "the frame a transition published")
 	settle(t, hub)
 

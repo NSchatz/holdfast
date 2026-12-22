@@ -11,18 +11,6 @@ import (
 	"github.com/NSchatz/holdfast/internal/probe"
 )
 
-// Progress is one live report from a RUNNING encoder: how far through the source it has
-// got. It is live state about a process, never a ledger fact, so nothing here is persisted.
-//
-// PositionSec is the position in the SOURCE timeline, in seconds. DurationSec is the
-// length it is measured against, or nil when the container reports none. nil is UNKNOWN
-// and must be rendered as such: a zero would read as an encode complete the instant it
-// starts.
-type Progress struct {
-	PositionSec float64
-	DurationSec *float64
-}
-
 // ProgressSink receives live Progress reports from a running encode. It MUST be
 // non-blocking: it is called from the goroutine draining the encoder's progress pipe, so a
 // sink that blocked would stop that drain, fill the pipe and block ffmpeg itself on a

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -52,7 +52,7 @@ func TestExposition_NamesNoLibraryPath(t *testing.T) {
 		t.Fatalf("Finish(done): %v", err)
 	}
 	claim(paths[1])
-	if err := st.Finish(ctx, paths[1], "fp", store.Skipped, &store.Outcome{Reason: engine.SkipLowBitrate}, 3); err != nil {
+	if err := st.Finish(ctx, paths[1], "fp", store.Skipped, &store.Outcome{Reason: event.SkipLowBitrate}, 3); err != nil {
 		t.Fatalf("Finish(skipped): %v", err)
 	}
 	claim(paths[2])
@@ -63,9 +63,9 @@ func TestExposition_NamesNoLibraryPath(t *testing.T) {
 	// The observer path too: these are the events the daemon feeds the collectors, and
 	// they carry an Outcome, which is where a path would most plausibly arrive.
 	m.Observe(doneEvent(4096, 2*time.Second, 96.5))
-	m.Observe(engine.Event{Status: store.Skipped, Path: paths[1]})
-	m.Observe(engine.Event{Status: store.Failed, Path: paths[2]})
-	m.Observe(engine.Event{Status: store.Encoding, Path: paths[0]})
+	m.Observe(event.Event{Status: store.Skipped, Path: paths[1]})
+	m.Observe(event.Event{Status: store.Failed, Path: paths[2]})
+	m.Observe(event.Event{Status: store.Encoding, Path: paths[0]})
 
 	body := scrape(t, m)
 

@@ -156,7 +156,7 @@ type Outcome struct {
 	// FINAL it says so in front of that text rather than instead of it: an operator
 	// reading the row learns both that it will not be tried again and what rejected it,
 	// without going to the logs. For Skipped it is the name of the GUARD that fired - a
-	// stable token from internal/engine, not prose, so a UI can key off it. Done needs
+	// stable token from internal/event, not prose, so a UI can key off it. Done needs
 	// no excuse and leaves it "".
 	Reason string
 
@@ -476,7 +476,7 @@ type DecisionFacts struct {
 // records no inputs at all - and a rule enforced only in internal/engine would be a rule
 // with one check in front of an irreversible act.
 //
-// internal/engine defines its SkipRestoredOriginal as this constant, so there is exactly
+// internal/event defines its SkipRestoredOriginal as this constant, so there is exactly
 // one spelling of a token that is a stored wire format.
 const GuardRestoredOriginal = "restored-original"
 

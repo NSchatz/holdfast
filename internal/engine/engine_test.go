@@ -2576,21 +2576,22 @@ func TestProcessFile_StreamCopiesAttachedCoverArt(t *testing.T) {
 // rather than a habit: every token in the engine's closed skip vocabulary must appear in
 // the shipped enumeration an operator looks a `reason` up in.
 //
-// It reads the vocabulary out of the PACKAGE SOURCE rather than from a list maintained
-// beside it, because a hand-kept list is the thing that goes stale: a token added as a
-// constant and forgotten in the list would ship undocumented and this test would still
-// pass. Parsing the declarations means the only way to add a token is to add a constant,
-// and the only way to add a constant without reding this test is to document it.
+// It reads the vocabulary out of the SOURCE of internal/event, which declares it, rather
+// than from a list maintained beside it, because a hand-kept list is the thing that goes
+// stale: a token added as a constant and forgotten in the list would ship undocumented and
+// this test would still pass. Parsing the declarations means the only way to add a token is
+// to add a constant, and the only way to add a constant without reding this test is to
+// document it.
 func TestSkipVocabularyIsDocumented(t *testing.T) {
 	root, err := corpus.RepoRoot(".")
 	if err != nil {
 		t.Fatalf("locate the repository root: %v", err)
 	}
 
-	vocabulary := skipVocabulary(t, filepath.Join(root, "internal", "engine"))
+	vocabulary := skipVocabulary(t, filepath.Join(root, "internal", "event"))
 	// Anti-vacuity: a parse that found nothing would satisfy every loop below.
 	if len(vocabulary) < 10 {
-		t.Fatalf("only %d Skip* constant(s) were parsed out of the engine package (%v) - the "+
+		t.Fatalf("only %d Skip* constant(s) were parsed out of internal/event (%v) - the "+
 			"vocabulary is not being read, so nothing below is being checked", len(vocabulary), vocabulary)
 	}
 	if got := vocabulary["SkipMultiVideoStream"]; got != "multi-video-stream" {

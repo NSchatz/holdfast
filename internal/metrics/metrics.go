@@ -1,5 +1,5 @@
 // Package metrics exposes Prometheus instrumentation for the transcoder
-// (TRANSCODE-8). It is a pure observer: it subscribes to engine.Event notifications
+// (TRANSCODE-8). It is a pure observer: it subscribes to event.Event notifications
 // and reads the store on scrape - it never touches a media file or influences the
 // engine, so it cannot affect the data-safety invariant. Metrics are best-effort; a
 // store hiccup on scrape simply omits the one gauge that read would have filled.
@@ -18,7 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -132,8 +132,8 @@ func New(st store.Store, log *slog.Logger) *Metrics {
 			Buckets: []float64{20, 25, 28, 30, 32, 35, 40, 45, 50, 60},
 		}),
 		healthChecked: newHealthChecked(),
-		guards:        vocabulary(append(append([]string{}, engine.SkipVocabulary...), GuardUnclassified)),
-		gates:         vocabulary(engine.GateVocabulary),
+		guards:        vocabulary(append(append([]string{}, event.SkipVocabulary...), GuardUnclassified)),
+		gates:         vocabulary(event.GateVocabulary),
 	}
 	// Pre-create the outcome series so they read 0 (not absent) before the first event.
 	// The two FILESYSTEM-1 outcomes get their own series rather than being folded into
@@ -192,12 +192,12 @@ func vocabulary(values []string) map[string]bool {
 	return out
 }
 
-// Observe implements engine.Observer. It runs on an engine worker goroutine, so it
+// Observe implements event.Observer. It runs on an engine worker goroutine, so it
 // only does cheap, non-blocking counter/histogram updates (prometheus client metrics
 // are lock-free/atomic) - it never blocks an encode. Only terminal transitions are
 // counted; the Done rich event (emitted exactly once) also carries the reclaimed
 // bytes, encode duration, and VMAF scores.
-func (m *Metrics) Observe(ev engine.Event) {
+func (m *Metrics) Observe(ev event.Event) {
 	switch ev.Status {
 	case store.Done:
 		m.filesTotal.WithLabelValues("done").Inc()
@@ -257,10 +257,10 @@ func (m *Metrics) Observe(ev engine.Event) {
 // guardOf is the label value a skipped event is counted under: the guard token the engine
 // recorded, when it is one this build knows, and the fallback otherwise.
 //
-// Membership is decided against the engine's Skip* CONSTANT SET (engine.SkipVocabulary),
-// which is not engine.SkipGuards: that one is the smaller vocabulary `requeue --guard`
+// Membership is decided against the engine's Skip* CONSTANT SET (event.SkipVocabulary),
+// which is not event.SkipGuards: that one is the smaller vocabulary `requeue --guard`
 // accepts and omits the mutable guards, which do fire in ordinary operation.
-func (m *Metrics) guardOf(ev engine.Event) string {
+func (m *Metrics) guardOf(ev event.Event) string {
 	if ev.Outcome != nil && m.guards[ev.Outcome.Reason] {
 		return ev.Outcome.Reason
 	}
@@ -271,11 +271,11 @@ func (m *Metrics) guardOf(ev engine.Event) string {
 // at the line that refused the job, or the vocabulary's own fallback when the event
 // carries none. The Reason text is never consulted - it is unbounded, and a classifier
 // matching on it drifts the moment a message is reworded.
-func (m *Metrics) gateOf(ev engine.Event) string {
+func (m *Metrics) gateOf(ev event.Event) string {
 	if m.gates[ev.Gate] {
 		return ev.Gate
 	}
-	return engine.GateOther
+	return event.GateOther
 }
 
 // Handler returns the /metrics HTTP handler for this metric set's registry.
