@@ -124,6 +124,10 @@ runner ignores. Each names a package, its files and its tests. How a slice runs:
 - On a pull request a slice is diff-scoped like everything else: only a change to a slice
   file mutates it, so a pull request that does not touch those files does not pay for it.
 
+`pr.yml` also runs the `internal/engine` slice's named tests once, under `-race` and with
+nothing mutated, on every pull request that reaches the engine (`mutation-gate slice`).
+It reads the same list, so a test named here is a test a pull request waits for.
+
 The named tests are the fast ones: stubs for the prober and VMAF, real files built by the
 test rather than real encodes, and the few real-ffmpeg cases that build a two-second
 fixture. A test that needs a full encode stays out of the slice; what it asserts is

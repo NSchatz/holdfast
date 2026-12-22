@@ -13,8 +13,9 @@
 #
 # Fail-safe: when in doubt it runs MORE. A diff it cannot compute, or a change to the
 # Makefile, a workflow or this script, runs every package and every check. internal/engine is
-# the one exception: its suite is the real-encode proof (~2000 s of a full run), so a PR only
-# vets and staticchecks it, and the nightly full gate runs it.
+# the one exception: its suite is the real-encode proof (795-1030 s of a full run), so it is
+# never in pkgs. A PR vets and staticchecks it and runs its fast tests (engine_fast: the ones
+# its mutation slice names in .gremlins.yaml); the nightly full gate runs the whole suite.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -103,6 +104,8 @@ st() { "$@" && echo 0 || echo 1; }
 
 echo "pkgs=${pkgs[*]}"
 echo "vet=${vet[*]}"
+# The engine's fast tests: whenever the engine is vetted, and when their list or runner changed.
+flag engine_fast                "$( { in_vet internal/engine || has '^(\.gremlins\.yaml$|scripts/mutation(-gate)?/)'; } && echo 0 || echo 1)"
 flag ui                         "$(st has '^(web/|scripts/ui\.sh$|internal/ui/)')"
 flag check_pins_selftest        "$(st has '^(scripts/check-pins|testdata/(rename-guard-allow|staged)\.conf$)')"
 flag install_ffmpeg_selftest    "$(st has '^(scripts/install-ffmpeg|Dockerfile$)')"

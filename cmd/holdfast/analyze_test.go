@@ -1152,8 +1152,10 @@ func TestAnalyze_AnInterruptedRunLeavesNothingBehind(t *testing.T) {
 	dir := t.TempDir()
 	started := filepath.Join(dir, "started")
 	// A probe that announces itself and then hangs, so the interruption lands INSIDE
-	// the pass rather than at a moment the test guessed at.
-	t.Setenv("HOLDFAST_FFPROBE", fakeTool(t, dir, "ffprobe", "touch "+started+"\nsleep 30\n"))
+	// the pass rather than at a moment the test guessed at. It execs the sleep, so it is one
+	// process as ffprobe is: a child sleep would outlive the interruption holding the probe's
+	// stdout open, and the pass would wait the 30 seconds out.
+	t.Setenv("HOLDFAST_FFPROBE", fakeTool(t, dir, "ffprobe", "touch "+started+"\nexec sleep 30\n"))
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {

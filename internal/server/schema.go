@@ -2,7 +2,7 @@ package server
 
 // The self-describing HTTP surface (http-surface H4, S0128).
 //
-// The document served at GET /api/schema is GENERATED, at request time, from two things
+// The document served at GET /api/schema is GENERATED, by the running process, from two things
 // this package already holds and nothing else:
 //
 //   - the ROUTES come from chi's own router, walked. There is no list of paths in this
@@ -410,6 +410,8 @@ func declaredResponses() (map[string][]Response, error) {
 
 		"GET " + SchemaPath: {
 			{Status: http.StatusOK, MediaType: mediaJSON, Body: body(Document{})},
+			// The client's If-None-Match named the copy this build serves.
+			{Status: http.StatusNotModified, MediaType: "", Body: Shape{Kind: kindEmpty}},
 			text(http.StatusInternalServerError),
 		},
 
@@ -805,14 +807,16 @@ func jsonKindOf(v any) string {
 // and nothing else - no credential, no configured filesystem path, no per-file datum - so
 // there is nothing behind it for a credential to protect, and a caller has to be able to
 // read the surface before it can authenticate against it.
-func (s *Server) handleSchema(w http.ResponseWriter, _ *http.Request) {
-	b, err := s.SurfaceJSON()
+//
+// It is no-cache and not immutable: a client keeps its copy and asks each time whether it
+// is still this build's, so an upgrade is seen by the first request after it.
+func (s *Server) handleSchema(w http.ResponseWriter, r *http.Request) {
+	body, err := s.surface()
 	if err != nil {
 		s.log.Warn("could not generate the surface document", "err", err)
 		http.Error(w, "internal error generating the API surface document", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", mediaJSON)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b)
+	w.Header().Set("Cache-Control", "no-cache")
+	body.serve(w, r, true)
 }

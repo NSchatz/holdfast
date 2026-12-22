@@ -456,67 +456,74 @@ func fingerprintOf(t *testing.T, path string) string {
 // directory, so the second one knows what it knows because it read the ledger off
 // disk, not because this test told it.
 func TestRestore_SurvivesARestart(t *testing.T) {
-	t.Run("restore", func(t *testing.T) {
-		cfgPath, _, state, src := undoLibrary(t, 24, "")
-		before := sha256File(t, src)
+	// Grouped, so this test's own reported time (what the PR shards are dealt by) includes
+	// its parallel cases: a parent's time leaves out the parallel children it waits for.
+	t.Run("processes", func(t *testing.T) {
+		// The two cases share nothing: each has its own library, state directory and processes.
+		t.Run("restore", func(t *testing.T) {
+			t.Parallel()
+			cfgPath, _, state, src := undoLibrary(t, 24, "preset: ultrafast\n")
+			before := sha256File(t, src)
 
-		if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
-			t.Fatalf("the first process exited %d:\n%s", code, out)
-		}
-		if sha256File(t, src) == before {
-			t.Fatal("the first process did not swap, so there is nothing to restore across the restart")
-		}
+			if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
+				t.Fatalf("the first process exited %d:\n%s", code, out)
+			}
+			if sha256File(t, src) == before {
+				t.Fatal("the first process did not swap, so there is nothing to restore across the restart")
+			}
 
-		// A second process, listing what a first process retained.
-		code, out := cliProcess(t, "restore", "--config", cfgPath)
-		if code != 0 {
-			t.Fatalf("listing exited %d:\n%s", code, out)
-		}
-		if !strings.Contains(out, src) {
-			t.Errorf("a second process does not see the original the first one retained:\n%s", out)
-		}
+			// A second process, listing what a first process retained.
+			code, out := cliProcess(t, "restore", "--config", cfgPath)
+			if code != 0 {
+				t.Fatalf("listing exited %d:\n%s", code, out)
+			}
+			if !strings.Contains(out, src) {
+				t.Errorf("a second process does not see the original the first one retained:\n%s", out)
+			}
 
-		// A third process, restoring it.
-		code, out = cliProcess(t, "restore", "--config", cfgPath, src)
-		if code != 0 {
-			t.Fatalf("restoring from a second process exited %d:\n%s", code, out)
-		}
-		if got := sha256File(t, src); got != before {
-			t.Errorf("the file restored by a later process is not the pre-swap source:\n  got  %s\n  want %s", got, before)
-		}
-		_ = state
-	})
+			// A third process, restoring it.
+			code, out = cliProcess(t, "restore", "--config", cfgPath, src)
+			if code != 0 {
+				t.Fatalf("restoring from a second process exited %d:\n%s", code, out)
+			}
+			if got := sha256File(t, src); got != before {
+				t.Errorf("the file restored by a later process is not the pre-swap source:\n  got  %s\n  want %s", got, before)
+			}
+			_ = state
+		})
 
-	t.Run("release", func(t *testing.T) {
-		cfgPath, _, state, src := undoLibrary(t, 1, "")
-		if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
-			t.Fatalf("the first process exited %d:\n%s", code, out)
-		}
-		st := openStore(t, state)
-		r := onlyRetention(t, st)
-		expired := r
-		expired.ExpiresAt = time.Now().Add(-time.Minute).Unix()
-		if err := st.Retain(context.Background(), expired); err != nil {
-			t.Fatal(err)
-		}
-		st.Close()
+		t.Run("release", func(t *testing.T) {
+			t.Parallel()
+			cfgPath, _, state, src := undoLibrary(t, 1, "preset: ultrafast\n")
+			if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
+				t.Fatalf("the first process exited %d:\n%s", code, out)
+			}
+			st := openStore(t, state)
+			r := onlyRetention(t, st)
+			expired := r
+			expired.ExpiresAt = time.Now().Add(-time.Minute).Unix()
+			if err := st.Retain(context.Background(), expired); err != nil {
+				t.Fatal(err)
+			}
+			st.Close()
 
-		// A second process, releasing what a first process retained.
-		if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
-			t.Fatalf("the second process exited %d:\n%s", code, out)
-		}
-		if fileExists(r.RetainedPath) {
-			t.Error("a later process did not release the expired retention a first one took")
-		}
-		st2 := openStore(t, state)
-		if rows, err := st2.ListRetained(context.Background()); err != nil {
-			t.Fatal(err)
-		} else if len(rows) != 0 {
-			t.Errorf("a later process did not drop the released record: %+v", rows)
-		}
-		if !fileExists(src) {
-			t.Error("the release removed the library file rather than the retained original")
-		}
+			// A second process, releasing what a first process retained.
+			if code, out := cliProcess(t, "run", "--config", cfgPath); code != 0 {
+				t.Fatalf("the second process exited %d:\n%s", code, out)
+			}
+			if fileExists(r.RetainedPath) {
+				t.Error("a later process did not release the expired retention a first one took")
+			}
+			st2 := openStore(t, state)
+			if rows, err := st2.ListRetained(context.Background()); err != nil {
+				t.Fatal(err)
+			} else if len(rows) != 0 {
+				t.Errorf("a later process did not drop the released record: %+v", rows)
+			}
+			if !fileExists(src) {
+				t.Error("the release removed the library file rather than the retained original")
+			}
+		})
 	})
 }
 
