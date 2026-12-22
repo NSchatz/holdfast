@@ -53,27 +53,30 @@ type RootTotal struct {
 	BasisSavedBytes  int64
 }
 
+// rootTotalsQuery is RootTotals' one query: ?1 is would-transcode, ?2 is done. Every column it
+// names is in idx_jobs_root_totals, so it is answered from that index and never from the
+// table; one that is not would put a row fetch per matching row back.
+const (
+	rootCandidate   = `status = ?1`
+	rootBasis       = `status = ?2 AND source_bytes IS NOT NULL AND output_bytes IS NOT NULL`
+	rootTotalsQuery = `SELECT COALESCE(library_root, '') AS root,
+			COUNT(CASE WHEN ` + rootCandidate + ` AND source_bytes IS NOT NULL THEN 1 END),
+			COUNT(CASE WHEN ` + rootCandidate + ` AND source_bytes IS NULL THEN 1 END),
+			COALESCE(SUM(CASE WHEN ` + rootCandidate + ` THEN source_bytes END), 0),
+			COUNT(CASE WHEN ` + rootBasis + ` THEN 1 END),
+			COALESCE(SUM(CASE WHEN ` + rootBasis + ` THEN source_bytes END), 0),
+			COALESCE(SUM(CASE WHEN ` + rootBasis + ` THEN source_bytes - output_bytes END), 0)
+		 FROM jobs WHERE status IN (?1, ?2)
+		 GROUP BY root ORDER BY root`
+)
+
 // RootTotals is documented on the Store interface.
 //
 // One query, grouped by the recorded root, so no root's figure can disagree with another's
 // by being computed a second way. SQLite's SUM over integers raises an error on overflow
 // rather than wrapping, so a sum this cannot hold is a failed read and never a wrong number.
 func (s *SQLite) RootTotals(ctx context.Context) ([]RootTotal, error) {
-	const (
-		candidate = `status = ?1`
-		basis     = `status = ?2 AND source_bytes IS NOT NULL AND output_bytes IS NOT NULL`
-	)
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT COALESCE(library_root, '') AS root,
-			COUNT(CASE WHEN `+candidate+` AND source_bytes IS NOT NULL THEN 1 END),
-			COUNT(CASE WHEN `+candidate+` AND source_bytes IS NULL THEN 1 END),
-			COALESCE(SUM(CASE WHEN `+candidate+` THEN source_bytes END), 0),
-			COUNT(CASE WHEN `+basis+` THEN 1 END),
-			COALESCE(SUM(CASE WHEN `+basis+` THEN source_bytes END), 0),
-			COALESCE(SUM(CASE WHEN `+basis+` THEN source_bytes - output_bytes END), 0)
-		 FROM jobs WHERE status IN (?1, ?2)
-		 GROUP BY root ORDER BY root`,
-		string(WouldTranscode), string(Done))
+	rows, err := s.db.QueryContext(ctx, rootTotalsQuery, string(WouldTranscode), string(Done))
 	if err != nil {
 		return nil, fmt.Errorf("store: root totals: %w", err)
 	}

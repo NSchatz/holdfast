@@ -1250,6 +1250,7 @@ func TestMigrations_ShippedTextIsNeverEdited(t *testing.T) {
 		{"node leases", "086cefc6b3e841922fa381d2275b06714b4ed0a4c9c31943973c218036e547fc"},
 		{"playback evidence", "5c0b869c4f1b48943cf792023358912ff4b4df8e2083035633f9bbb43eb17a43"},
 		{"paged ledger read index", "b3c0a37b085b209308cfd7a0046b857965f251eaed69f5ec9f954d5d9e920587"},
+		{"per-root totals index", "4dca38d8ed8f330d02d0e983357e0ac27af0d3dfa58e744b6d509c144e4e305b"},
 	}
 	if len(migrations) < len(shipped) {
 		t.Fatalf("migrations has %d entries, fewer than the %d that have shipped - an entry was "+
@@ -1322,7 +1323,7 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 	// A fixture below this build's version must be recognisably an OLDER database rather
 	// than this one wearing an older number, and what says so is the shape the NEWEST step
-	// adds. That shape is an INDEX (the paged read's), so the question is asked of
+	// adds. That shape is an INDEX (the per-root totals'), so the question is asked of
 	// sqlite_master.
 	if version < len(migrations) && hasIndex(t, db, newestStepIndex) {
 		t.Fatalf("a v%d fixture already carries the %s index, which the newest step creates - it is not an older database",
@@ -1341,7 +1342,7 @@ func atShippedVersion(t *testing.T, path string, version int) {
 // migrations slice: a step appended after this one moves it, along with the wind-back
 // fixtures. Where that step adds a table or a column instead, this names that and the two
 // readers ask hasTable or hasColumn.
-const newestStepIndex = "idx_jobs_page"
+const newestStepIndex = "idx_jobs_root_totals"
 
 // stampedFromVersion is the step that added the per-record version stamp. It is looked up
 // in the history rather than written out, so appending a step cannot move it by accident.
