@@ -12,11 +12,18 @@ package engine
 // encode. And right before the original is linked, with the paths locked (lockSwapPaths) from
 // there until the record is written: the record is written after the rename, where a refusal by
 // the store would come too late.
+//
+// The first asks by path, since it is asked of every file on every scan. The other two also find a
+// record that knows the file by another name (recordAtThePlace).
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
@@ -46,6 +53,63 @@ func recordInTheWay(ctx context.Context, r LedgerReader, cfg *config.Config, f, 
 		}
 	}
 	return nil, nil
+}
+
+// recordAtThePlace returns a live undo record that knows one of paths by another name: through a
+// link to its folder, or in another case on storage that ignores case. Such a record is always in
+// the way, even one of this very file: a swap under this name would leave two records of one link,
+// and the first to expire would remove what the other still promises. A record with the same file name
+// in a folder that is there and cannot be looked at may be one: that is an error, and no answer.
+func recordAtThePlace(ctx context.Context, r LedgerReader, paths ...string) (*store.Retained, error) {
+	rows, err := r.ListRetained(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var doubt error
+	for _, rec := range rows {
+		for _, named := range []string{rec.SourcePath, rec.SwappedPath} {
+			for _, p := range paths {
+				if filepath.Clean(named) == filepath.Clean(p) || !strings.EqualFold(filepath.Base(named), filepath.Base(p)) {
+					continue
+				}
+				if sameEntry(named, p) {
+					return &rec, nil
+				}
+				if _, err := os.Stat(filepath.Dir(named)); err != nil && !notThere(err) && doubt == nil {
+					doubt = fmt.Errorf("the undo record of %s may be of this file under another name, and its folder cannot be looked at: %w",
+						rec.SourcePath, err)
+				}
+			}
+		}
+	}
+	return nil, doubt
+}
+
+// listedOnce asks the ledger for its undo records once and keeps the answer, for a pass that writes
+// nothing and would ask again for every file.
+type listedOnce struct {
+	LedgerReader
+	once sync.Once
+	rows []store.Retained
+	err  error
+}
+
+func (l *listedOnce) ListRetained(ctx context.Context) ([]store.Retained, error) {
+	l.once.Do(func() { l.rows, l.err = l.LedgerReader.ListRetained(ctx) })
+	return l.rows, l.err
+}
+
+// noRecords is a fresh install's ledger, which is not there yet.
+type noRecords struct{ LedgerReader }
+
+func (noRecords) ListRetained(context.Context) ([]store.Retained, error) { return nil, nil }
+
+// ledger is what a job reads undo records through.
+func (e *Engine) ledger() LedgerReader {
+	if once := e.dryRecords.Load(); once != nil {
+		return once
+	}
+	return e.Store
 }
 
 // recordInTheWay asks the engine's own ledger.
@@ -120,7 +184,8 @@ func (e *Engine) reportUnrecorded(ctx context.Context, f, retained string, err e
 }
 
 // sayNotRetained says that f, at fingerprint key, is skipped because its original could not be
-// retained. It is a warning where a link that may be the last copy of an original is left behind.
+// retained. It is a warning where a link that may be the last copy of an original is left behind, and
+// where somebody has to change who owns or may write the files.
 func (e *Engine) sayNotRetained(f, key, state string, err error) {
 	if errors.Is(err, errLinkUnproven) {
 		e.Log.Warn("skip (the original was linked, but the link or the source could not be read afterwards, so the link is kept - "+state+")",
@@ -133,5 +198,15 @@ func (e *Engine) sayNotRetained(f, key, state string, err error) {
 			"next", "unless `holdfast restore` lists it, move it back or remove it by hand; the file is taken on the next scan after that")
 		return
 	}
-	e.Log.Info("skip (the original could not be retained, so the swap could not be undone - "+state+")", "file", f, "err", err)
+	say := e.Log.Info
+	args := []any{"file", f, "err", err}
+	if refused := (*linkRefusedError)(nil); errors.As(err, &refused) {
+		if _, said := e.ownersSaid.LoadOrStore(refused.uid, true); !said {
+			say = e.Log.Warn // once for each owner, since it is the same for all their files
+			args = append(args, "owner", userName(refused.uid),
+				"next", "run holdfast as the owner of these files, or give it write access to them, or set undo_window_hours: 0; "+
+					"every other file of this owner it may not write to is skipped too")
+		}
+	}
+	say("skip (the original could not be retained, so the swap could not be undone - "+state+")", args...)
 }

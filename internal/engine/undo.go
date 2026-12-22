@@ -38,6 +38,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
@@ -157,12 +158,29 @@ type UndoWindow struct {
 	// start to compare with.
 	storage *storageGuard
 
+	// links is the system's rule about who may link a file.
+	links linkRule
+
 	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
 	// place and looking for the retained original again. Production leaves it nil.
 	beforeLastLook func()
 
 	// renameFn, when non-nil, replaces the move a Restore makes. Production leaves it nil.
 	renameFn func(oldpath, newpath string) error
+
+	// reads answers for the ledger where nothing is written: a plan, and a dry run. nil asks Store.
+	reads LedgerReader
+}
+
+// reader is what this window reads the ledger through, nil where there is none.
+func (u *UndoWindow) reader() LedgerReader {
+	switch {
+	case u.reads != nil:
+		return u.reads
+	case u.Store != nil:
+		return u.Store
+	}
+	return nil
 }
 
 // NewUndoWindow builds the undo surface over a store.
@@ -180,6 +198,10 @@ func (e *Engine) undo() *UndoWindow {
 	u.now = e.undoNow
 	u.afterArea = e.hookUndoArea
 	u.storage = e.storageGuard()
+	u.links = e.linkRule
+	if once := e.dryRecords.Load(); once != nil {
+		u.reads = once
+	}
 	return u
 }
 
@@ -388,9 +410,15 @@ func earlierOriginalAt(src, fingerprint string) (path string, ok bool) {
 func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) error {
 	dst := retainedPathFor(src, fingerprint)
 	area := filepath.Dir(dst)
-	if u.Store != nil {
+	if u.reader() != nil {
 		if _, doubt, err := u.recordsOf(ctx, dst); err == nil && doubt != nil {
 			return doubt
+		}
+	}
+	earlier := legacyRetainedPathFor(src, fingerprint)
+	if _, err := os.Lstat(dst); notThere(err) && (earlier == dst || !sameRegularFile(src, earlier)) {
+		if err := u.links.refuses(src); err != nil {
+			return err // no link is there to use again, and none can be made
 		}
 	}
 	fi, err := os.Stat(area)
@@ -404,7 +432,10 @@ func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) 
 		return err
 	}
 	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
-		return errRetentionExists
+		return fmt.Errorf("%w (%s)", errRetentionExists, dst)
+	}
+	if earlier != dst && sameRegularFile(src, earlier) {
+		return u.earlierLinkStays(ctx, earlier)
 	}
 	return nil
 }
@@ -513,14 +544,8 @@ func (u *UndoWindow) carryEarlierLink(ctx context.Context, src, fingerprint, dst
 	if !sameRegularFile(src, earlier) {
 		return nil
 	}
-	recorded, err := u.recordNames(ctx, earlier)
-	if err != nil {
-		return fmt.Errorf("could not establish whether a retention record names %s, the link an earlier build "+
-			"took for this original, so it is left where it is: %w", earlier, err)
-	}
-	if recorded {
-		return fmt.Errorf("%w (%s): it is released at its recorded expiry, and this file is taken on the scan after that",
-			errEarlierRetentionRecorded, earlier)
+	if err := u.earlierLinkStays(ctx, earlier); err != nil {
+		return err
 	}
 	switch _, err := os.Lstat(dst); {
 	case errors.Is(err, os.ErrNotExist):
@@ -545,6 +570,20 @@ func (u *UndoWindow) carryEarlierLink(ctx context.Context, src, fingerprint, dst
 	}
 }
 
+// earlierLinkStays is why earlier, the link an earlier build took, may not be moved, or nil.
+func (u *UndoWindow) earlierLinkStays(ctx context.Context, earlier string) error {
+	recorded, err := u.recordNames(ctx, earlier)
+	if err != nil {
+		return fmt.Errorf("could not establish whether a retention record names %s, the link an earlier build "+
+			"took for this original, so it is left where it is: %w", earlier, err)
+	}
+	if recorded {
+		return fmt.Errorf("%w (%s): it is released at its recorded expiry, and this file is taken on the scan after that",
+			errEarlierRetentionRecorded, earlier)
+	}
+	return nil
+}
+
 // sameRegularFile is sameFile for a path b that is itself a regular file: a hard link to
 // a's inode, never a symbolic link that resolves to it. It is what licenses moving or
 // removing b as a second name for a's bytes.
@@ -556,7 +595,7 @@ func sameRegularFile(a, b string) bool {
 // recordNames reports whether a live retention record names path as its retained file (recordsOf). A
 // record that may, and cannot be compared, is an error, unless another one does.
 func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error) {
-	if u.Store == nil {
+	if u.reader() == nil {
 		return false, errors.New("there is no ledger to ask")
 	}
 	named, doubt, err := u.recordsOf(ctx, path)
@@ -569,7 +608,7 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 // recordsOf is every live retention record that names path as its retained file, under whatever name
 // the record knows its folder by. doubt is why one more, which may, cannot be compared.
 func (u *UndoWindow) recordsOf(ctx context.Context, path string) (named []store.Retained, doubt, err error) {
-	rows, err := u.Store.ListRetained(ctx)
+	rows, err := u.reader().ListRetained(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -585,8 +624,8 @@ func (u *UndoWindow) recordsOf(ctx context.Context, path string) (named []store.
 
 // folderOutOfSight is why nobody can say which folder r's retained original is in, or nil. The path
 // may go through a link that has since been removed, to a folder that is still there under another
-// name. A record like that holds nothing back for ever: it is dropped once its window has closed,
-// or it follows a library that moved.
+// name. Such a record is dropped on the first scan after its window has closed, except under no
+// configured root: there it stays, and holds the file back, until `holdfast reroot` moves it.
 func folderOutOfSight(r store.Retained) error {
 	area := filepath.Dir(r.RetainedPath)
 	_, err := os.Stat(area)
@@ -600,7 +639,7 @@ func folderOutOfSight(r store.Retained) error {
 	}
 	if err != nil {
 		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record goes "+
-			"when its undo window closes at %s, or with `holdfast reroot` if the library moved", r.SourcePath, err, utc(r.ExpiresAt))
+			"on the first scan after its undo window closes at %s; if it is under no configured root, only `holdfast reroot` ends this", r.SourcePath, err, utc(r.ExpiresAt))
 	}
 	return nil
 }
@@ -615,6 +654,17 @@ func sameEntry(a, b string) bool {
 	nameA, nameB := filepath.Base(a), filepath.Base(b)
 	return strings.EqualFold(nameA, nameB) && sameFile(filepath.Dir(a), filepath.Dir(b)) &&
 		(nameA == nameB || sameFile(a, b))
+}
+
+// foldName is one spelling for all the names strings.EqualFold takes for one, for use as a key.
+func foldName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
 }
 
 // discard removes a retained link this run took of src but will not use, because the swap it
@@ -667,8 +717,9 @@ func (u *UndoWindow) discard(ctx context.Context, src, path string) {
 	pruneUndoDir(filepath.Dir(path))
 }
 
-// pruneUndoDir removes the retention area when it is empty. os.Remove on a directory
-// fails unless it is empty, which is exactly the test wanted - so this needs no
+// pruneUndoDir removes the retention area when it is empty. rmdir(2) fails unless it is an empty
+// directory, which is exactly the test wanted: os.Remove would also take away a symbolic link an
+// operator put there, and with it the way to every original behind it. So this needs no
 // listing and cannot race a concurrent worker's retention into deletion. It CAN land
 // between a concurrent worker creating the area and linking into it, which is why retain
 // creates it again when its link finds the area gone.
@@ -676,7 +727,7 @@ func pruneUndoDir(dir string) {
 	if filepath.Base(dir) != UndoDirName {
 		return
 	}
-	_ = os.Remove(dir)
+	_ = syscall.Rmdir(dir)
 }
 
 // sameFile reports whether two paths name the same inode on the same device - the
