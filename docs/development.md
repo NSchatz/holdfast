@@ -12,7 +12,8 @@ git.
 
 Go 1.26+. The gate is `make check`, and the `check:` target IS its definition -
 read the target rather than any prose about it (`make tier-full` is `check`; `make tier-fast` its quick subset). The Makefile owns the tool pins
-and CI invokes the same target, so the nightly run, a release and a human run the identical thing.
+and derives the nightly run's parallel parts from the `check:` line, so the nightly run, a release and a human run the
+identical checks.
 
 **CI is where the gate runs, and the only place** ([`AMENDMENT-2026-10-03-owner-2026-09-holdfast.md`](https://github.com/NSchatz/holdfast/blob/2fd9d5986a101e4ae9d5394d2a42a3a158e3a4bf/.claude/goals/AMENDMENT-2026-10-03-owner-2026-09-holdfast.md)). On
 the development host no gate, tier, whole-package or `-race` suite or mutation run happens: push the branch, open the
@@ -32,11 +33,15 @@ The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, wei
 the weights from a green run's uploaded `go test -json`.
 `mutation.yml` stays diff-scoped on every PR. **The full gate runs nightly on main** (`ci.yml`: `make check` with the
 engine suite, every selftest and the image smoke gate, plus `workflow_dispatch` to run it by hand); a red nightly
-run is fixed on main before anything else merges. While working, one focused test (one
+run is fixed on main before anything else merges. It runs in parallel jobs: `make gate-checks`, `make gate-selftests`,
+and `make gate-tests`, which deals every package's tests, `internal/engine`'s included, over the `test` job's matrix (its
+length is the shard count; the weights are the PR's file, refreshed from a `ci.yml` run). The job `build` is the run's
+one verdict: green only when every other job succeeded, red on a failed, skipped or cancelled one. While working, one focused test (one
 package, one `-run` filter) is the inner loop, not a gate.
 
-The nightly run adds two things `check` deliberately does not: the config-schema self-test (proves `validate`
-reds on a bad config) and the image smoke gate (`scripts/smoke-image.sh`, needs Docker).
+The nightly run adds what `check` deliberately does not: the selftests that mutate a copy of the tree or grade the gate's
+own wiring (`mutation`, `happy-path-log`, `api-schema-diff`, `pr-scope`, `gate-targets`), the config-schema self-test
+(proves `validate` reds on a bad config) and the image smoke gate (`scripts/smoke-image.sh`, needs Docker).
 
 The gate needs the pinned ffmpeg (`scripts/install-ffmpeg.sh`), and it is not
 skipped when absent - a grader that skips is a false green. A focused test that needs a real encode

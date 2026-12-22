@@ -1,10 +1,10 @@
 # holdfast - developer tasks.
 #
-# `make check` IS the gate, and this file is where it is defined: CI runs it, the release
+# `make check` IS the gate, and this file is where it is defined: CI runs its parts, the release
 # workflow runs it, and so do you. The tool pins below are therefore the only ones - they
 # used to be restated in ci.yml, which meant bumping one drifted the PR gate away from
-# the release gate. (CI adds two things on top: a config-schema self-test, and the image
-# smoke gate - scripts/smoke-image.sh - which needs Docker.)
+# the release gate. (CI adds the selftests outside `check`, a config-schema self-test, and the
+# image smoke gate - scripts/smoke-image.sh - which needs Docker.)
 STATICCHECK_VERSION ?= 2026.2.2
 GOVULNCHECK_VERSION ?= v1.10.0
 GREMLINS_VERSION ?= v0.6.0
