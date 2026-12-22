@@ -763,7 +763,7 @@ func TestTwoNames_TooManyNamesAreSaidOnce(t *testing.T) {
 	}
 	r.restart(t, nil)
 	for range 2 {
-		r.eng.otherNames(r.eng.coverage.Load(), real)
+		r.eng.otherNames(context.Background(), r.eng.coverage.Load(), real)
 	}
 	if n := strings.Count(r.logs.String(), "than holdfast follows"); n != 1 {
 		t.Errorf("said %d time(s), want once", n)
@@ -1023,5 +1023,178 @@ func TestUndoTwoNames_APlanAndADryRunAskOnceAndSayWhatARunWould(t *testing.T) {
 	}
 	if row, ok := ledgerRowFor(t, r.ts, filepath.Join(r.root, "tv", "one.mkv")); !ok || row.Status != store.WouldTranscode {
 		t.Errorf("the dry run says %s (found %v) of a file nothing is wrong with", row.Status, ok)
+	}
+}
+
+// heldNames is a film in tv that the ledger holds by zlinks/tv, a link on a mount of its own, and an
+// engine that started while that mount was away. back brings it back.
+func heldNames(t *testing.T, kind string, change func(*config.Config)) (r *undoRig, name, real string, back func()) {
+	t.Helper()
+	r, name, real = awayName(t)
+	ctx := context.Background()
+	var err error
+	switch kind {
+	case "withheld":
+		_, err = r.ts.ExcludePath(ctx, name)
+	case "restored":
+		err = r.ts.RecordRestored(ctx, name, probe.Fingerprint(name))
+	default:
+		r.park(t, name, r.eng.Cfg.MaxFailures)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := filepath.Dir(filepath.Dir(name))
+	putBack := moveOut(t, links)
+	r.p.unmount(links)
+	r.restart(t, change)
+	r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+	return r, name, real, func() {
+		putBack()
+		r.p.mount(links, "")
+	}
+}
+
+// A start made while the storage of a name is away does not meet that name. What the ledger holds
+// by it still holds the film, once the storage is back too.
+func TestTwoNames_AStartWhileANameIsAwayForgetsNothing(t *testing.T) {
+	for _, kind := range []string{"withheld", "restored", "parked"} {
+		t.Run(kind, func(t *testing.T) {
+			r, name, real, back := heldNames(t, kind, nil)
+			unrelated := r.rec.source(t, filepath.Join(filepath.Dir(real), "other.mkv"))
+			namesake := filepath.Join(r.root, "films", "film.mkv")
+			r.replace(t, namesake)
+			for range 2 {
+				r.process(t, real)
+			}
+			if _, row := ledgerRowFor(t, r.ts, real); encoded(r.rec, real) || row {
+				t.Errorf("encoded = %v, a row = %v; want the film left for the next scan", encoded(r.rec, real), row)
+			}
+			warned := 0
+			for _, line := range jsonRecords(t, r.logs.String()) {
+				if line["level"] == "WARN" && line["name"] == name {
+					warned++
+					if msg, _ := line["msg"].(string); strings.Contains(msg, "every other film with this file name") != (kind == "withheld") {
+						t.Errorf("the warning says %q", msg)
+					}
+				}
+			}
+			if warned != 1 {
+				t.Errorf("%d warnings name the path, want one", warned)
+			}
+			if r.process(t, unrelated); !encoded(r.rec, unrelated) {
+				t.Error("a film with another file name waited too")
+			}
+			// Only a withholding records nothing to tell another film of this name by.
+			if r.process(t, namesake); encoded(r.rec, namesake) == (kind == "withheld") {
+				t.Errorf("another film with this file name: encoded = %v", encoded(r.rec, namesake))
+			}
+			back()
+			r.process(t, real)
+			if encoded(r.rec, real) {
+				t.Error("the film was encoded once the storage of the name was back")
+			}
+			if kind == "withheld" {
+				if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipOperatorExcluded {
+					t.Errorf("row = %s %q (found %v), want %s", row.Status, row.Outcome.Reason, ok, SkipOperatorExcluded)
+				}
+				if r.process(t, namesake); !encoded(r.rec, namesake) {
+					t.Error("the other film with this file name still waited")
+				}
+			}
+		})
+	}
+}
+
+func TestTwoNames_ADryRunLeavesTheFilmOfANameThatIsAway(t *testing.T) {
+	r, _, real, _ := heldNames(t, "withheld", func(c *config.Config) { c.DryRun = true })
+	r.process(t, real)
+	if row, ok := ledgerRowFor(t, r.ts, real); ok {
+		t.Errorf("the dry run says %s %q of a film a run would leave", row.Status, row.Outcome.Reason)
+	}
+}
+
+// Where the folder of a name is deleted from storage that is present, the name holds nothing.
+func TestTwoNames_ADeletedFolderHoldsNoFilmOfTheSameName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path func(r *undoRig, linked, real string) string // the folder that is withheld in, then deleted
+	}{
+		{"in the folder as the walk covered it", func(_ *undoRig, linked, _ string) string { return filepath.Join(filepath.Dir(linked), "Show") }},
+		{"in the folder as the walk declined it", func(_ *undoRig, _, real string) string { return filepath.Join(filepath.Dir(real), "Show") }},
+		{"in an excluded folder", func(r *undoRig, _, _ string) string { return filepath.Join(r.root, "skipped", "Show") }},
+		{"outside the library", func(r *undoRig, _, _ string) string { return filepath.Join(filepath.Dir(r.root), "old", "Show") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, linked, real := twoNames(t)
+			mustWrite(t, filepath.Join(r.root, "skipped", "keep.txt"))
+			show := tc.path(r, linked, real)
+			if _, err := r.ts.ExcludePath(context.Background(), filepath.Join(show, "S01E01.mkv")); err != nil {
+				t.Fatal(err)
+			}
+			offered := r.rec.source(t, filepath.Join(r.root, "films", "S01E01.mkv"))
+			r.restart(t, func(c *config.Config) { c.ExcludePaths = []string{"**/skipped/**"} })
+			if exists(show) {
+				t.Fatal("the fixture's folder is not deleted")
+			}
+			r.process(t, offered)
+			if codecOf(t, r.ffprobe, offered) != "hevc" {
+				t.Errorf("a deleted film holds another one with its file name:\n%s", r.logs)
+			}
+		})
+	}
+}
+
+// A hard-linked copy in another folder is a file of its own, and what holds it does not hold this one.
+func TestTwoNames_AHeldCopyIsNotAName(t *testing.T) {
+	r, _, real := twoNames(t)
+	copied := filepath.Join(r.root, "films", "film.mkv")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(copied), 0o755), os.Link(real, copied)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ts.ExcludePath(context.Background(), copied); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t, nil)
+	same, unsure, err := r.eng.otherNames(context.Background(), r.eng.coverage.Load(), real)
+	if err != nil || slices.Contains(same, copied) || slices.Contains(unsure, copied) {
+		t.Errorf("same %v, unsure %v, %v; want the copy in neither", same, unsure, err)
+	}
+}
+
+// heldCounted counts the reads of what the ledger holds, and can fail them.
+type heldCounted struct {
+	store.Store
+	n   atomic.Int32
+	err error
+}
+
+func (h *heldCounted) HeldPaths(ctx context.Context, maxFailures int) ([]string, error) {
+	h.n.Add(1)
+	if h.err != nil {
+		return nil, h.err
+	}
+	return h.Store.HeldPaths(ctx, maxFailures)
+}
+
+func TestTwoNames_TheHeldPathsAreReadOncePerPass(t *testing.T) {
+	r, _, real := twoNames(t)
+	for _, name := range []string{"one.mkv", "two.mkv", "three.mkv"} {
+		r.rec.source(t, filepath.Join(filepath.Dir(real), name))
+	}
+	r.restart(t, nil)
+	h := &heldCounted{Store: r.ts, err: errors.New("disk I/O error")}
+	r.eng.Store = h
+	for _, want := range []int32{1, 2} {
+		if err := r.eng.RunOneshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if n := h.n.Load(); n != want {
+			t.Errorf("read %d times after %d pass(es) over four films", n, want)
+		}
+		if codec := codecOf(t, r.ffprobe, real); (codec == "hevc") != (want == 2) {
+			t.Errorf("pass %d left the film as %s; want it taken only once the ledger can answer", want, codec)
+		}
+		h.err = nil
 	}
 }

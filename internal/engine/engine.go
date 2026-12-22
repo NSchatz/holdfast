@@ -284,6 +284,8 @@ type Engine struct {
 	// that a folder has more names than are followed (othernames.go).
 	namesAway sync.Map
 	namesCut  sync.Once
+	// heldPaths is what the ledger holds files by as this pass read it, nil outside one.
+	heldPaths atomic.Pointer[heldPaths]
 
 	// linksTested is what linksShowOneFile found, by filesystem, and sameLink is its look at the two
 	// names, nil in production.
@@ -782,6 +784,8 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
 
+	e.heldPaths.Store(&heldPaths{})
+	defer e.heldPaths.Store(nil)
 	if e.Cfg.DryRun && e.Store != nil {
 		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
 		defer e.dryRecords.Store(nil)
@@ -1848,14 +1852,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// back on a name and on Claim, and this one has nothing behind it.
 	//
 	// It is asked of every name the file is known to have (othernames.go).
-	otherNames, unsureNames := e.otherNames(storage, f)
+	otherNames, unsureNames, err := e.otherNames(ctx, storage, f)
+	if err != nil {
+		e.Log.Warn("cannot read which paths the ledger holds a file by (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	}
 	withheldAs, err := e.withheldAs(ctx, slices.Concat([]string{f}, otherNames, unsureNames))
 	if err != nil {
 		e.Log.Warn("cannot read the withheld paths (skipping this pass, will retry)", "file", f, "err", err)
 		return nil
 	}
 	if slices.Contains(unsureNames, withheldAs) {
-		e.leaveForName(f, withheldAs, "withheld by an operator")
+		e.leaveForName(f, withheldAs, heldWithheld)
 		return nil
 	}
 	if withheldAs != "" {

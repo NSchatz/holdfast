@@ -333,8 +333,9 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 
 // nameGone reports whether name, which was not there a moment ago, is gone from storage that is
 // present: the nearest folder above it that is there holds something, is on the storage of the
-// start, and no mount was between the two. A folder's second name is one the walk declined, which
-// check draws no conclusion about; so it is asked about the folder that name was taken away from.
+// start, and no mount was between the two. Of a folder the walk declined check draws no conclusion,
+// so where that is another name of one it covered, the covered name is asked about instead. A root
+// this run did not check has only its content to show that it is there.
 func (g *storageGuard) nameGone(name string) bool {
 	top := filepath.Clean(name)
 	for {
@@ -349,12 +350,19 @@ func (g *storageGuard) nameGone(name string) bool {
 		}
 		top = above
 	}
+	folder := filepath.Dir(top)
 	present := func() bool {
-		if _, why := g.check(filepath.Dir(top)); why != "" {
-			return false
+		_, why := g.check(folder)
+		if why == storageUncovered && g.walk != nil {
+			names, _ := g.walk.OtherNames(filepath.Join(folder, "x"))
+			for _, name := range names {
+				if covered := filepath.Dir(name); why != "" && sameFile(folder, covered) {
+					_, why = g.check(covered)
+				}
+			}
 		}
-		_, why := g.emptyAbove(filepath.Dir(top))
-		return why == ""
+		_, empty := g.emptyAbove(folder)
+		return (why == "" || why == storageUnchecked) && empty == ""
 	}
 	if !present() {
 		return false

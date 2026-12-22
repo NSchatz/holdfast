@@ -224,6 +224,11 @@ holdfast-slices:
       - TestTwoNames_ANameThatCannotBeLookedAtStillHolds
       - TestTwoNames_AMountThatTookItsMountpointWithItIsAway
       - TestTwoNames_RequeueReopensEveryName
+      - TestTwoNames_AStartWhileANameIsAwayForgetsNothing
+      - TestTwoNames_ADryRunLeavesTheFilmOfANameThatIsAway
+      - TestTwoNames_ADeletedFolderHoldsNoFilmOfTheSameName
+      - TestTwoNames_AHeldCopyIsNotAName
+      - TestTwoNames_TheHeldPathsAreReadOncePerPass
       - TestTwoNames_ADeclinedMountIsRemembered
       - TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile
       - TestTwoNames_RequeueNamesARowItCannotPlace

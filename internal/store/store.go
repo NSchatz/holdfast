@@ -1278,6 +1278,11 @@ type Store interface {
 	// the engine's guard clears its own stale row when the withholding is gone.
 	UnexcludePath(ctx context.Context, path string) (bool, error)
 
+	// HeldPaths returns every path the ledger holds a file by until somebody acts, whatever the
+	// configuration says: withheld, restored, parked at maxFailures, or parked by a swap nobody can
+	// vouch for. It reads the whole ledger, so it is for once per pass.
+	HeldPaths(ctx context.Context, maxFailures int) ([]string, error)
+
 	// ExcludedPaths returns every withholding in force, oldest first. It is what the
 	// operator's own surface renders: a withholding nobody can see is a file that silently
 	// stopped being worked on.

@@ -1708,6 +1708,29 @@ func (s *SQLite) UnexcludePath(ctx context.Context, path string) (bool, error) {
 	return n > 0, nil
 }
 
+// HeldPaths is documented on the Store interface.
+func (s *SQLite) HeldPaths(ctx context.Context, maxFailures int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM path_exclusions UNION SELECT path FROM jobs WHERE
+		(status = ? AND fail_count >= ?) OR (status = ? AND reason = ?) OR status IN (?, ?) ORDER BY path`,
+		string(Failed), maxFailures, string(Skipped), GuardRestoredOriginal, string(Indeterminate), string(AppliedDespiteError))
+	if err != nil {
+		return nil, fmt.Errorf("store: held paths: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("store: held paths scan: %w", err)
+		}
+		out = append(out, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: held paths rows: %w", err)
+	}
+	return out, nil
+}
+
 // ExcludedPaths is documented on the Store interface.
 func (s *SQLite) ExcludedPaths(ctx context.Context) ([]PathExclusion, error) {
 	rows, err := s.db.QueryContext(ctx,
