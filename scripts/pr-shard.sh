@@ -80,15 +80,27 @@ plan() {
   fi
 }
 
+# alternation: sorted names on stdin as one regex alternation, names with the same text up to their
+# first `_` sharing it, `TestA_(x|y)`: all the names together are one argument, and Linux caps that.
+alternation() {
+  awk '
+    function flush() { if (NR > 1) out = out sep (many ? head "(" tails ")" : head tails); if (NR > 1) sep = "|" }
+    { i = index($0, "_"); h = substr($0, 1, i); t = substr($0, i + 1) }
+    i && NR > 1 && h == head { tails = tails "|" t; many = 1; next }
+    { flush(); head = h; tails = t; many = 0 }
+    END { if (NR) { NR = 2; flush(); print out } }
+  '
+}
+
 # shard_args <k> <n> <deal>: the go test flag and regex for shard k, tab-separated; empty when
 # a shard before the last was dealt nothing.
 shard_args() {
   local k="$1" n="$2" deal="$3" list
   if [ "$k" -eq $((n - 1)) ]; then
-    list="$(awk -F'\t' -v k="$k" '$1 != k { print $2 }' <<<"$deal" | sed '/^$/d' | sort | paste -sd'|')"
+    list="$(awk -F'\t' -v k="$k" '$1 != k { print $2 }' <<<"$deal" | sed '/^$/d' | sort | alternation)"
     [ -n "$list" ] && printf -- '-skip\t^(%s)$\n' "$list"
   else
-    list="$(awk -F'\t' -v k="$k" '$1 == k { print $2 }' <<<"$deal" | sort | paste -sd'|')"
+    list="$(awk -F'\t' -v k="$k" '$1 == k { print $2 }' <<<"$deal" | sort | alternation)"
     [ -n "$list" ] && printf -- '-run\t^(%s)$\n' "$list"
   fi
   return 0
