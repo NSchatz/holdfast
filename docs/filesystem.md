@@ -294,5 +294,8 @@ What else to know:
   That keeps rows and records for longer than needed and loses nothing.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.
+- **A file that is a symbolic link** is judged by the folder the link is in. If the link leads to
+  other storage and that goes away, its ledger row can be removed, and the file is looked at
+  again when it returns.
 - **Storage that goes away and comes back within one decision**, between two checks a moment
   apart, is not noticed.

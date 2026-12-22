@@ -188,6 +188,7 @@ holdfast-slices:
       - TestStorage_AMountOnlyASwapHasSeenIsRemembered
       - TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway
       - TestStorage_AnExcludedMountIsLeftAlone
+      - TestStorage_AMountTheWalkDeclinedIsLeftAlone
       - TestStorage_AnExcludedRetentionAreaDoesNotKeepADeletedOriginalsRecord
       - TestStorage_AFolderMadeAgainIsAnOrdinaryFolder
       - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence

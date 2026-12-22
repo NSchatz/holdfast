@@ -46,6 +46,7 @@ type storageFixture struct {
 
 	disks   map[string]string // the storage by path; the longest one holding a path answers
 	inodes  map[string]string // a directory's inode, where it is not the one it started with
+	sameAs  map[string]string // the directory a bind mount shows again
 	mounted map[string]bool   // what the mount table lists
 	inspect func(path string) error
 	table   error // why the mount table cannot be read
@@ -127,6 +128,9 @@ func (f *storageFixture) Inspect(path string) (startup.Info, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		return startup.Info{}, err
+	}
+	if shown, ok := f.sameAs[path]; ok {
+		path = shown
 	}
 	disk := "the-rest"
 	for d := path; d != filepath.Dir(d); d = filepath.Dir(d) {
@@ -557,15 +561,16 @@ func TestStorage_AMountOnlyASwapHasSeenIsRemembered(t *testing.T) {
 	r := f.retain(t, filepath.Join(made, "2020", "x"), "film.dat")
 	f.disks[made] = "disk-late"
 	f.open(t, r)
-	if at, _ := f.eng.storage.check(filepath.Dir(r.SourcePath)); at != made {
-		t.Errorf("the mount is reported at %q, want where it is mounted, %s", at, made)
-	}
 	f.now = f.now.Add(2 * time.Hour)
 	f.unmount(t, made)
 	f.disks[made] = diskRoot
 	f.pass(t)
 	if !f.hasRecord(t, r) {
 		t.Error("the undo record of an original on a mount that appeared after the start was dropped when that mount went away")
+	}
+	// Asked last: the question itself would have remembered the mount while it was there.
+	if at, _ := f.eng.storage.check(filepath.Dir(r.SourcePath)); at != made {
+		t.Errorf("the mount is reported at %q, want where it is mounted, %s", at, made)
 	}
 }
 
@@ -611,6 +616,26 @@ func TestStorage_AnExcludedMountIsLeftAlone(t *testing.T) {
 	}
 	if got := f.logged("INFO", "holdfast does not read the folder"); got != 1 {
 		t.Errorf("%d lines say why the record is kept, want 1:\n%s", got, f.logs)
+	}
+}
+
+// A mount the walk declined for another reason, here a second view of a folder it had already
+// listed, was never the library's storage: no change in it is news.
+func TestStorage_AMountTheWalkDeclinedIsLeftAlone(t *testing.T) {
+	f := newStorageFixture(t, 3, func(f *storageFixture, _ *config.Config) {
+		f.sameAs = map[string]string{f.nas: f.dir}
+	})
+	if _, covered := f.walk.Storage.Directory(f.nas); covered {
+		t.Fatal("the fixture's second view of a folder was covered")
+	}
+	r := f.retain(t, f.nas, "film.dat")
+	mustRemove(t, r.RetainedPath)
+	f.pass(t)
+	if !f.hasRecord(t, r) {
+		t.Error("the undo record of an original under a mount the walk declined was dropped")
+	}
+	if strings.Contains(f.logs.String(), awayText) {
+		t.Errorf("a mount holdfast does not read was reported as storage that went away:\n%s", f.logs)
 	}
 }
 
