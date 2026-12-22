@@ -356,11 +356,11 @@ func TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure(t *testing.T) {
 // exclude_paths reaches, which the walk names instead.
 func TestFindUnrecorded_CoversWhatAScanCovers(t *testing.T) {
 	l := newKeptLibrary(t, "film.mkv")
-	link := filepath.Join(l.root, "A link")
-	l.must(os.Symlink(filepath.Dir(l.src), link))
-	byLink := filepath.Join(link, "film.mkv") // the walk reaches the folder by this name first
-	l.swapped(byLink)
-	if u := l.one(); u.Unsure != "" || u.From != byLink || u.At != AtOutput {
+	folder, link := filepath.Dir(l.src), filepath.Join(l.root, "A link")
+	l.must(os.Symlink(folder, link))
+	l.src = filepath.Join(link, "film.mkv") // the walk reaches the folder by this name first
+	l.swapped(l.src)
+	if u := l.one(); u.Unsure != "" || u.From != l.src || u.At != AtOutput {
 		t.Errorf("got %+v, want it once, by the path the scan uses", u)
 	}
 	l.exclude = "**/Film*/**"
@@ -368,7 +368,7 @@ func TestFindUnrecorded_CoversWhatAScanCovers(t *testing.T) {
 	if got := l.find(); len(got) != 0 {
 		t.Errorf("an excluded folder was read: %+v", got)
 	}
-	if un := l.walk().Uncovered; len(un) != 1 || un[0] != filepath.Dir(l.src) {
+	if un := l.walk().Uncovered; len(un) != 1 || un[0] != folder {
 		t.Errorf("Uncovered = %q, want the excluded folder", un)
 	}
 }
