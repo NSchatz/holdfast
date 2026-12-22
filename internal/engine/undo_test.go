@@ -625,7 +625,7 @@ func TestUndo_ARetainedOriginalIsNeverEnumerated(t *testing.T) {
 			if withCoverage {
 				// Exactly what the startup walk produces: every directory it traversed,
 				// the retention area among them.
-				eng.Coverage = []string{d, filepath.Dir(retained)}
+				eng.SetCoverage([]string{d, filepath.Dir(retained)}, nil)
 			}
 
 			if err := eng.RunOneshot(context.Background()); err != nil {

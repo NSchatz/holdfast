@@ -132,7 +132,7 @@ func measureEnumerationAt(b *testing.B, total int) scaleFigure {
 
 	cfg := config.Config{LibraryRoots: []string{root}, VideoExts: []string{"mkv"}, Workers: 4}
 	e := New(cfg, probe.New("", ""), nil, db, discardLogger())
-	e.Coverage = lib.dirs
+	e.SetCoverage(lib.dirs, nil)
 
 	start := time.Now()
 	var firstAt atomic.Int64

@@ -33,7 +33,7 @@ func coverageEngine(t *testing.T, root string, coverage []string) *Engine {
 	// a file before it may be removed.
 	ffmpeg, ffprobe := tools(t)
 	e := New(cfg, probe.New(ffmpeg, ffprobe), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	e.Coverage = coverage
+	e.SetCoverage(coverage, nil)
 	return e
 }
 
@@ -336,7 +336,7 @@ func TestScan_ListsEachDirectoryOnce(t *testing.T) {
 // whatever it points at.
 func asThePinnedBuildDid(e *Engine) []string {
 	var out []string
-	for _, dir := range e.Coverage {
+	for _, dir := range e.coverage.Load().dirs {
 		if filepath.Base(dir) == UndoDirName {
 			continue
 		}

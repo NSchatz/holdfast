@@ -36,7 +36,7 @@ func heldEngine(t *testing.T, root string, st store.Store, coverage []string) *E
 	// answer them would be answering a different question than production does.
 	ffmpeg, ffprobe := tools(t)
 	e := New(cfg, probe.New(ffmpeg, ffprobe), nil, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	e.Coverage = coverage
+	e.SetCoverage(coverage, nil)
 	e.held.Store(e.loadHoldBacks(context.Background()))
 	return e
 }
