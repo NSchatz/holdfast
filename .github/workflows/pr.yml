@@ -278,8 +278,7 @@ jobs:
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the
-  # amd64 build and smoke, and the two were the PR's long pole when the image is in scope. Each
-  # architecture keeps its own build cache scope, so neither overwrites the other's.
+  # amd64 build and smoke, and the two were the PR's long pole when the image is in scope.
   package:
     needs: plan
     if: needs.plan.outputs.package == 'true'
@@ -308,8 +307,9 @@ jobs:
             VERSION=0.0.0-ci-${{ github.sha }}
             COMMIT=${{ github.sha }}
             DATE=1970-01-01T00:00:00Z
-          cache-from: type=gha,scope=pr-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=pr-${{ matrix.arch }}
+          # Read only. GitHub scopes a cache a pull request writes to that pull request, so no
+          # other one could read it, and writing it took longer than the build. ci.yml writes this one.
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
 
       # amd64: a real encode through the real gate. arm64: exec only, under QEMU.
       - name: smoke test the image
