@@ -106,9 +106,13 @@ func TestStorageDoor_AndTheMissingStorageGuardTellOneStory(t *testing.T) {
 	holds("away", a, true, true)
 	holds("away", b, true, true)
 	holds("away", c, true, false) // beside it, the window closes as ever
-	if door, guard := warned(logs); len(door) != 1 || door[nas] != 1 || len(guard) != 1 || guard[nas] != 1 {
-		t.Errorf("over two passes the door warned of %v and the guard of %v, want one each, of %s:\n%s", door, guard, nas, logs.String())
+	// The pass does not read the mountpoint at all, so nothing there reaches the door by itself,
+	// and the guard's one warning is the only one.
+	if door, guard := warned(logs); len(door) != 0 || len(guard) != 1 || guard[nas] != 1 {
+		t.Errorf("over two passes the door warned of %v and the guard of %v, want none and one of %s:\n%s", door, guard, nas, logs.String())
 	}
+	submit(t, eng, stray)
+	untouchedAndUnrecorded(t, ts, rec, stray, sum)
 
 	// It comes back. Files on it are processed again. A file deleted from it meanwhile keeps its
 	// row and record, because two storages have held files here, until a restart.

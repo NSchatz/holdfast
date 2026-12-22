@@ -23,8 +23,9 @@ import (
 // So a listing is made once and carried to whoever needs it next. The walk's
 // listings are handed to the engine with the coverage set they bound
 // (SetWalk) and are good for the FIRST scan after that walk: they are taken
-// by that scan and released as it consumes them, so a later scan lists for
-// itself and never acts on a picture of the library taken before it began.
+// by that scan and released as it consumes them. A later pass walks the library
+// again and uses that walk's (rewalk.go), so it never acts on a picture of the
+// library taken before it began.
 
 // listed is one directory's listing, as an answer: the entries it returned, or
 // the failure it returned instead. The failure is kept deliberately - a listing
@@ -186,7 +187,7 @@ func (e *Engine) SetWalk(res startup.Result) {
 	e.publishCoverage(res.Coverage, res.Storage, res.Entries)
 }
 
-// coverage is what one startup walk covered. It is immutable once published.
+// coverage is what one walk covered, the startup walk or a later pass's. It is immutable once published.
 type coverage struct {
 	// dirs are the directories the walk traversed successfully, in walk order.
 	dirs []string

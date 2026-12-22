@@ -1074,6 +1074,7 @@ dry_run: false
 #                              #   START (see THE FOUR SECRET KEYS below).
 # scan_interval_sec: 0         # 0 = scan once on startup + on demand (via the API).
 #                              #   >0 = also re-scan every N seconds.
+#                              #   Each scan also finds the folders made since the last.
 #                              #   A library_roots entry carrying `watch: true` is served
 #                              #   by BOTH: the watch makes a new file's discovery
 #                              #   immediate, and this scan remains the source of truth

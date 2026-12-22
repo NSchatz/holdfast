@@ -270,7 +270,8 @@ type Engine struct {
 	// recursive walk would follow for ever. nil walks the roots directly, which is what an
 	// Engine built without the startup check gets; a snapshot of no directories offers nothing.
 	//
-	// The snapshot is immutable and replaced whole (SetWalk, SetCoverage). The scan, the temp
+	// The snapshot is immutable and replaced whole (SetWalk, SetCoverage, and lookAgain at
+	// the start of every later pass). The scan, the temp
 	// sweep, the health sweep and the watch read it from goroutines of their own, so each
 	// loads it ONCE per operation and reads that one value to its end.
 	coverage atomic.Pointer[coverage]
@@ -283,6 +284,11 @@ type Engine struct {
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
 	// scan racing it gets nothing rather than a shared half-consumed map.
 	carried atomic.Pointer[listings]
+
+	// rewalking is held by the one pass walking the library again (rewalk.go), and guards
+	// leftOut: the folders the last such walk left out, and why.
+	rewalking sync.Mutex
+	leftOut   map[string]string
 
 	// storage is what storage each root and mount was on at the start (storage.go): SetWalk
 	// records it, and every question goes through storageGuard.
@@ -817,8 +823,12 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 
 	// This pass's listings, taken here and used by the sweep and the enumeration between
 	// them, so every covered directory is listed exactly once for the whole pass: the
-	// startup walk's own where this is the first scan after that walk, this scan's where not.
-	pass := e.passListings()
+	// startup walk's own where this is the first scan after that walk, and otherwise those of
+	// the walk that finds the folders made since (rewalk.go).
+	pass, err := e.lookAgain(ctx)
+	if err != nil {
+		return err
+	}
 
 	// THE TWO WHOLE-LIBRARY PASSES, and a bounded run runs neither in this form (S0100
 	// AC-10). Both reason from "this pass looked at the whole library": the listing sweep

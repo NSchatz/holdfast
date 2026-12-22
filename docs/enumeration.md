@@ -17,8 +17,10 @@ queue `priority`, which orders ahead of any of them.
 Under `queue_order: path`, which is the default, a scan hands source files to its workers
 directory by directory, in the order the coverage
 set names them, and within one directory in entry-name order. The coverage set is the
-sequence the startup walk traversed, which is depth-first through each library root in
-entry-name order, so the whole sequence is fixed before the scan begins. An engine built
+sequence the walk before the scan traversed - the startup walk for the first scan, and
+[one of its own](filesystem.md#folders-made-after-the-start) for every later one - which is
+depth-first through each library root in entry-name order, so the whole sequence is fixed
+before the scan begins. An engine built
 without the startup check walks the roots itself, in the order they are configured, and hands
 files out as the walk reaches them - which is the same rule with the walk supplying the
 directory sequence instead of the coverage set.

@@ -101,6 +101,7 @@ func prepareStorageFixture(t *testing.T, n int, configure ...func(*storageFixtur
 		IsMediaFile:  func(string) bool { return false },
 		Excluded:     f.eng.Cfg.DirectoryExcluded(),
 		Platform:     f,
+		Fresh:        func() startup.Platform { return f },
 	})
 	if !f.walk.Start {
 		t.Fatalf("the startup check refused the fixture: %+v", f.walk.Causes)
