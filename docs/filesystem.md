@@ -243,3 +243,43 @@ Three consequences worth knowing:
   only from a directory that this run's startup walk traversed successfully.
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the
   walk pays nothing beneath it - and neither does any scan after it.
+
+## Storage that goes away
+
+A mount that goes away while holdfast runs leaves its bare mountpoint behind, and that directory
+still lists, empty. Every file on it is then "not there", exactly as if somebody had deleted it.
+Two things holdfast does rest on a file being gone: the
+[ledger retention pass](api-reference.md#bounding-the-ledger---history_retention_rows-off-by-default)
+removes its row, and the [undo window](undo.md#when-the-window-closes) drops the record of a
+retained original.
+
+So holdfast records, when it starts, what storage each library root and each mount beneath one is
+on, and takes a missing file as deleted only while that storage is still there. It draws no
+conclusion about anything beneath a root or a mount that
+
+- is not there, or cannot be listed or identified;
+- is on other storage than at the start; or
+- is empty and was not before.
+
+Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
+row or record is decided, not only at the start of the pass, so storage that goes away in between
+is covered too. The rest of the library carries on: only what lies beneath that root or mount
+waits.
+
+A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
+cleared. Neither is repeated on every pass.
+
+What to know about it:
+
+- **An ordinary folder is not a mount.** Empty or delete one on storage that is present and its
+  files are gone, as they always were.
+- **A root or a mount you empty on purpose** is held like one that went away, until it holds
+  something again or holdfast restarts. A restart records the storage as it finds it.
+- **A restart while the storage is away** records the bare mountpoint as the storage, so nothing
+  tells the two apart from then on. Mount the library before holdfast starts. A root that is
+  missing refuses the start; an empty one is reported and does not.
+- **Some network and FUSE mounts have no identity of their own**, only a number the kernel gives
+  each mount. One that returns under another number stays held until holdfast restarts. Nothing is
+  lost by that: rows and records are kept for longer than they needed to be.
+- **A pool that loses one of its disks** keeps its own identity and still lists the rest, so the
+  files that were on that disk look deleted. holdfast cannot see that from the outside.

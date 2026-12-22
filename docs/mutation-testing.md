@@ -135,7 +135,7 @@ covered by the fixture suite, not by this score.
 
 Measured on a hosted runner (run
 [50862488965](https://github.com/NSchatz/holdfast/actions/runs/50862488965), the whole
-domain): the `internal/engine` slice's 71 named tests take 17.9 seconds; its 372 mutants
+domain): the `internal/engine` slice's named tests (71 then, before `storage.go` joined) take 17.9 seconds; its 372 mutants
 came out 277 KILLED, 0 LIVED, 95 NOT COVERED, 0 TIMED OUT (100%), and the slice took 14.5
 of the run's 43 minutes. A pull request pays for it only when it changes a slice file, and
 then only for the mutants on its changed lines.
@@ -146,6 +146,7 @@ then only for the mutants on its changed lines.
 | `internal/engine/verify.go` | The verify gates: VMAF floors, duration and packet parity, the size gate, stream identity. |
 | `internal/engine/swap.go` | The working-name construction and its parsers, and the four-way decision after a failed swap. |
 | `internal/engine/undo.go` | The undo window: retention paths, expiry, release and restore. |
+| `internal/engine/storage.go` | Whether a missing file is a deleted one: the storage recorded for each root and mount. |
 | `internal/engine/source_room.go` | Free-space admission: the margin and the reservations of other jobs. |
 
 ## The two runs

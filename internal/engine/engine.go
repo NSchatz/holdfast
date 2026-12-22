@@ -278,6 +278,11 @@ type Engine struct {
 	// scan racing it gets nothing rather than a shared half-consumed map.
 	carried atomic.Pointer[listings]
 
+	// storage is what storage each root and mount was on at the start (storage.go); reach it
+	// through storageGuard, which records the roots at first use.
+	storage     storageGuard
+	storageOnce sync.Once
+
 	// readDirFn, when non-nil, replaces the directory listing the coverage-bounded pass
 	// makes. It is a seam in its own right because what a pass COSTS is a property nothing
 	// else can observe: a test counts the listings a whole run issues, which is how "each
@@ -775,6 +780,8 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// The rows a previous process left active are reset here - and only those: a row a job
 	// of this process still holds is left to it (recoverStale).
 	e.recoverStale(ctx)
+	// Before the first thing in the pass that reads a missing file as a deleted one.
+	e.storageGuard().beginPass(e.Log)
 	// The undo window closes here (UNDO-6), at the START of the pass and before anything is
 	// encoded, so the figure an operator sees covers the whole pass and the disk this run is
 	// about to write to has had back whatever the last one held.
@@ -855,8 +862,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 		// exist - holdfast_queue_depth{state} is read from the store on every scrape.
 		return
 	}
-	var stillInLibrary, notObserved int64
-	prunable := e.rowIsSpent(observed, &stillInLibrary, &notObserved)
+	var stillInLibrary, notObserved, storageAway int64
+	prunable := e.rowIsSpent(observed, &stillInLibrary, &notObserved, &storageAway)
 	p, err := e.Store.PruneTerminal(ctx, e.Cfg.HistoryRetentionRows, e.Cfg.MaxFailures, prunable)
 	if err != nil {
 		e.Log.Warn("ledger retention pass failed (rows it did not remove are untouched; serving and encoding continue)",
@@ -874,7 +881,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 		e.Log.Info("ledger is above the retention by design: these rows are what holds their files out of "+
 			"the encoder, and deleting one would hand that file back to it on the next scan",
 			"kept_rows", p.Kept, "kept_file_still_in_the_library", stillInLibrary,
-			"kept_directory_this_run_did_not_list", notObserved, "max_failures", e.Cfg.MaxFailures)
+			"kept_directory_this_run_did_not_list", notObserved,
+			"kept_storage_not_as_at_the_start", storageAway, "max_failures", e.Cfg.MaxFailures)
 	}
 }
 
@@ -892,29 +900,51 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //     the superseded row the swap already deletes by hand. Claim is keyed on
 //     path+fingerprint, so such a row holds nothing out of the encoder. Any other stat
 //     failure is not an absence and is answered like an unlisted directory: keep.
+//   - On the same storage. A mount that is away leaves a directory that lists, empty, so both
+//     of the above hold for every file on it. The storage is checked at the moment of deciding,
+//     not only when the directory was listed (storageGuard.confirmGone).
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by
 // history_retention_rows (README, "Bounding the ledger").
-func (e *Engine) rowIsSpent(observed map[string]bool, stillInLibrary, notObserved *int64) store.Prunable {
+func (e *Engine) rowIsSpent(observed map[string]bool, stillInLibrary, notObserved, storageAway *int64) store.Prunable {
 	return func(path, fingerprint string, _ store.Status) bool {
 		if !observed[filepath.Dir(path)] {
 			*notObserved++
 			return false
 		}
-		if _, err := os.Stat(path); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return true
-			}
+		spent, err := nothingHeldBy(path, fingerprint)
+		switch {
+		case err != nil:
 			*notObserved++
 			return false
-		}
-		if probe.Fingerprint(path) == fingerprint {
+		case !spent:
 			*stillInLibrary++
+			return false
+		}
+		if !e.storageGuard().confirmGone(e.Log, path, func() bool {
+			again, err := nothingHeldBy(path, fingerprint)
+			return err == nil && again
+		}) {
+			*storageAway++
 			return false
 		}
 		return true
 	}
+}
+
+// nothingHeldBy reports whether a row holds no file out of the encoder: nothing is at its path,
+// or what is there has another fingerprint. It is ONE stat, so a file that goes away while it
+// is being asked about cannot read as one that was replaced.
+func nothingHeldBy(path, fingerprint string) (bool, error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return probe.AttributesOf(fi).String() != fingerprint, nil
 }
 
 // ReleaseExpired releases every retained original whose undo window has closed and

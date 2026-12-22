@@ -166,6 +166,10 @@ ledger retention pass needs it to mean, because it is entitled to read a file mi
 observed directory as a file that is gone. A directory wrongly named there costs an undo
 record; one missing from it costs only a retention decision that waits for the next scan.
 
+Observed is necessary and not sufficient. The bare mountpoint of storage that has gone away lists
+successfully, and empty, so the retention pass also checks, at the moment it decides each row, that
+[the storage is still there](filesystem.md#storage-that-goes-away).
+
 The limit of that rule is a scan that begins while holdfast is already paused. It lists
 nothing, so it observes nothing, so no terminal ledger row is spent on its evidence and the
 retention pass removes nothing at all. Under a pause held across every pass, the ledger is not

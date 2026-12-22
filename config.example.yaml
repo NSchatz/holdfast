@@ -921,7 +921,9 @@ dry_run: false
 #                            #   goes), it never touches a media file, and it never causes
 #                            #   a file to be encoded again. That last one is why a row is
 #                            #   only removed when the scan LISTED the directory its file
-#                            #   should be in and the file was not there: a terminal row is
+#                            #   should be in, the file was not there and the storage it
+#                            #   was on still is (a library that is not mounted looks like
+#                            #   an emptied one, and loses nothing): a terminal row is
 #                            #   what holds that file out of the encoder, so deleting one
 #                            #   for a file you still have re-encodes it as soon as the
 #                            #   configuration it was decided under has moved.

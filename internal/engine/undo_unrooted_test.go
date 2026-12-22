@@ -148,7 +148,10 @@ func TestUndo_ReleaseKeepsAMissingRetentionUnderNoConfiguredRoot(t *testing.T) {
 func TestUndo_RestoreRefusesAndKeepsAMissingRetentionUnderNoConfiguredRoot(t *testing.T) {
 	f := newUnrootedFixture(t)
 	moved := f.retain(t, filepath.Join(f.oldRoot, "moved.mkv"), false)
-	gone := f.retain(t, filepath.Join(f.newRoot, "gone.mkv"), false)
+	gone := f.retain(t, filepath.Join(f.newRoot, "gone.mkv"), true)
+	if err := os.Remove(gone.RetainedPath); err != nil {
+		t.Fatal(err)
+	}
 
 	_, err := f.u.Restore(context.Background(), moved.SourcePath)
 	if !errors.Is(err, ErrRetentionUnrooted) {

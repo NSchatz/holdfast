@@ -1175,8 +1175,9 @@ What a prune will never do, whatever you set:
   verdict run under whatever configuration is current. Deleting it therefore hands the file back with no
   recorded verdict at all - which is a re-encode outright for a row parked at `max_failures` (the count was
   the only thing holding it) and for a `skipped / restored-original` row (see below). **So a row is only ever
-  removed when the scan listed the directory that file should be in and the file was not there**: gone, or
-  replaced by different content. Retention bounds what your library has *finished with*.
+  removed when the scan listed the directory that file should be in, the file was not there** (gone, or
+  replaced by different content) **and the storage it was on still is**
+  ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
 
   A row whose recorded decision inputs have MOVED is re-opened by the scan whether it was pruned or not -
   that is the point of recording them - but re-opening runs the guards again rather than the encoder, and a
@@ -1195,8 +1196,8 @@ What a prune will never do, whatever you set:
 **What that costs you, plainly.** A library that is not churning has one terminal row per file and every
 one of them is load-bearing, so **its ledger is bounded by the library and not by `history_retention_rows`,
 and a prune pass may remove nothing at all**. The ledger can therefore sit above the bound; the retention
-pass logs how many rows it kept, and splits them into the files that are still in the library and the
-directories this run could not list. If your `jobs.db` is large because your library is large, this key is
+pass logs how many rows it kept, and splits them into the files that are still in the library, the
+directories this run could not list, and the storage that is not what it was at the start. If your `jobs.db` is large because your library is large, this key is
 not the tool for it: that is one row per file you own, and deleting it would cost you a second lossy
 generation of the file it describes.
 
