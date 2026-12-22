@@ -200,6 +200,9 @@ func TestFindUnrecorded_SaysWhatIsAtThePathItCameFrom(t *testing.T) {
 			if u.At != tc.at || filepath.Ext(u.Output) != tc.output {
 				t.Errorf("at the source: %s (%s), want %s (%s)", u.At, u.Output, tc.at, tc.output)
 			}
+			if fi, err := os.Stat(u.Output); tc.output != "" && (err != nil || u.OutputBytes != fi.Size()) {
+				t.Errorf("the output's size is given as %d: %v, %v", u.OutputBytes, fi, err)
+			}
 		})
 	}
 }
@@ -301,6 +304,10 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Skipped, 0)
 			l.replace(l.src, "the encode")
 		}, "another ledger"},
+		"a job that failed because another program replaced the file": {func(l *keptLibrary) {
+			l.finish(l.src, l.key, store.Failed, 0)
+			l.replace(l.src, "somebody else's")
+		}, "the last job on this very file failed"},
 		"a link made since the swap gives the scan another path": {func(l *keptLibrary) {
 			l.swapped(l.src)
 			l.must(os.Symlink(filepath.Dir(l.src), filepath.Join(l.root, "A link")))

@@ -317,7 +317,9 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 
 The record is written after the swap. A run killed in between, a ledger that could not be written
 or a swap whose outcome is unknown leaves an original in `.holdfast-undo` that no record names, and
-nothing restores or releases it. Earlier builds could leave one in two more ways: a rename that
+nothing restores or releases it. So does another program that replaces or removes the file just before
+the swap: holdfast then swaps nothing, the job ends as failed, and the link in `.holdfast-undo` may be
+the last copy of the earlier file. Earlier builds could leave one in two more ways: a rename that
 reported an error and took effect, and a leftover undo link once the window was turned off. A
 leftover that is still a second name of the file in place is no loss, and holdfast deals with it
 before it next swaps that file. To find them all:
@@ -333,14 +335,18 @@ another file, or the same file), and whether it is only a second name (hard link
 space of its own.
 
 **Steps** are printed only for a file it is certain about. Stop holdfast before you use them, run
-the report again, and act on what it still lists. Each step is one command for `sh` or `bash`. It
-looks again before it acts, never overwrites a file, and says so when it did nothing or stopped
-half way.
+the report again, and act on what it still lists. Each step is one command of several lines for `sh`
+or `bash`: copy it whole, from its `(` to its `)`. If a part is lost on the way, the shell reports a
+syntax error or waits for more, and does nothing (Ctrl-C ends the wait). The command looks again
+before it acts, never overwrites a file, and says so when it did nothing or stopped half way.
 
 - **To put it back**, the file that is there now is first moved aside, to a free name ending in
-  `.replaced`. The next scan may encode the original again, unless `exclude_paths` covers it.
+  `.replaced`. The next scan may encode the original again, unless `exclude_paths` covers it. Where a
+  move has to copy and fails, on a full disk say, an incomplete copy can stay at the new path. The
+  message says where, and the original is still in `.holdfast-undo`.
 - **To remove it**, a command is given in two cases only: holdfast's own output from that very
-  original is in place (it asks first), or the file is a second name of the one in place.
+  original is in place, with the size it had in the report (it asks first), or the file is a second
+  name of the one in place.
 
 No removal is offered where nothing is at the path it came from: the original may be the only copy.
 Nor where another file is there, which is what a killed run leaves. The ledger then shows an
@@ -348,12 +354,17 @@ interrupted job and not what that file is. It may be cut short, or somebody else
 original the only whole copy. Nor where two files of the report are names of the same data, since
 removing both could remove the original.
 
+A prompt can drop the end of a long line: BusyBox takes about 1,023 bytes. No line of a command is
+over 1,000. Where a path is too long for that, the report gives the moves in words and no removal.
+
 **It says `cannot tell`**, and prints no steps, where
 
 - the ledger is missing or cannot be read, or was written by another version of holdfast;
 - the ledger has no trace of the job that kept the file: no finished swap of a source of that size
   at that path, and no interrupted job on that very file. The ledger may then be the wrong one,
   the row was pruned, or a scan reaches the folder by another path than it did then;
+- the last job on that very file failed and the ledger shows no swap of it. Another program may have
+  replaced or removed the file just before the swap, and the original be the last copy of it;
 - a job is at work on that path, or a swap there is waiting for `holdfast resolve`. A killed run
   looks like a job at work until holdfast has started again and begun a scan;
 - the file was put there, or changed in any way, less than an hour ago;

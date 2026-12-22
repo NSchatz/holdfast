@@ -53,8 +53,9 @@ type UnrecordedOriginal struct {
 	From string
 	At   AtSource
 	// Output is where the file holdfast made from it is, with AtOutput. It is not From after a
-	// swap that changed the container.
-	Output string
+	// swap that changed the container. OutputBytes is its size.
+	Output      string
+	OutputBytes int64
 	// Unsure is why it cannot be told whether anything still needs this file, "" when it can.
 	// With it set nothing here licenses moving or removing the file.
 	Unsure string
@@ -237,8 +238,8 @@ func (u *UnrecordedOriginal) look(fi os.FileInfo, rows []store.UndoJob) (why str
 	case notThere(err):
 		u.At = AtNothing
 		for _, j := range rows {
-			if j.Path != u.From && u.madeFromThis(j) {
-				u.At, u.Output = AtOutput, j.Path
+			if j.Path != u.From {
+				u.lookForOutput(j)
 			}
 		}
 		return ""
@@ -255,21 +256,23 @@ func (u *UnrecordedOriginal) look(fi os.FileInfo, rows []store.UndoJob) (why str
 	}
 	u.At = AtOther
 	for _, j := range rows {
-		if j.Path == u.From && u.madeFromThis(j) {
-			u.At, u.Output = AtOutput, j.Path
+		if j.Path == u.From {
+			u.lookForOutput(j)
 		}
 	}
 	return ""
 }
 
-// madeFromThis reports whether j is a finished swap of a source of this original's size whose
-// output is still at its path, as the swap left it.
-func (u *UnrecordedOriginal) madeFromThis(j store.UndoJob) bool {
+// lookForOutput notes the output of j, when j is a finished swap of a source of this original's
+// size and its output is still at its path as the swap left it.
+func (u *UnrecordedOriginal) lookForOutput(j store.UndoJob) {
 	if !u.swappedHere(j) {
-		return false
+		return
 	}
 	at, err := os.Lstat(j.Path)
-	return err == nil && at.Mode().IsRegular() && probe.AttributesOf(at).String() == j.Fingerprint
+	if err == nil && at.Mode().IsRegular() && probe.AttributesOf(at).String() == j.Fingerprint {
+		u.At, u.Output, u.OutputBytes = AtOutput, j.Path, at.Size()
+	}
 }
 
 // swappedHere reports whether j is a finished swap of a source of this original's size.
@@ -319,7 +322,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		settled = "a swap of it had no clear outcome and was settled with `holdfast resolve` as " + string(s.Resolution) +
 			", which does not say whether this original is still needed"
 	}
-	known := false
+	known, failed := false, false
 	for _, j := range rows {
 		switch j.Status {
 		case store.Probing, store.Encoding, store.Verifying:
@@ -332,6 +335,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		// install's, or a new one, can hold rows for the same path; it has no swap of a file this
 		// size, and no interrupted job on this very file.
 		thisFile := j.Path == u.From && j.Fingerprint == key
+		failed = failed || thisFile && j.Status == store.Failed
 		known = known || u.swappedHere(j) ||
 			thisFile && (u.At == AtSame || j.Status == store.Pending || j.Status == store.AppliedDespiteError)
 	}
@@ -340,6 +344,9 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		return ""
 	case settled != "":
 		return settled
+	case failed:
+		return "the last job on this very file failed, and the ledger shows no swap of it. Another program may have " +
+			"replaced or removed the file just before the swap, and then this may be the last copy of it"
 	default:
 		return "this ledger has no trace of the job that kept it, so it may belong to another ledger, " +
 			"such as an earlier state_dir or a second holdfast, or its folder had another path then"

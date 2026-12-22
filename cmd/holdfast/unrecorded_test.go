@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,19 +42,15 @@ func strandedOriginal(t *testing.T) (cfgPath, lib, state, src string, r store.Re
 	return cfgPath, lib, state, src, r, st
 }
 
-// steps are the commands a report prints, in order.
+// steps are the commands a report prints, in order, with their indentation as they are copied.
 func steps(out string) []string {
-	var cmds []string
-	for _, m := range regexp.MustCompile(`(?m)^    (\S.*)$`).FindAllStringSubmatch(out, -1) {
-		cmds = append(cmds, m[1])
-	}
-	return cmds
+	return regexp.MustCompile(`(?ms)^    \($.*?\)$`).FindAllString(out, -1)
 }
 
-// shell runs one printed line with stdin as its input, and returns what it said.
-func shell(t *testing.T, line, stdin string, env ...string) (ok bool, out string) {
+// shell runs what was printed with stdin as its input, and returns what it said.
+func shell(t *testing.T, cmds, stdin string, env ...string) (ok bool, out string) {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", line)
+	cmd := exec.Command("sh", "-c", cmds)
 	cmd.Stdin, cmd.Env = strings.NewReader(stdin), append(os.Environ(), env...)
 	b, err := cmd.CombinedOutput()
 	return err == nil, string(b)
@@ -143,7 +142,12 @@ func (f *stepsFixture) report() {
 
 func newStepsFixture(t *testing.T, at engine.AtSource, container bool) *stepsFixture {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), `it's "$HOME" & $(touch x) %s \n`)
+	return newStepsFixtureIn(t, `it's "$HOME" & $(touch x) %s \n`, at, container)
+}
+
+func newStepsFixtureIn(t *testing.T, folder string, at engine.AtSource, container bool) *stepsFixture {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), folder)
 	area := filepath.Join(dir, engine.UndoDirName)
 	if err := os.MkdirAll(area, 0o700); err != nil {
 		t.Fatal(err)
@@ -158,6 +162,7 @@ func newStepsFixture(t *testing.T, at engine.AtSource, container bool) *stepsFix
 			f.u.Output = strings.TrimSuffix(f.u.From, ".avi") + ".mkv"
 		}
 		f.write(f.u.Output, "encode")
+		f.u.OutputBytes = int64(len("encode"))
 	case engine.AtOther:
 		f.write(f.u.From, "encode")
 	case engine.AtSame:
@@ -264,6 +269,8 @@ func TestRestoreUnrecordedSteps_TrustWhatHappenedAndNotWhatMvReports(t *testing.
 		"it declines":            {"exit 0", "NOTHING WAS PUT BACK"},
 		"it fails":               {"exit 1", "NOTHING WAS PUT BACK"},
 		"it declines the second": {`case "$4" in *.replaced) exec ` + realMv + ` "$@";; esac; exit 0`, "NOT EVERYTHING WAS PUT BACK"},
+		"the disk fills up during the second": {`case "$4" in *.replaced) exec ` + realMv + ` "$@";; esac; printf par >"$4"; exit 1`,
+			"NOT EVERYTHING WAS PUT BACK"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStepsFixture(t, engine.AtOutput, false)
@@ -274,6 +281,8 @@ func TestRestoreUnrecordedSteps_TrustWhatHappenedAndNotWhatMvReports(t *testing.
 			path := "PATH=" + bin + ":" + os.Getenv("PATH")
 			if ok, said := shell(t, f.cmds[0], "", path); ok || !strings.Contains(said, tc.says) {
 				t.Errorf("got %v, %s; want it to say %s", ok, said, tc.says)
+			} else if strings.HasPrefix(tc.says, "NOT EV") && !strings.Contains(said, "at "+f.u.From+" now, it may be an incomplete copy") {
+				t.Errorf("it does not say what a failed copy leaves: %s", said)
 			}
 			if _, said := shell(t, f.cmds[1], "y\n", path); strings.HasPrefix(tc.says, "NOT EV") && !strings.Contains(said, "NOT REMOVED") {
 				t.Errorf("the removal goes ahead after half a put-back: %s", said)
@@ -285,6 +294,37 @@ func TestRestoreUnrecordedSteps_TrustWhatHappenedAndNotWhatMvReports(t *testing.
 	}
 }
 
+// A file that appears after the checks is not overwritten, whichever of the two moves it meets.
+func TestRestoreUnrecordedSteps_OverwriteNothingThatAppearsLate(t *testing.T) {
+	realMv, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ when, says string }{
+		"at the name to move it aside to": {`*.replaced) printf late >"$4";;`, "NOTHING WAS PUT BACK"},
+		"at the path it came from":        {`*.replaced) ;; *) printf late >"$4";;`, "NOT EVERYTHING WAS PUT BACK"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStepsFixture(t, engine.AtOutput, false)
+			bin := t.TempDir()
+			script := "#!/bin/sh\ncase \"$4\" in " + tc.when + " esac\nexec " + realMv + " \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "mv"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if ok, said := shell(t, f.cmds[0], "", "PATH="+bin+":"+os.Getenv("PATH")); ok || !strings.Contains(said, tc.says) {
+				t.Errorf("got %v, %s; want it to say %s", ok, said, tc.says)
+			}
+			f.want(f.u.Path, "original")
+			late, encode := f.u.From, f.u.From+".replaced"
+			if tc.says == "NOTHING WAS PUT BACK" {
+				late, encode = encode, late
+			}
+			f.want(late, "late")
+			f.want(encode, "encode")
+		})
+	}
+}
+
 // BusyBox has its own mv, rm and test, and is what a small container image has.
 func TestRestoreUnrecordedSteps_WorkWithBusyBox(t *testing.T) {
 	busybox, err := exec.LookPath("busybox")
@@ -292,7 +332,7 @@ func TestRestoreUnrecordedSteps_WorkWithBusyBox(t *testing.T) {
 		t.Skip("there is no busybox on this host")
 	}
 	bin := t.TempDir()
-	for _, tool := range []string{"sh", "mv", "rm"} {
+	for _, tool := range []string{"sh", "mv", "rm", "find"} {
 		if err := os.Symlink(busybox, filepath.Join(bin, tool)); err != nil {
 			t.Fatal(err)
 		}
@@ -334,6 +374,20 @@ func TestRestoreUnrecordedSteps_RemovalAsksFirst(t *testing.T) {
 		t.Errorf("answered y, it did not remove the original: %s", said)
 	}
 	f.want(f.u.Output, "encode")
+}
+
+// An output that was emptied or cut short since the report is not a reason to let the original go.
+func TestRestoreUnrecordedSteps_NoRemovalOnceTheOutputHasAnotherSize(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		for _, now := range []string{"", "enc", "encode and more"} {
+			f := newStepsFixture(t, engine.AtOutput, container)
+			f.write(f.u.Output, now)
+			if ok, said := shell(t, f.cmds[1], "y\n"); ok || !strings.Contains(said, "NOT REMOVED") {
+				t.Errorf("with %q in place: got %v, %s", now, ok, said)
+			}
+			f.want(f.u.Path, "original")
+		}
+	}
 }
 
 func TestRestoreUnrecordedSteps_NoRemovalWhereTheOriginalMayBeNeeded(t *testing.T) {
@@ -425,5 +479,103 @@ func TestRestoreUnrecorded_TakesNoPath(t *testing.T) {
 	cfgPath, _, _, src := undoLibrary(t, 24, "")
 	if code, _, errOut := cli(t, "restore", "--config", cfgPath, "--unrecorded", src); code != 2 || !strings.Contains(errOut, "takes no path") {
 		t.Errorf("exited %d: %s", code, errOut)
+	}
+}
+
+// A prompt can take only so much of a line, in bytes. A path too long for that gets no command, and
+// nothing is offered to remove an original that no command is offered to put back.
+func TestRestoreUnrecordedSteps_NoLineIsTooLongForAPrompt(t *testing.T) {
+	const most = 1000
+	shapes := maps.Clone(stepShapes)
+	shapes["the same file"] = struct {
+		at        engine.AtSource
+		container bool
+	}{engine.AtSame, false}
+	for shape, tc := range shapes {
+		for _, name := range []string{"it's ", "a film ", "\u00e9\u96fb\u5f71", "'a"} {
+			given, refused := 0, 0
+			for n := 1; n*len(name) < 1100; n++ {
+				dir := "/l/" + strings.Repeat(name, n)
+				u := engine.UnrecordedOriginal{At: tc.at, Links: 2, Path: dir + "/" + engine.UndoDirName + "/kept", From: dir + "/film.avi"}
+				if tc.at == engine.AtOutput {
+					u.Output = u.From
+					if tc.container {
+						u.Output = dir + "/film.mkv"
+					}
+				}
+				var b strings.Builder
+				writeSteps(&b, u)
+				cmds := steps(b.String())
+				for _, line := range strings.Split(strings.Join(cmds, "\n"), "\n") {
+					if len(line) > most {
+						t.Fatalf("%s: a line of %d bytes: %s", shape, len(line), line)
+					}
+				}
+				if len(cmds) > 0 {
+					given++
+					continue
+				}
+				refused++
+				if out := b.String(); strings.Contains(out, "rm ") || !strings.Contains(out, "too long for a command") ||
+					tc.at != engine.AtSame && (!strings.Contains(out, u.Path) || !strings.Contains(out, u.From)) {
+					t.Fatalf("%s: with no command it says:\n%s", shape, out)
+				}
+			}
+			if given == 0 || refused == 0 {
+				t.Errorf("%s, %q: %d with a command and %d without, want some of each", shape, name, given, refused)
+			}
+		}
+	}
+}
+
+// damages are the ways one line of a command is lost, or loses its end.
+func damages(cmd string, every int) (out []string) {
+	lines := strings.Split(cmd, "\n")
+	for i, line := range lines {
+		with := func(l ...string) string {
+			return strings.Join(slices.Concat(lines[:i], l, lines[i+1:]), "\n") + "\n"
+		}
+		out = append(out, with())
+		for cut := len(indent) + 1; cut < len(line); cut += every {
+			out = append(out, with(line[:cut]))
+		}
+	}
+	return out
+}
+
+// A command that lost a line, or the end of one, on its way to a prompt does nothing at all, also
+// with the rest of the report pasted after it. An interactive shell goes on after a syntax error.
+func TestRestoreUnrecordedSteps_DoNothingWhenAPartIsMissing(t *testing.T) {
+	for _, name := range []string{"bash", "sh"} {
+		bin, err := exec.LookPath(name)
+		if err != nil {
+			t.Logf("there is no %s on this host", name)
+			continue
+		}
+		for _, container := range []bool{false, true} {
+			t.Run(name+"/"+strconv.FormatBool(container), func(t *testing.T) {
+				t.Parallel()
+				f, home := newStepsFixture(t, engine.AtOutput, container), t.TempDir()
+				var pasted []string
+				for _, d := range damages(f.cmds[0], 5) {
+					pasted = append(pasted, d, d+f.cmds[1]+"\n")
+				}
+				for _, d := range damages(f.cmds[1], 5) {
+					pasted = append(pasted, d+"y\n")
+				}
+				for _, p := range pasted {
+					cmd := exec.Command(bin, "-i")
+					cmd.Dir, cmd.Stdin = home, strings.NewReader(p)
+					cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+					cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+					said, _ := cmd.CombinedOutput()
+					f.want(f.u.Path, "original")
+					f.want(f.u.Output, "encode")
+					if t.Failed() || strings.Contains(string(said), "WAS PUT BACK: what") || fileExists(filepath.Join(home, "x")) {
+						t.Fatalf("pasted:\n%s\nit said:\n%s", p, said)
+					}
+				}
+			})
+		}
 	}
 }
