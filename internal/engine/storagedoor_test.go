@@ -944,8 +944,10 @@ func TestStorageDoor_AnAdmittedFileBeneathARefusedFolderEndsNoWarning(t *testing
 // until it goes through record or is added below with the reason it need not.
 func TestStorageDoor_EveryVerdictAsksTheStorageFirst(t *testing.T) {
 	need := map[string]int{
-		// The answer itself, and the two ways record writes a verdict it has asked about.
-		"finish": 2, "fail": 1,
+		// The answer itself, and the two ways record writes a verdict it has asked about. The other
+		// fail comes after the rename, for an undo record that could not be written: the replacement
+		// is published by then, so record's "the encode is not used" would be false.
+		"finish": 2, "fail": 2,
 		// The withheld path, a live undo record and the hard link count: a person's decision, a
 		// question for the ledger alone, and a number read off the stat the door took. All are
 		// cleared at the next claim.

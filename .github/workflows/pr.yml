@@ -289,7 +289,8 @@ jobs:
 
   # internal/engine's fast tests, under -race: the ones its mutation slice names. .gremlins.yaml
   # (holdfast-slices) is their only list. The command reds on a list it cannot read, an empty one,
-  # a name the package does not have, and a named test that did not run and pass.
+  # a name the package does not have, and a named test that did not run and pass. Four go test
+  # processes share the list, one per core: the tests mostly wait for ffmpeg.
   engine-fast:
     needs: plan
     if: needs.plan.outputs.engine_fast == 'true'
@@ -315,7 +316,7 @@ jobs:
           echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
 
       - name: the engine's fast tests (the slice in .gremlins.yaml, -race)
-        run: go run ./scripts/mutation-gate slice --package internal/engine --race
+        run: go run ./scripts/mutation-gate slice --package internal/engine --race --lanes 4
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the
@@ -360,7 +361,9 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker compose -f docker-compose.yml config -q
 
-  # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
+  # The run's one verdict: red when a job failed or was cancelled, and when one was skipped that
+  # `plan` did not say to skip. scripts/gate-targets-selftest.sh runs its shell on each of those.
+  # Then the PR's wall time, first job start to last job end; that warns (never fails) past 2 minutes.
   elapsed:
     needs: [plan, changed, script-selftests, mutation-selftest, test, engine-fast, package]
     if: always()
@@ -368,7 +371,29 @@ jobs:
     permissions:
       actions: read
     steps:
+      # A job may be skipped only when every flag its own `if` reads is off. An answer the plan
+      # never gave is not off; `pkgs` is off when the plan answered and named no package.
+      - name: every job the plan asked for succeeded
+        env:
+          PARTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          bad="$(jq -r '
+            .plan.outputs as $plan
+            | def off: if . == "pkgs" then $plan.engine_fast != null and ($plan.pkgs // "") == "" else $plan[.] == "false" end;
+              { "script-selftests": ["check_pins_selftest", "install_ffmpeg_selftest", "install_dynhdr_selftest",
+                                     "secret_scan_selftest", "identity_scan_selftest"],
+                "mutation-selftest": ["mutation_selftest"], "test": ["pkgs"],
+                "engine-fast": ["engine_fast"], "package": ["package"] } as $flags
+            | if length == 0 then "no jobs at all" else empty end,
+              ( to_entries[] | .key as $job | .value.result as $got
+                | select(($got == "success" or
+                    ($got == "skipped" and ($flags | has($job)) and all($flags[$job][]; off))) | not)
+                | "\($job): \($got)" )' <<<"$PARTS")"
+          [ -z "$bad" ] || { echo "::error::not every job the plan asked for succeeded:"; echo "$bad"; exit 1; }
+
       - name: elapsed
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
