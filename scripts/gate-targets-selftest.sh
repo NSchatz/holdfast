@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Proves the standard gate names still mean what they say: `make gate-full` is `check` and
-# `make gate-quick` is tier-fast, and ci.yml's gate step runs gate-full and no `make check`.
-# A dry run only (`make -n`): nothing here builds, tests or encodes. pr.yml runs it in its
-# changed job; a Makefile or workflow change makes scripts/pr-scope.sh run everything.
+# Proves the standard gate names still mean what they say (`make gate-full` is `check`,
+# `make gate-quick` is tier-fast), that the parts the nightly run splits the gate into add up to
+# `check`, and that ci.yml runs every part unconditionally and reports them in one verdict.
+# Dry runs only (`make -n`): nothing here builds, tests or encodes. pr.yml runs it on every pull
+# request, ci.yml nightly.
 set -euo pipefail
+export LC_ALL=C
 
 here="$(git rev-parse --show-toplevel)"
 fail=0
@@ -13,6 +15,14 @@ bad() { echo "::error::gate-targets selftest: $1"; fail=1; }
 
 # The first command a dry run prints is the alias's own recipe line.
 first() { make -C "$here" -n --no-print-directory "$1" 2>/dev/null | head -1 || true; }
+
+# Every command a dry run prints, one per line, sorted. DATE is fixed: it is stamped into `build`.
+commands() { make -C "$here" -n --no-print-directory DATE=fixed "$@" | sort -u; }
+
+# ci.yml without its comments, and one job of it: from its name line to the next job's.
+ci="$(grep -vE '^[[:space:]]*#' "$here/.github/workflows/ci.yml")"
+job() { awk -v want="$1:" '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { on = ($1 == want) } on' <<<"$ci"; }
+has_line() { grep -qxF -- "$2" <<<"$1"; }
 
 test_gate_full_is_check() {
   local got; got="$(first gate-full)"
@@ -26,24 +36,87 @@ test_gate_quick_is_tier_fast() {
   else bad "gate-quick does not run tier-fast (dry run's first line: '$got')"; fi
 }
 
-test_ci_yml_calls_gate_full() {
-  # The build job's lines: from its name line to the next job's, comments skipped.
-  local build
-  build="$(awk '
-    /^[[:space:]]*#/ { next }
-    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_build = ($1 == "build:") }
-    in_build
-  ' "$here/.github/workflows/ci.yml")"
-  if grep -qE '^[[:space:]]*run:[[:space:]]*make gate-full[[:space:]]*$' <<<"$build"; then
-    ok "ci.yml's build job runs make gate-full"
-  else bad "ci.yml's build job has no \`run: make gate-full\` step"; fi
-  if grep -qE 'make check([[:space:]]|$)' <<<"$build"; then
-    bad "ci.yml's build job still runs \`make check\`"
-  else ok "ci.yml's build job runs no make check step"; fi
+test_parts_add_up_to_check() {
+  local whole checks selftests tests diff
+  whole="$(commands check)"; checks="$(commands gate-checks)"
+  selftests="$(commands gate-selftests)"; tests="$(commands test)"
+  diff="$(diff <(echo "$whole") <(printf '%s\n' "$checks" "$selftests" "$tests" | sort -u) || true)"
+  if [ -n "$whole" ] && [ -z "$diff" ]; then ok "gate-checks, gate-selftests and test run exactly check's commands"
+  else bad "the parts and check run different commands: $diff"; fi
+  diff="$(comm -12 <(echo "$checks") <(echo "$selftests"))"
+  if [ -z "$diff" ]; then ok "no command is in both gate-checks and gate-selftests"
+  else bad "gate-checks and gate-selftests both run: $diff"; fi
+}
+
+test_gate_tests_is_test_sharded() {
+  local flags shard
+  flags="$(commands test | sed -n 's/^go test \(-.*\) \.\/\.\.\.$/\1/p')"
+  shard="$(commands gate-tests SHARD=1 SHARDS=3)"
+  if [ -n "$flags" ] && grep -qF "go list ./..." <<<"$shard" \
+     && grep -qF "PR_SHARD_TEST_FLAGS=\"$flags\" ./scripts/pr-shard.sh 1 3 \$pkgs" <<<"$shard"; then
+    ok "gate-tests runs one shard of every package with test's flags ($flags)"
+  else bad "gate-tests is not one shard of test (flags '$flags'): $shard"; fi
+  if make -C "$here" -n gate-tests SHARDS=3 >/dev/null 2>&1; then bad "gate-tests accepts a missing SHARD"
+  else ok "gate-tests refuses a missing SHARD"; fi
+}
+
+test_ci_yml_runs_every_part() {
+  if has_line "$(job checks)" '        run: make gate-checks'; then ok "ci.yml runs gate-checks"
+  else bad "ci.yml's checks job has no \`run: make gate-checks\`"; fi
+  if has_line "$(job selftests)" '        run: make ${{ matrix.targets }}' \
+     && has_line "$(job selftests)" '          - gate-selftests'; then ok "ci.yml runs gate-selftests"
+  else bad "ci.yml's selftests job does not run gate-selftests"; fi
+  # The matrix numbers and counts the shards, so none can be left out of the deal.
+  if has_line "$(job test)" '        run: make gate-tests SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}'; then
+    ok "ci.yml runs every shard of gate-tests"
+  else bad "ci.yml's test job does not run gate-tests over its whole matrix"; fi
+  # Every selftest the Makefile has is in `check` or in the selftests job.
+  local t in_check missing=""
+  in_check="$(sed -n 's/^check://p' "$here/Makefile")"
+  for t in $(sed -nE 's/^([a-z-]+-selftest):.*/\1/p' "$here/Makefile"); do
+    grep -qE "(^| )$t( |\$)" <<<"$in_check" && continue
+    job selftests | grep -E '^          - ' | grep -qE "[- ]* $t( |\$)" || missing="$missing $t"
+  done
+  if [ -z "$missing" ]; then ok "every selftest is in check or in ci.yml's selftests job"
+  else bad "selftests that run nowhere nightly:$missing"; fi
+}
+
+test_ci_yml_skips_nothing() {
+  # The only conditions: the verdict that must always run, and the timings upload.
+  local loose
+  loose="$(grep -nE '(^|[[:space:]{,])(if|continue-on-error|exclude):' <<<"$ci" |
+    grep -vE '^[0-9]+:(    if: always\(\)|        if: \$\{\{ !cancelled\(\) \}\})$' || true)"
+  if [ -z "$loose" ]; then ok "no part of ci.yml can be skipped or its failure ignored"
+  else bad "ci.yml has a condition that can skip a part or ignore its failure: $loose"; fi
+}
+
+test_build_is_the_one_verdict() {
+  local build others needs script result
+  build="$(job build)"
+  others="$(awk '/^jobs:/ { on = 1 } on' <<<"$ci" | sed -nE 's/^  ([A-Za-z0-9_-]+):[[:space:]]*$/\1/p' | grep -vx build | sort)"
+  needs="$(sed -nE 's/^    needs: \[(.*)\]$/\1/p' <<<"$build" | tr -d ' ' | tr ',' '\n' | sort)"
+  if [ -n "$others" ] && [ "$needs" = "$others" ] && has_line "$build" '    if: always()'; then
+    ok "ci.yml's build job waits for every other job and always runs"
+  else bad "ci.yml's build job needs '$needs' (want '$others') and must carry \`if: always()\`"; fi
+  # Its own shell, run on each result a job can end with.
+  script="$(awk 'on { sub(/^          /, ""); print } /^        run: \|$/ { on = 1 }' <<<"$build")"
+  [ -n "$script" ] || { bad "could not read the build job's script"; return; }
+  verdict() { PARTS="$1" bash -c "$script" >/dev/null 2>&1; }
+  if verdict '{"a":{"result":"success"},"b":{"result":"success"}}'; then ok "all parts green is green"
+  else bad "the build job fails when every part succeeded"; fi
+  for result in failure cancelled skipped; do
+    if verdict "{\"a\":{\"result\":\"success\"},\"b\":{\"result\":\"$result\"}}"; then bad "the build job passes a part that ended '$result'"
+    else ok "a part that ended '$result' is red"; fi
+  done
+  if verdict '{}'; then bad "the build job passes with no parts"; else ok "no parts at all is red"; fi
 }
 
 test_gate_full_is_check
 test_gate_quick_is_tier_fast
-test_ci_yml_calls_gate_full
+test_parts_add_up_to_check
+test_gate_tests_is_test_sharded
+test_ci_yml_runs_every_part
+test_ci_yml_skips_nothing
+test_build_is_the_one_verdict
 
 [ "$fail" -eq 0 ] && echo "gate-targets selftest: OK" || exit 1

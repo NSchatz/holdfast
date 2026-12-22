@@ -87,7 +87,7 @@ func SurveyLedgerDecisionInputs(ctx context.Context, path string, current Inputs
 		return out, fmt.Errorf("store: survey %q: %w", path, err)
 	}
 	defer func() { _ = rows.Close() }()
-	return classifyRecordedInputs(rows, current)
+	return classifyRecordedInputs(ctx, rows, current)
 }
 
 // jobsColumns is the set of columns the jobs table actually has, which is what a read of a

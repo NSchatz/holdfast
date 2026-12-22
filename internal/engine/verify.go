@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 
@@ -142,10 +143,11 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	in, tmp := job.Source, job.Output
 	prof, plan := job.Profile, job.Streams
 
-	// The output's packet listing, read at most once, by the first of the two checks below
-	// that needs it (the closed-GOP check inside the fidelity gate, and the playability gate's
-	// cold starts) and only where one of them runs.
-	listing := e.outputListing(tmp)
+	// The output's packet listing, read at most once, by the first of the checks below that
+	// needs it (the closed-GOP check inside the fidelity gate, the timing check, and the
+	// playability gate's cold starts) and only where one of them runs. It belongs to this call:
+	// another attempt, or another file, has a listing of its own.
+	listing := e.outputListing(tmp, job.readsOutputStream())
 
 	// THE SEAMS, announced before any gate runs: this is the plan the checks below read, and
 	// the intended stream map inside it. The encode announced the ones its command line was
@@ -262,7 +264,7 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// before the decode. A REMUX is held to it as well: a copy carries timestamps exactly, and
 	// the bit-identity check below compares bytes, not times. timingParity classifies its own
 	// rejections.
-	if class, err := e.timingParity(ctx, in, tmp); err != nil {
+	if class, err := e.timingParity(ctx, in, listing); err != nil {
 		return none, GateLength, class, err
 	}
 
@@ -486,7 +488,7 @@ const closedGOPWant = "closed GOPs (x265_open_gop: false): every keyframe an IDR
 // Every mismatch is DETERMINISTIC, a GOP structure that could not be read off the file
 // included; the one TRANSIENT refusal is a GOP read that could not be run at all, and only
 // where no other field was found lost.
-func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing func(context.Context) (*playability.Stream, error)) (store.FailureClass, error) {
+func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing *outputListing) (store.FailureClass, error) {
 	out := e.Probe.OutputFacts(ctx, job.Output)
 	obs := hdr.Observed{
 		PixFmt:   out.PixFmt,
@@ -495,7 +497,7 @@ func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing fu
 		SideData: out.SideData,
 	}
 	m := job.Metadata.Fidelity.Check(obs)
-	if job.Video.GOP.Set && !job.Video.GOP.Open {
+	if job.Video.GOP.closed() {
 		found, err := e.closedGOP(ctx, job.Output, listing)
 		switch {
 		case err != nil && !playability.IsFailure(err) && len(m) == 0:
@@ -521,23 +523,104 @@ func (e *Engine) playabilityChecker() playability.Checker {
 	return playability.Checker{FFmpeg: e.Probe.FFmpeg, FFprobe: e.Probe.FFprobe}
 }
 
-// outputListing returns a reader of file's packet listing that lists it the first time it is
-// asked and hands back that one answer after, so the two checks that read it pay for one.
-func (e *Engine) outputListing(file string) func(context.Context) (*playability.Stream, error) {
-	var listed *playability.Stream
-	var err error
-	return func(ctx context.Context) (*playability.Stream, error) {
-		if listed == nil && err == nil {
-			listed, err = e.playabilityChecker().ReadStream(ctx, file)
-		}
-		return listed, err
+// closed reports whether the plan declares closed GOPs, which the fidelity gate then holds the
+// output to.
+func (g GOP) closed() bool { return g.Set && !g.Open }
+
+// readsOutputStream reports whether a gate of this job reads the output's packets as
+// playability does: the closed-GOP check, or the playability gate's cold starts. It only decides
+// what the one listing is read for; a gate that asks without it is answered by another listing.
+func (p *EncodePlan) readsOutputStream() bool {
+	return !p.Video.Copy && (p.Video.GOP.closed() || p.Profile.PlayabilityColdStartCount() > 0)
+}
+
+// outputListing is the packet listing of ONE output, for one run of its gates: one ffprobe over
+// the file, read as it streams by the timing check's reader (probe.Timestamps) and, where a gate
+// needs it, by playability's (playability.Stream). Each reader classifies the listing itself -
+// what it accepts, what it refuses and in which words - exactly as when each ran its own, and a
+// listing that failed or stopped part-way is an error to both (docs/design/swap.md#one-listing).
+//
+// The listing is taken the first time a gate asks and handed back after that only while it
+// still describes the file: the file on disk must be the one it was taken of (outputListing.of),
+// and the run must not have been cancelled since. Anything else lists the file again, which is
+// what each gate did when it had a listing of its own.
+type outputListing struct {
+	e    *Engine
+	file string
+	// both is whether the listing is read for playability too.
+	both bool
+
+	// of is the file as it was when the listing began, nil where no listing was taken of a file
+	// that could be examined.
+	of os.FileInfo
+
+	times    probe.Timestamps
+	timesErr error
+
+	// packets and packetsErr are playability's reading, where streamed says it was made.
+	streamed   bool
+	packets    *playability.Stream
+	packetsErr error
+}
+
+// outputListing is file's listing, not taken yet. both says a gate will ask for playability's
+// reading of it.
+func (e *Engine) outputListing(file string, both bool) *outputListing {
+	return &outputListing{e: e, file: file, both: both}
+}
+
+// timestamps is the listing as the timing check reads it.
+func (l *outputListing) timestamps(ctx context.Context) (probe.Timestamps, error) {
+	if !l.current(ctx) {
+		l.list(ctx)
 	}
+	return l.times, l.timesErr
+}
+
+// stream is the listing as the closed-GOP check and the cold starts read it.
+func (l *outputListing) stream(ctx context.Context) (*playability.Stream, error) {
+	if !l.streamed || !l.current(ctx) {
+		l.both = true
+		l.list(ctx)
+	}
+	return l.packets, l.packetsErr
+}
+
+// current reports whether the listing taken still describes the file on disk: the same inode,
+// size and modification time, at the resolution the filesystem keeps.
+func (l *outputListing) current(ctx context.Context) bool {
+	if l.of == nil || ctx.Err() != nil {
+		return false
+	}
+	now, err := os.Stat(l.file)
+	return err == nil && os.SameFile(l.of, now) && l.of.Size() == now.Size() && l.of.ModTime().Equal(now.ModTime())
+}
+
+// list runs the listing.
+func (l *outputListing) list(ctx context.Context) {
+	// Examined BEFORE the listing: a file rewritten while it was listed is not the file
+	// examined here, and is listed again.
+	of, err := os.Stat(l.file)
+	if err != nil {
+		of = nil
+	}
+	l.of, l.streamed, l.packets, l.packetsErr = of, l.both, nil, nil
+	if !l.both {
+		l.times, _, l.timesErr = l.e.Probe.VideoTimestampsShared(ctx, l.file, nil, nil)
+		return
+	}
+	var (
+		packets playability.Listing
+		ran     error
+	)
+	l.times, ran, l.timesErr = l.e.Probe.VideoTimestampsShared(ctx, l.file, &packets, packets.Messages())
+	l.packets, l.packetsErr = packets.Stream(ctx, ran)
 }
 
 // closedGOP reads file's HEVC GOP structure and holds it to a closed one: "" where it is
 // closed, what it found otherwise (playability.ClosedGOP).
-func (e *Engine) closedGOP(ctx context.Context, file string, listing func(context.Context) (*playability.Stream, error)) (string, error) {
-	s, err := listing(ctx)
+func (e *Engine) closedGOP(ctx context.Context, file string, listing *outputListing) (string, error) {
+	s, err := listing.stream(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -552,7 +635,7 @@ func (e *Engine) closedGOP(ctx context.Context, file string, listing func(contex
 // and segment by segment (playability.Checker.Check), under the root's playability keys. A
 // decode that ran and failed is DETERMINISTIC - the same output fails the same way - and a
 // check that could not be run is TRANSIENT.
-func (e *Engine) playabilityGate(ctx context.Context, job *EncodePlan, listing func(context.Context) (*playability.Stream, error)) (store.FailureClass, error) {
+func (e *Engine) playabilityGate(ctx context.Context, job *EncodePlan, listing *outputListing) (store.FailureClass, error) {
 	o := playability.Options{ColdStarts: job.Profile.PlayabilityColdStartCount(), Segments: job.Profile.PlayabilitySegmentsOn()}
 	if o.ColdStarts <= 0 && !o.Segments {
 		return "", nil
@@ -560,7 +643,7 @@ func (e *Engine) playabilityGate(ctx context.Context, job *EncodePlan, listing f
 	var s *playability.Stream
 	var err error
 	if o.ColdStarts > 0 {
-		s, err = listing(ctx)
+		s, err = listing.stream(ctx)
 	}
 	if err == nil {
 		err = e.playabilityChecker().Check(ctx, job.Output, s, o)
@@ -649,7 +732,7 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 	return "", nil
 }
 
-// timingParity is gate 3's timestamp half on its own: out's video is presented at in's times
+// timingParity is gate 3's timestamp half on its own: the video out lists is presented at in's times
 // (timing.Check). Where the output shows a different number of frames than the source has
 // packets left to show, or a packet the source shows carries no timestamp, the source's first
 // packets are decoded - one more ffprobe, on that path alone - so that only the packets a decoder
@@ -664,13 +747,13 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 //
 // It is not part of lengthParity, which the stray-temp sweep also asks: the sweep's question is
 // whether a temp is finished, and a stricter answer there would only license deleting more.
-func (e *Engine) timingParity(ctx context.Context, in, out string) (store.FailureClass, error) {
+func (e *Engine) timingParity(ctx context.Context, in string, out *outputListing) (store.FailureClass, error) {
 	src, err := e.Probe.VideoTimestamps(ctx, in)
 	if err != nil {
 		return listingClass(err), fmt.Errorf("timing parity could not be established: the source's video "+
 			"timestamps could not be listed (%v). The source is kept", err)
 	}
-	got, err := e.Probe.VideoTimestamps(ctx, out)
+	got, err := out.timestamps(ctx)
 	if err != nil {
 		return listingClass(err), fmt.Errorf("timing parity could not be established: the output's video "+
 			"timestamps could not be listed (%v). The source is kept", err)
