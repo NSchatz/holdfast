@@ -336,9 +336,11 @@ space of its own.
 
 **Steps** are printed only for a file it is certain about. Stop holdfast before you use them, run
 the report again, and act on what it still lists. Each step is one command of several lines for `sh`
-or `bash`: copy it whole, from its `(` to its `)`. If a part is lost on the way, the shell reports a
-syntax error or waits for more, and does nothing (Ctrl-C ends the wait). The command looks again
-before it acts, never overwrites a file, and says so when it did nothing or stopped half way.
+or `bash`: copy it whole, from its `(` to its `)`. If whole lines or the ends of lines are lost on the
+way, the shell reports a syntax error or waits for more, and does nothing (Ctrl-C ends the wait). The
+command looks again before it acts and never overwrites a file. It says `put back` only once it has
+seen the files where they belong. Otherwise it says that nothing, or not everything, was put back, or
+that the put-back is not confirmed, and where each file is or may be. Delete nothing then.
 
 - **To put it back**, the file that is there now is first moved aside, to a free name ending in
   `.replaced`. The next scan may encode the original again, unless `exclude_paths` covers it. Where a
@@ -355,7 +357,8 @@ original the only whole copy. Nor where two files of the report are names of the
 removing both could remove the original.
 
 A prompt can drop the end of a long line: BusyBox takes about 1,023 bytes. No line of a command is
-over 1,000. Where a path is too long for that, the report gives the moves in words and no removal.
+over 1,000. Where a path is too long for that, or holds `$(`, `<(`, `>(` or a backquote, which a
+shell could run if a quote were lost on the way, the report gives the moves in words and no removal.
 
 **It says `cannot tell`**, and prints no steps, where
 

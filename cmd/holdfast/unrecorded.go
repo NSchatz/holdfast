@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/engine"
@@ -121,10 +123,11 @@ func writeUnrecorded(w io.Writer, found []engine.UnrecordedOriginal, dbPath stri
 	}
 }
 
-// shown is a path as a line of the report carries it. One that could forge a line is quoted.
+// shown is a path as a line of the report carries it: as it is, or quoted where it could forge a
+// line. A path is absolute, so one that starts with a quote is a quoted one.
 func shown(p string) string {
-	if q := fmt.Sprintf("%q", p); q != `"`+p+`"` {
-		return q
+	if !utf8.ValidString(p) || strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return fmt.Sprintf("%q", p)
 	}
 	return p
 }
@@ -181,22 +184,25 @@ func writeSteps(w io.Writer, u engine.UnrecordedOriginal) {
 		why = "The ledger does not say what the file now at that path is: a job there was interrupted, or the file was " +
 			"replaced since. It may be cut short or somebody else's, so this may be the only whole copy."
 	case u.At == engine.AtOutput || u.At == engine.AtSame:
-		why = "Its path is too long for a command that a terminal is sure to take whole."
+		why = "" // where no command can be given: said below
 	}
 	if u.At == engine.AtSame {
 		fmt.Fprintln(w, "  To put it back: nothing to do, the original is in place.")
-		if cmd := removeSecondName(u); u.Twin == "" && typable(cmd) {
+		cmd := removeSecondName(u)
+		unfit := unfitToPaste(u, cmd)
+		if u.Twin == "" && unfit == "" {
 			fmt.Fprintln(w, "  To remove the second name (it checks that the file in place is still the same one):")
 			writeCommand(w, cmd)
 			return
 		}
+		why = cmp.Or(why, "No command can be given, "+unfit+".")
 	} else {
 		now, aside := occupant(u), ""
 		if now != "" {
 			aside = freeName(now + ".replaced")
 		}
 		cmd := putBack(u, aside)
-		if typable(cmd) {
+		if unfit := unfitToPaste(u, cmd); unfit == "" {
 			fmt.Fprintln(w, "  To put it back (the next scan may encode it again, unless exclude_paths covers it):")
 			writeCommand(w, cmd)
 			if u.At == engine.AtOutput && u.Twin == "" {
@@ -206,8 +212,9 @@ func writeSteps(w io.Writer, u engine.UnrecordedOriginal) {
 				return
 			}
 		} else {
-			fmt.Fprintln(w, "  To put it back: its path is too long for a command that a terminal is sure to take whole. "+
+			fmt.Fprintln(w, "  To put it back: no command can be given, "+unfit+". "+
 				"By other means, and without overwriting anything:")
+			why = cmp.Or(why, "No command can be given to put it back, so none is given to remove it.")
 			if now != "" {
 				fmt.Fprintf(w, "  - move %s\n    to   %s\n", shown(now), shown(aside))
 			}
@@ -233,18 +240,31 @@ func freeName(want string) string {
 // overwrite can still report success, so what it did is looked at and not its status.
 //
 // They are made to be pasted at a prompt, which can lose a part. BusyBox drops what is past about
-// 1,023 bytes of a line, so each path has a line of its own and typable refuses a longer one. And
-// each command is one ( ... ) in which every line that is not the last opens a { or closes one:
-// without a line, or without the end of one, the shell has a syntax error or waits for more, and
-// runs nothing. For the same reason no line but a path's has a single quote in it.
+// 1,023 bytes of a line, so each path has a line of its own and a longer one is refused. And each
+// command is one ( ... ) in which every line opens one { that only the last line closes: without
+// any of its lines, or without the end of any, the braces do not match, so the shell has a syntax
+// error or waits for more, and runs nothing. What a loss INSIDE a line does is not covered by that:
+// the command then checks, and names, the path it was given. No line but a path's has a single
+// quote in it, so that a quote lost with a path stays open.
 
 // typedLine is the longest line of a command, in bytes, with its indentation.
 const typedLine = 1000
 
 const indent = "    "
 
-func typable(cmd []string) bool {
-	return !slices.ContainsFunc(cmd, func(line string) bool { return len(indent+line) > typedLine })
+// unfitToPaste says why cmd cannot be offered for pasting, "" when it can.
+func unfitToPaste(u engine.UnrecordedOriginal, cmd []string) string {
+	for _, p := range []string{u.Path, u.From, u.Output} {
+		for _, runs := range []string{"$(", "`", "<(", ">("} {
+			if strings.Contains(p, runs) {
+				return "because a path has " + runs + " in it, which a shell could run if a quote were lost on the way"
+			}
+		}
+	}
+	if slices.ContainsFunc(cmd, func(line string) bool { return len(indent+line) > typedLine }) {
+		return "because a path is too long for a line that a terminal is sure to take whole"
+	}
+	return ""
 }
 
 func writeCommand(w io.Writer, cmd []string) {
@@ -256,20 +276,22 @@ func writeCommand(w io.Writer, cmd []string) {
 // pathVar is a shell variable of a command that holds a path.
 type pathVar struct{ name, path string }
 
-// command is the whole of one: the paths, the branches that refuse, and what the last one does.
-func command(paths []pathVar, refusals []string, act string) []string {
+// command is the whole of one: the paths, then the cases in order, each a line that ends in an
+// else, and what the last else does.
+func command(paths []pathVar, cases []string, last string) []string {
 	cmd := []string{"("}
 	for _, p := range paths {
 		cmd = append(cmd, p.name+"="+shellWord(p.path)+"; {")
 	}
-	cmd = append(cmd, refusals...)
-	return append(cmd, "else "+act+"; fi"+strings.Repeat("; }", len(paths))+"; )")
+	cmd = append(cmd, cases...)
+	return append(cmd, last+strings.Repeat("; }; fi", len(cases))+strings.Repeat("; }", len(paths))+"; )")
 }
 
-// refuse is a branch that says msg on stderr, and leaves a failing status, when the test holds.
-func refuse(word, test, msg string) []string {
-	return []string{word + " " + test + "; then {", say(msg) + " >&2; false; }"}
-}
+// inCase is one case of a command.
+func inCase(test, act string) string { return "if " + test + "; then " + act + "; else {" }
+
+// refuse says msg on stderr and leaves a failing status.
+func refuse(msg string) string { return say(msg) + " >&2; false" }
 
 // say prints msg, in which the shell fills in the variables.
 func say(msg string) string { return `printf "%s\n" "` + msg + `"` }
@@ -311,43 +333,63 @@ func asReported(u engine.UnrecordedOriginal, aside string) (paths []pathVar, now
 	return paths, now, strings.Join(append(tests, notPlain(now), present("aside")), " || ")
 }
 
-// putBack is the one command that moves what is there aside and the original back. An mv between
-// two filesystems copies, and one that fails can leave what it had copied.
+// putBack is the one command that moves what is there aside and the original back. The moves and
+// the check of each are one line, so that none can go missing alone. What it says after a failure
+// is what it finds then: an mv can report an error although it moved the file (a rename over NFS),
+// and one between two filesystems copies, and can leave what it had copied.
 func putBack(u engine.UnrecordedOriginal, aside string) []string {
 	const again = " Keep the original, and run the report again."
 	paths, now, changed := asReported(u, aside)
-	lines := refuse("if", changed, "NOTHING WAS PUT BACK: what is on disk is not what was reported."+again)
-	left := "NOTHING WAS PUT BACK: the original could not be moved, and is at $original."
-	done := "put back: $from"
+	move := func(from, to string) string {
+		return `mv -n -- "$` + from + `" "$` + to + `" && ! { ` + present(from) + `; } && [ -f "$` + to + `" ]`
+	}
+	moves, left := "step=2; ", "NOTHING WAS PUT BACK: the original is still at $original."
+	done, look := "put back: $from", "The original may be at $from or at $original."
+	var cases []string
 	if now != "" {
-		lines = append(lines, refuse("elif", `! mv -n -- "$`+now+`" "$aside" || `+present(now),
-			"NOTHING WAS PUT BACK: $"+now+" could not be moved aside. If a file is at $aside now, it may be an incomplete copy."+again)...)
+		moves = "step=1; " + move(now, "aside") + " && step=2 && "
 		left = "NOT EVERYTHING WAS PUT BACK: what was there is now at $aside, and the original is still at $original."
 		done += " (what was there is now at $aside)"
+		look += " What was at $" + now + " may be at $aside."
+		cases = []string{
+			inCase(`[ "$step" = 1 ] && { `+present(now)+`; }`, refuse("NOTHING WAS PUT BACK: $"+now+
+				" could not be moved aside. If a file is at $aside now, it may be an incomplete copy."+again)),
+			inCase(`[ "$step" = 1 ] && [ -f "$aside" ]`, refuse("NOT EVERYTHING WAS PUT BACK: mv reported an error, but what was at $"+now+
+				" is at $aside now. Do not delete it. The original is still at $original."+again)),
+		}
 	}
-	lines = append(lines, refuse("elif", `! mv -n -- "$original" "$from" || `+present("original"),
-		left+" If a file is at $from now, it may be an incomplete copy."+again)...)
-	return command(paths, lines, say(done))
+	cases = append(cases,
+		inCase(`[ "$step" = 2 ] && { `+present("original")+`; }`,
+			refuse(left+" If a file is at $from now, it may be an incomplete copy."+again)),
+		inCase(`[ "$step" = 2 ] && [ -f "$from" ]`, refuse("NOT CONFIRMED: mv reported an error, but the original is no longer at $original, "+
+			"and a file is at $from now. Do not delete that file: it may be the only copy of the original. Check that it plays.")))
+	cases = append([]string{
+		inCase(changed, refuse("NOTHING WAS PUT BACK: what is on disk is not what was reported."+again)),
+		inCase(moves+move("original", "from"), say(done)),
+	}, cases...)
+	return command(paths, cases, refuse("NOT CONFIRMED that it was put back. "+look+" Look there, and delete nothing."))
 }
 
 // removeOriginal removes an original whose output is in place. It refuses once anything is not as
 // reported, which a put-back that stopped half way is, and an output of another size is. It asks
-// (-i), so that pasting it together with the put-back removes nothing.
+// (-i), so that pasting it together with the put-back removes nothing. The checks and the rm are
+// one line, so that no rm can be left without them.
 func removeOriginal(u engine.UnrecordedOriginal, aside string) []string {
 	paths, now, changed := asReported(u, aside)
 	// Not `wc -c`: some read the whole file for it.
 	changed += fmt.Sprintf(` || [ -z "$(find "$%s" -size %dc)" ]`, now, u.OutputBytes)
-	return command(paths, refuse("if", changed, "NOT REMOVED: what is on disk is not what was reported. Run the report again."),
-		`rm -i -- "$original"`)
+	return command(paths, nil, "if "+changed+"; then "+
+		refuse("NOT REMOVED: what is on disk is not what was reported, or its size could not be checked. Run the report again.")+
+		`; else rm -i -- "$original"; fi`)
 }
 
 // removeSecondName removes a name only while the source path holds the same file by a name of its
 // own: -ef follows links, and a link to the original is not a second copy of anything.
 func removeSecondName(u engine.UnrecordedOriginal) []string {
-	return command([]pathVar{{"original", u.Path}, {"from", u.From}},
-		refuse("if", notPlain("from")+" || "+notPlain("original")+` || [ ! "$from" -ef "$original" ]`,
-			"NOT REMOVED: the file in place is not the same one any more. Run the report again."),
-		`rm -- "$original"`)
+	return command([]pathVar{{"original", u.Path}, {"from", u.From}}, nil,
+		"if "+notPlain("from")+" || "+notPlain("original")+` || [ ! "$from" -ef "$original" ]; then `+
+			refuse("NOT REMOVED: the file in place is not the same one any more. Run the report again.")+
+			`; else rm -- "$original"; fi`)
 }
 
 // shellWord quotes a path for a POSIX shell. Every path given to it is absolute.
