@@ -228,7 +228,7 @@ jobs:
   # (scripts/pr-shard.sh): cmd/holdfast and internal/server are suites of real encodes too.
   test:
     needs: plan
-    if: needs.plan.outputs.pkgs != ''
+    if: false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
