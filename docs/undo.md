@@ -151,10 +151,13 @@ written.
 
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
-(`applied-despite-error`) gets its record like any other. Four things still leave an original in
+(`applied-despite-error`) gets its record like any other. Five things still leave an original in
 `.holdfast-undo` that no command restores or releases:
 
 - a run that is killed between the swap and its record;
+- a run that is killed between taking its link and the swap, where another program then replaces the
+  file before holdfast looks at it again. No log line names that link, since the run that took it is
+  gone. While the file stays as it was, the next run uses the link again;
 - a ledger that cannot be written. The log line `swapped, but could not record the retained
   original` names the file;
 - a swap nobody can vouch for (`indeterminate`). A record would release the original when its

@@ -215,11 +215,14 @@ holdfast-slices:
       - TestUndoTwoNames_TwoJobsTakeTurns
       - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
       - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
-      - TestUndoTwoNames_NothingIsSwappedOnceTheLinkIsGone
       - TestTwoNames_AWithheldFilmIsWithheldUnderBoth
       - TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther
       - TestTwoNames_AParkedFailureIsParkedUnderBoth
       - TestTwoNames_WhereTheOtherNameSaysNothing
+      - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
+      - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
+      - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
+      - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
