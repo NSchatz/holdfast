@@ -76,6 +76,20 @@ func TestStorage_ReportsEveryMountAndEveryDirectoryItDidNotCover(t *testing.T) {
 	}
 }
 
+// A notice about a directory the walk did cover, here that the mount table could not be read when
+// it got there, does not report that directory as left out.
+func TestStorage_ACoveredDirectoryWithANoticeIsNotUncovered(t *testing.T) {
+	f := newFS().hideMountTable()
+	f.mkfile("/srv/media/tv/a.mkv")
+	res := Run(storageCheck(f))
+	if len(res.Notices) == 0 || res.Notices[0].Path != "/srv/media/tv" {
+		t.Fatalf("the fixture gave no notice about tv: %+v", res.Notices)
+	}
+	if len(res.Uncovered) != 0 {
+		t.Errorf("uncovered = %v, want none", res.Uncovered)
+	}
+}
+
 // What a check refused is never recorded as accepted.
 func TestStorage_AcceptsNothingTheCheckRefused(t *testing.T) {
 	f := newFS()

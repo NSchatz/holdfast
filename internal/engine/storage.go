@@ -18,6 +18,9 @@ package engine
 // another. The one exception is what an ordinary outage looks like: storage that held files,
 // then something that lists nothing, then the first again.
 //
+// Storage is told apart by device, filesystem id and inode. A FUSE or network filesystem, or a
+// device number used again, can repeat all three, and then nothing here sees the difference.
+//
 // An ORDINARY directory that is empty or gone, on storage that is present, stays evidence. Only
 // a root and a mount carry the emptiness rule.
 
