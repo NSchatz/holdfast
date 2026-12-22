@@ -200,7 +200,9 @@ after the reroot releases them there.
 And it holds only while the **storage is there**. A library that is not mounted looks exactly
 like one somebody emptied, so where the root or a mount above the recorded path
 [is not what it was when holdfast started](filesystem.md#storage-that-goes-away), the record is
-**kept** and the original is released on a later pass, once that storage is back. (A retained original that IS on disk is released at its
+**kept** and the original is released on a later pass, once that storage is back. The record is
+kept too where the nearest folder still there above that path is empty, whether a drive is away or
+the files were deleted, until that folder holds something. (A retained original that IS on disk is released at its
 recorded path as always, under a configured root or not.)
 
 ## Holding an original until it has been played
@@ -304,7 +306,8 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 - **The retained original is not there, and neither is the file holdfast swapped in**, or what is
   at its path is another file or cannot be read. The record is **kept**: that is what storage that
   is not mounted looks like. Mount it and restore again. If the original really was deleted, the
-  running daemon drops the record once its window has closed.
+  running daemon drops the record once its window has closed, unless
+  [the folder was left empty](filesystem.md#storage-that-goes-away).
 - **The retained original could not be read**, for a reason other than its absence. The record is
   kept: that is no finding about the file.
 - **The retained original is not at its recorded path, and that path lies under no configured
