@@ -12,6 +12,9 @@ import (
 var errLinksDiffer = errors.New("a hard link on this file system shows another inode number than the file it was made from, " +
 	"so the undo window could not tell its link to the original from another file")
 
+// linkTestSuffix ends the test file's name after TempMarker.
+const linkTestSuffix = ".link-test.tmp"
+
 // linksShowOneFile makes a small file and a hard link to it in dir, once for each filesystem, and
 // returns errLinksDiffer where the two show different file numbers. Some SMB and FUSE mounts do that.
 // Found out only at the swap, it would cost a full encode of every file. Where the test cannot be
@@ -27,8 +30,10 @@ func (e *Engine) linksShowOneFile(dir string) error {
 	}
 	one, tested := e.linksTested.Load(st.Dev)
 	if !tested {
-		// Named as a working file is, so a scan passes over it and a sweep removes one a killed run left.
-		f, err := os.CreateTemp(dir, "holdfast-link-test-*."+TempMarker+".tmp")
+		// With TempMarker in its name a scan passes over it, and a sweep looks at one a killed run
+		// left. It is not the name of a working file (IsTempConstructionName), so the sweep removes
+		// it and does not keep it as what may be the only copy of a film.
+		f, err := os.CreateTemp(dir, "holdfast-link-test-*."+TempMarker+linkTestSuffix)
 		if err != nil {
 			return nil
 		}
@@ -37,14 +42,17 @@ func (e *Engine) linksShowOneFile(dir string) error {
 		if err := errors.Join(f.Close(), os.Link(f.Name(), link)); err != nil {
 			return nil
 		}
-		same := sameRegularFile
-		if e.sameLink != nil {
-			same = e.sameLink
+		look := os.Lstat
+		if e.lookAtLink != nil {
+			look = e.lookAtLink
 		}
-		one = same(f.Name(), link)
-		if one == false && (isGone(f.Name()) || isGone(link)) {
+		// Only two names that were both seen are an answer, and an answer holds until a restart.
+		a, aerr := look(f.Name())
+		b, berr := look(link)
+		if aerr != nil || berr != nil {
 			return nil
 		}
+		one = os.SameFile(a, b)
 		if _, said := e.linksTested.LoadOrStore(st.Dev, one); !said && one == false {
 			e.Log.Warn("no file on this file system is swapped while the undo window is on: a hard link there shows another inode "+
 				"number than the file it was made from, so holdfast could not tell its link to an original from another file",

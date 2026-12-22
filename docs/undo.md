@@ -48,6 +48,12 @@ swaps nothing there while the window is on (`undo-retention-failed`), and one wa
 it so that hard links share a number (for SMB, the `serverino` option) and restart holdfast, or turn
 the window off.
 
+Linux lets a process link a file only if it owns the file or may write to it
+(`fs.protected_hardlinks`, on in most distributions). A film that belongs to another user, and that
+holdfast can read but not write, is skipped before it is encoded (`undo-retention-failed`), with one
+warning for each owner. Run holdfast as that user, give it write access to the files, or turn the
+window off.
+
 **But the space a swap reclaimed does not come back until the window closes.** That is
 the real cost of the setting, and it is worth doing the arithmetic before choosing a
 number: a first pass over a library holds **every original it replaced** for

@@ -279,10 +279,14 @@ type Engine struct {
 	// directory, and why.
 	storageRefusals sync.Map
 
-	// linksTested is what linksShowOneFile found, by filesystem, and sameLink is its look at the two
-	// names, nil in production.
+	// linksTested is what linksShowOneFile found, by filesystem, and lookAtLink is its look at one
+	// of the two names, nil in production.
 	linksTested sync.Map
-	sameLink    func(a, b string) bool
+	lookAtLink  func(path string) (os.FileInfo, error)
+
+	// linkRule is who may link a file, and ownersSaid the owners whose files are reported.
+	linkRule   linkRule
+	ownersSaid sync.Map
 
 	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
 	dryRecords atomic.Pointer[listedOnce]

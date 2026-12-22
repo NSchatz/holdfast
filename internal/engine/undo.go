@@ -158,6 +158,9 @@ type UndoWindow struct {
 	// start to compare with.
 	storage *storageGuard
 
+	// links is the system's rule about who may link a file.
+	links linkRule
+
 	// beforeLastLook, when non-nil, is called by Restore between finding the swapped file in
 	// place and looking for the retained original again. Production leaves it nil.
 	beforeLastLook func()
@@ -195,6 +198,7 @@ func (e *Engine) undo() *UndoWindow {
 	u.now = e.undoNow
 	u.afterArea = e.hookUndoArea
 	u.storage = e.storageGuard()
+	u.links = e.linkRule
 	if once := e.dryRecords.Load(); once != nil {
 		u.reads = once
 	}
@@ -411,6 +415,12 @@ func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) 
 			return doubt
 		}
 	}
+	earlier := legacyRetainedPathFor(src, fingerprint)
+	if _, err := os.Lstat(dst); notThere(err) && (earlier == dst || !sameRegularFile(src, earlier)) {
+		if err := u.links.refuses(src); err != nil {
+			return err // no link is there to use again, and none can be made
+		}
+	}
 	fi, err := os.Stat(area)
 	switch {
 	case err != nil:
@@ -424,7 +434,7 @@ func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) 
 	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
 		return fmt.Errorf("%w (%s)", errRetentionExists, dst)
 	}
-	if earlier := legacyRetainedPathFor(src, fingerprint); earlier != dst && sameRegularFile(src, earlier) {
+	if earlier != dst && sameRegularFile(src, earlier) {
 		return u.earlierLinkStays(ctx, earlier)
 	}
 	return nil

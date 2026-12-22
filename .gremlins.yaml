@@ -216,6 +216,11 @@ holdfast-slices:
       - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
       - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
+      - TestLinkRule_WhoMayLinkAFile
+      - TestLinkRule_AgreesWithTheKernel
+      - TestLinkRule_AFilmThatCannotBeLinkedCostsNoEncode
+      - TestLinkTest_ASweepRemovesWhatAKilledRunLeft
+      - TestLinkTest_AFailedLookIsNoAnswer
       - TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths
       - TestUndoTwoNames_NoContainerIsChangedWithoutTheLink
       - TestUndoTwoNames_NothingIsSwappedWhileTheRecordsCannotBeListed
