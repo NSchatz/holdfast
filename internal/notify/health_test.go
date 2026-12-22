@@ -80,3 +80,21 @@ func TestNotify_HealthSweep_NamesAtMostTheBoundAndCountsTheRest(t *testing.T) {
 		t.Errorf("summary for two problems both named: %q", msg)
 	}
 }
+
+// A result kept from an earlier sweep says so, or it reads as something this sweep found.
+func TestNotify_HealthSweep_AKeptResultSaysWhenItWasTaken(t *testing.T) {
+	n, sink := newWithSink(t, "generic://example")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go n.Run(ctx)
+	sw := sweepWith(8, 2, 0)
+	sw.StartedAt = time.Unix(1_790_000_000, 0)
+	n.HealthSweepFinished(sw, []store.HealthCheck{
+		{Path: "/lib/new.mkv", Result: store.HealthCorrupt, Reason: "x", CheckedAt: sw.StartedAt},
+		{Path: "/lib/old.mkv", Result: store.HealthCorrupt, Reason: "y", CheckedAt: sw.StartedAt.Add(-time.Hour)},
+	})
+	msg, ok := recv(t, sink, 2*time.Second)
+	if want := "corrupt /lib/new.mkv: x\ncorrupt /lib/old.mkv: y (not read by this sweep; last checked 2026-09-21 13:13 UTC)"; !ok || !strings.HasSuffix(msg, want) {
+		t.Errorf("summary %q, want it to end %q", msg, want)
+	}
+}

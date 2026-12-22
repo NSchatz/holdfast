@@ -33,6 +33,9 @@ func (n *Notifier) HealthSweepFinished(sw store.HealthSweep, problems []store.He
 			break
 		}
 		fmt.Fprintf(&b, "\n%s %s: %s", p.Result, p.Path, p.Reason)
+		if p.CheckedAt.Before(sw.StartedAt) {
+			fmt.Fprintf(&b, " (not read by this sweep; last checked %s)", p.CheckedAt.UTC().Format("2006-01-02 15:04 UTC"))
+		}
 		named++
 	}
 	if rest := bad - int64(named); rest > 0 {

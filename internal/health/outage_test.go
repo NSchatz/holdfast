@@ -3,6 +3,7 @@ package health
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -179,5 +180,102 @@ func TestHealthSweep_StorageBackBeforeTheEndIsReadAgain(t *testing.T) {
 	o.finishesWithEveryFileOK(t)
 	if o.walks != 2 || len(o.waits) != 1 || o.waits[0].Why == "" {
 		t.Errorf("%d walks and the waits %+v, want 2 and one that says why", o.walks, o.waits)
+	}
+}
+
+// A finish that was interrupted while it copied the last results of an unread folder: what it
+// copied is not a check of this sweep. A file that can be read again is decoded, and a result
+// for a file nobody has any more goes.
+func TestHealthSweep_AnInterruptedCopyIsNotACheck(t *testing.T) {
+	ctx := context.Background()
+	o := newOutage(t)
+	o.onWait = func() {}
+	if _, err := o.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last, _, err := o.st.LastFinishedHealthSweep(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := o.Now().Add(48 * time.Hour)
+	o.Now = func() time.Time { return later }
+	half, err := o.st.StartHealthSweep(ctx, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append([]string{"/lib/deleted-since.mkv"}, o.paths...) {
+		c, _, err := o.st.HealthCheckOf(ctx, last.ID, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SweepID, c.Path, c.Result, c.CheckedAt = half.ID, p, store.HealthOK, last.StartedAt
+		if err := o.st.RecordHealthCheck(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(o.dec.got())
+	if _, err := o.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(o.dec.got()) - before; n != 3 {
+		t.Errorf("%d files decoded on resuming, want all 3", n)
+	}
+	if done, _, _ := o.st.LastFinishedHealthSweep(ctx); done.ID != half.ID || done.Counts != (store.HealthCounts{OK: 3}) {
+		t.Errorf("the finished sweep is %+v, want sweep %d with 3 ok", done, half.ID)
+	}
+}
+
+// A clock set back during a sweep does not make its checks look like results from before it.
+func TestHealthSweep_AClockSetBackKeepsTheChecks(t *testing.T) {
+	o := newOutage(t)
+	o.onWait = func() {}
+	start, asked := o.Now(), 0
+	o.Now = func() time.Time {
+		if asked++; asked > 2 { // whether one is due, and when it started
+			return start.Add(-time.Hour)
+		}
+		return start
+	}
+	if _, err := o.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if last, _, _ := o.st.LastFinishedHealthSweep(context.Background()); last.Counts != (store.HealthCounts{OK: 3}) {
+		t.Errorf("the sweep counted %+v, want 3 ok", last.Counts)
+	}
+}
+
+// More results than one transaction copies are all kept, and only those of the unread folder.
+func TestLedger_KeepsTheResultsOfAnUnreadFolderInBatches(t *testing.T) {
+	ctx := context.Background()
+	st := openLedger(t, filepath.Join(t.TempDir(), "jobs.db"))
+	defer func() { _ = st.Close() }()
+	t0 := time.Unix(1_790_000_000, 0)
+	first, err := st.StartHealthSweep(ctx, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 2001
+	for i := range n {
+		record(t, st, first.ID, fmt.Sprintf("/lib/unread/%d/a.mkv", i), store.HealthOK, "", t0)
+	}
+	record(t, st, first.ID, "/lib/read/a.mkv", store.HealthOK, "", t0)
+	if err := st.FinishHealthSweep(ctx, first.ID, t0, store.HealthUnread{}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := st.StartHealthSweep(ctx, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread := store.HealthUnread{Why: func(dir string) (string, string) {
+		if strings.HasPrefix(dir, "/lib/unread") {
+			return "/lib/unread", "why"
+		}
+		return "", ""
+	}}
+	if err := st.FinishHealthSweep(ctx, second.ID, t0.Add(time.Hour), unread); err != nil {
+		t.Fatal(err)
+	}
+	if last, _, _ := st.LastFinishedHealthSweep(ctx); last.Counts != (store.HealthCounts{OK: n, Unreadable: 1}) {
+		t.Errorf("the sweep counts %+v, want %d kept and the folder", last.Counts, n)
 	}
 }

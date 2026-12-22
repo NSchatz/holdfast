@@ -271,7 +271,7 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 	}
 	for {
 		s.setLive(Live{State: StateRunning})
-		missed, err := s.pass(ctx, sw.ID)
+		missed, err := s.pass(ctx, sw)
 		if err != nil {
 			return err
 		}
@@ -286,7 +286,7 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 
 // pass offers every source to the checks once, and returns what could not be read: what the
 // enumeration says, and where storage was away for a file it offered.
-func (s *Sweeper) pass(ctx context.Context, sweepID int64) (missed Missed, err error) {
+func (s *Sweeper) pass(ctx context.Context, sw store.HealthSweep) (missed Missed, err error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -319,7 +319,7 @@ func (s *Sweeper) pass(ctx context.Context, sweepID int64) (missed Missed, err e
 				if runCtx.Err() != nil {
 					continue
 				}
-				if err := s.check(runCtx, sweepID, p); err != nil {
+				if err := s.check(runCtx, sw, p); err != nil {
 					fail(err)
 				}
 			}
@@ -438,7 +438,7 @@ var errVanished = errors.New("the file is gone")
 // check decides one file and records the result. It returns an error only for a fault
 // that should stop the sweep (the decoder could not run, the ledger failed, ctx ended) and
 // for a file whose storage is away; every property of the FILE is a recorded result instead.
-func (s *Sweeper) check(ctx context.Context, sweepID int64, path string) error {
+func (s *Sweeper) check(ctx context.Context, sw store.HealthSweep, path string) error {
 	fi, err := s.stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := s.storageLost(path); err != nil {
@@ -450,20 +450,22 @@ func (s *Sweeper) check(ctx context.Context, sweepID int64, path string) error {
 		return nil
 	}
 	if err != nil {
-		return s.record(ctx, sweepID, path, fingerprint{}, store.HealthUnreadable,
+		return s.record(ctx, sw, path, fingerprint{}, store.HealthUnreadable,
 			"could not read its attributes: "+err.Error())
 	}
 	fp := fingerprintOf(fi)
 	if !fi.Mode().IsRegular() {
 		// Never opened: opening a FIFO for reading blocks, and a device is not media.
-		return s.record(ctx, sweepID, path, fp, store.HealthUnreadable, "not a regular file ("+fi.Mode().Type().String()+")")
+		return s.record(ctx, sw, path, fp, store.HealthUnreadable, "not a regular file ("+fi.Mode().Type().String()+")")
 	}
-	prior, ok, err := s.Ledger.HealthCheckOf(ctx, sweepID, path)
+	prior, ok, err := s.Ledger.HealthCheckOf(ctx, sw.ID, path)
 	if err != nil {
 		return err
 	}
-	if ok && prior.Size == fp.size && prior.MtimeNS == fp.mtimeNS {
-		return nil // checked already in this sweep, and the bytes are the ones it checked
+	if ok && !prior.CheckedAt.Before(sw.StartedAt) && prior.Size == fp.size && prior.MtimeNS == fp.mtimeNS {
+		// Checked already in this sweep, and the bytes are the ones it checked. A result from
+		// before the sweep started is one an interrupted finish was keeping, and is not a check.
+		return nil
 	}
 	if !s.permitted(ctx) {
 		return ctx.Err()
@@ -479,7 +481,7 @@ func (s *Sweeper) check(ctx context.Context, sweepID int64, path string) error {
 	if err != nil {
 		return err
 	}
-	return s.record(ctx, sweepID, path, fp, result, reason)
+	return s.record(ctx, sw, path, fp, result, reason)
 }
 
 // decode reads the file through the decoder and makes sure the verdict is about ONE set of
@@ -518,7 +520,7 @@ func (s *Sweeper) decode(ctx context.Context, path string, fp fingerprint) (stor
 
 // record writes one result and tells the reporters. A file that could not be read or decoded
 // while its storage is away is not a damaged file, and nothing is recorded for it.
-func (s *Sweeper) record(ctx context.Context, sweepID int64, path string, fp fingerprint,
+func (s *Sweeper) record(ctx context.Context, sw store.HealthSweep, path string, fp fingerprint,
 	result store.HealthResult, reason string) error {
 	if result != store.HealthOK {
 		if err := s.storageLost(path); err != nil {
@@ -527,9 +529,14 @@ func (s *Sweeper) record(ctx context.Context, sweepID int64, path string, fp fin
 			return err
 		}
 	}
+	// Never before the sweep started, whatever the clock did since: that is what a kept result is.
+	at := s.Now()
+	if at.Before(sw.StartedAt) {
+		at = sw.StartedAt
+	}
 	if err := s.Ledger.RecordHealthCheck(ctx, store.HealthCheck{
-		SweepID: sweepID, Path: path, Size: fp.size, MtimeNS: fp.mtimeNS,
-		CheckedAt: s.Now(), Result: result, Reason: reason,
+		SweepID: sw.ID, Path: path, Size: fp.size, MtimeNS: fp.mtimeNS,
+		CheckedAt: at, Result: result, Reason: reason,
 	}); err != nil {
 		return err
 	}

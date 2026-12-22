@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/NSchatz/holdfast/internal/config"
@@ -250,6 +251,20 @@ func TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway(t *testing.T) {
 			t.Errorf("missed %+v, want %s unread and nothing away", missed, dir)
 		}
 	})
+	t.Run("its stat fails too", func(t *testing.T) {
+		f := healthLibrary(t)
+		show := filepath.Join(f.nas, "show")
+		f.inspect = staleAt(show)
+		f.eng.readDirFn = func(dir string) ([]os.DirEntry, error) {
+			if dir == show {
+				return nil, errors.New("input/output error")
+			}
+			return os.ReadDir(dir)
+		}
+		if _, missed := f.sweepAll(nil); missed.Away != nil || missed.Unread.Dirs[show] == "" {
+			t.Errorf("missed %+v, want %s unread and nothing away: its storage was looked at above it", missed, show)
+		}
+	})
 	t.Run("nobody may read it or what is in it", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("running as root: a mode-000 directory still opens")
@@ -268,43 +283,132 @@ func TestStorage_AFolderThatCannotBeListedIsUnreadAndNotAway(t *testing.T) {
 	})
 }
 
-// Which folders with earlier results a sweep did not read, and which are no loss.
-func TestStorage_AHealthSweepKnowsWhatItDidNotRead(t *testing.T) {
-	f := healthLibrary(t)
-	tv, deleted := filepath.Join(f.root, "tv"), filepath.Join(f.root, "deleted")
-	f.eng.SetCoverage([]string{f.root, f.nas, tv}, nil)
+// unreadFor is a sweep's answer for a folder earlier results are in.
+func (f *storageFixture) unreadFor(dir string) (at, why string) {
 	_, missed := f.sweepAll(nil)
-	for dir, unread := range map[string]bool{tv: false, deleted: false, t.TempDir(): false, f.dir: true} {
-		if why := missed.Unread.Why(dir); (why != "") != unread {
-			t.Errorf("%s: unread because %q, want unread %v", dir, why, unread)
+	return missed.Unread.Why(dir)
+}
+
+func chmod(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: a mode-000 directory still opens")
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+}
+
+// Which folders with earlier results a sweep did not read, which folder is the cause, and
+// which are no loss.
+func TestStorage_AHealthSweepKnowsWhatItDidNotRead(t *testing.T) {
+	want := func(t *testing.T, f *storageFixture, dir, wantAt, wantWhy string) {
+		t.Helper()
+		at, why := f.unreadFor(dir)
+		if at != wantAt || (why == "") != (wantWhy == "") || !strings.Contains(why, wantWhy) {
+			t.Errorf("%s: unread at %q because %q, want %q because %q", dir, at, why, wantAt, wantWhy)
 		}
 	}
-
-	t.Run("excluded", func(t *testing.T) {
-		f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.ExcludePaths = []string{"films/**"} })
-		_, missed := f.sweepAll(nil)
-		if why := missed.Unread.Why(f.dir); why != "" {
-			t.Errorf("an excluded folder is unread: %s", why)
+	// without takes folders out of the coverage, as a walk after the start can.
+	without := func(f *storageFixture, gone ...string) {
+		f.eng.SetCoverage(slices.DeleteFunc(slices.Clone(f.walk.Coverage), func(d string) bool {
+			return slices.ContainsFunc(gone, func(g string) bool { return d == g || strings.HasPrefix(d, g+"/") })
+		}), nil)
+	}
+	t.Run("read, deleted, or outside the library", func(t *testing.T) {
+		f := healthLibrary(t)
+		for _, dir := range []string{f.dir, filepath.Join(f.root, "deleted"), t.TempDir()} {
+			want(t, f, dir, "", "")
 		}
 	})
-	t.Run("unreadable at the start", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("running as root: a mode-000 directory still opens")
+	t.Run("left out of the coverage", func(t *testing.T) {
+		f := healthLibrary(t)
+		without(f, f.nas)
+		want(t, f, filepath.Join(f.nas, "show"), f.nas, notGiven)
+	})
+	t.Run("left out, with an I/O error", func(t *testing.T) {
+		f := healthLibrary(t)
+		without(f, f.dir)
+		f.eng.readDirFn = func(dir string) ([]os.DirEntry, error) {
+			if dir == f.dir {
+				return nil, errors.New("input/output error")
+			}
+			return os.ReadDir(dir)
 		}
-		var dir string
-		f := newStorageFixture(t, 0, func(f *storageFixture, _ *config.Config) {
-			dir = filepath.Join(f.root, "locked")
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(dir, 0); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		want(t, f, f.dir, f.dir, "input/output error")
+	})
+	t.Run("beneath a folder nobody may enter", func(t *testing.T) {
+		f := newStorageFixture(t, 1, func(f *storageFixture, _ *config.Config) {
+			mustWrite(t, filepath.Join(f.dir, "sub", "deep", "a.mkv"))
 		})
+		without(f, f.dir)
+		chmod(t, f.dir, 0)
+		want(t, f, filepath.Join(f.dir, "sub", "deep"), f.dir, "permission denied")
+	})
+	t.Run("on storage that is away", func(t *testing.T) {
+		f := healthLibrary(t)
+		without(f, f.nas)
 		_, missed := f.sweepAll(nil)
-		if why := missed.Unread.Why(dir); why == "" {
-			t.Error("a folder that could not be read at the start, and cannot now, is taken as read")
+		f.unmount(t, f.nas)
+		if at, why := missed.Unread.Why(filepath.Join(f.nas, "show")); at != f.nas || why != storageOther {
+			t.Errorf("unread at %q because %q, want %s because %q", at, why, f.nas, storageOther)
+		}
+	})
+	t.Run("on storage that goes while it is looked at", func(t *testing.T) {
+		f := healthLibrary(t)
+		without(f, f.nas)
+		_, missed := f.sweepAll(nil)
+		show, left := filepath.Join(f.nas, "show"), false
+		f.eng.readDirFn = func(dir string) ([]os.DirEntry, error) {
+			if dir == show && !left {
+				left = true
+				f.unmount(t, f.nas)
+			}
+			return os.ReadDir(dir)
+		}
+		if at, why := missed.Unread.Why(show); at != f.nas || why != storageOther {
+			t.Errorf("unread at %q because %q, want %s because %q", at, why, f.nas, storageOther)
+		}
+	})
+	t.Run("excluded", func(t *testing.T) {
+		f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.ExcludePaths = []string{"films/**"} })
+		want(t, f, f.dir, "", "")
+	})
+	t.Run("a second path to a folder that is read", func(t *testing.T) {
+		var link string
+		f := newStorageFixture(t, 1, func(f *storageFixture, _ *config.Config) {
+			mustWrite(t, filepath.Join(f.dir, "a.mkv"))
+			link = filepath.Join(f.root, "link")
+			if err := os.Symlink(f.dir, link); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if !slices.Contains(f.walk.Uncovered, link) {
+			t.Fatalf("the start declined %v, want %s", f.walk.Uncovered, link)
+		}
+		want(t, f, link, "", "")
+	})
+	t.Run("unreadable at the start, and repaired since", func(t *testing.T) {
+		var locked string
+		f := newStorageFixture(t, 0, func(f *storageFixture, _ *config.Config) {
+			locked = filepath.Join(f.root, "locked")
+			mustWrite(t, filepath.Join(locked, "sub", "a.mkv"))
+			chmod(t, locked, 0)
+		})
+		sub := filepath.Join(locked, "sub")
+		want(t, f, sub, locked, "permission denied")
+		chmod(t, locked, 0o755)
+		want(t, f, sub, locked, notReadAtStart)
+		if _, missed := f.sweepAll(nil); missed.Unread.Dirs[locked] != notReadAtStart || missed.Away != nil {
+			t.Errorf("missed %+v, want %s unread whether or not it has earlier results", missed, locked)
+		}
+		// A walk that covers it since: it is a folder like any other.
+		f.eng.SetCoverage(append(slices.Clone(f.walk.Coverage), locked, sub), nil)
+		want(t, f, sub, "", "")
+		want(t, f, filepath.Join(locked, "deleted"), "", "")
+		if _, missed := f.sweepAll(nil); len(missed.Unread.Dirs) != 0 {
+			t.Errorf("unread %v after a walk covered it", missed.Unread.Dirs)
 		}
 	})
 }

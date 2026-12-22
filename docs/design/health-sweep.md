@@ -165,10 +165,6 @@ What it does not see:
 
 - **A restart** takes what is mounted then as the library. A sweep after a restart with a root or
   mount still empty finishes over what is there, so mount the library before holdfast starts.
-- **A nested mount that could not be read when holdfast started** is not covered, and a sweep
-  finishes without it. While it still cannot be read its last results are kept, as for
-  [any folder that cannot be read](#unread-folders); once it is repaired they are not, until a
-  restart lets a sweep read it.
 - **A file that is a link** to storage outside the library roots is judged by the folder the link
   is in. If that other storage goes away the link leads nowhere, and the file counts as gone.
 
@@ -176,18 +172,39 @@ What it does not see:
 
 ### A folder that cannot be read
 
-A folder can fail to list on storage that is there: its permissions changed, or a disk or network
-error. The listing is tried once more, and then the sweep goes on without the folder and
-finishes, because waiting would hold up the rest of the library for one folder.
+A folder can fail to be looked at or listed on storage that is there: its permissions changed, or a
+disk or network error. The listing is tried once more, and then the sweep goes on without the
+folder and finishes, because waiting would hold up the rest of the library for one folder. Only a
+library root or a mount that cannot be looked at counts as storage that is away.
 
 - **The last results of the files in it are kept.** They are copied into the sweep that finishes,
   each with the time it was really checked, so `last_completed` counts them and the next sweep
-  does not delete them. This lasts for as long as the folder cannot be read.
-- **The folder itself is reported as `unreadable`**, with the reason, and counts as one. Where a
-  folder and those beneath it cannot be read, only the topmost is reported.
+  does not delete them. This lasts for as long as the folder is not read.
+- **The folder itself is reported as `unreadable`**, with the reason, and counts as one. It is the
+  topmost folder that is the cause: one that nobody may enter is one entry, however many folders
+  are in it.
+- **A notification says of a kept result** that this sweep did not read it, and when it was last
+  checked.
 
-The same goes for a folder that has results and that the sweep was not given to read. A folder that
-was deleted, excluded or taken out of the roots is not kept.
+**A folder or nested mount that could not be read when holdfast started** is not read by the sweeps
+of that run, not even once it is repaired. Its results are kept in the same way, and its reason
+asks for a restart, which is what has it read again.
+
+The copy is made 1000 results at a time, so the ledger is free for everything else in between. One
+that is interrupted, by a restart say, is dropped and made again when the sweep resumes, and the
+sweep before it is whole until then.
+
+A folder that was deleted, excluded or taken out of the roots is not kept, and neither is a second
+path to a folder that is read.
+
+### Less is kept than of the ledger's rows
+
+[The rows and undo records](../filesystem.md#storage-that-goes-away) of files missing from an empty
+folder may be kept where the results here are not: for the sweep, a file missing from an ordinary
+folder that lists, empty or not, is gone. A row that is kept too long costs nothing, and one that is
+dropped too soon can cost an encode or an original. A result kept too long is a wrong report:
+the problems of files somebody deleted on purpose would be listed for good, and the next sweep takes
+new results of every file that is there.
 
 Nothing in the encode pipeline reads either table. What a sweep records cannot hold a file back
 from an encode, license one or move a gate.

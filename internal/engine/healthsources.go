@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"errors"
-	"os"
-	"strings"
+	"path/filepath"
 
 	"github.com/NSchatz/holdfast/internal/health"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -39,53 +37,86 @@ func (e *Engine) HealthSources(stop func() bool, offer func(path string) bool) h
 			failed[dir] = err.Error()
 		}
 	}})
-	for _, dir := range e.storageGuard().known() {
+	g := e.storageGuard()
+	for _, dir := range g.known() {
 		ask(dir)
 	}
-	return health.Missed{Away: away, Unread: store.HealthUnread{Dirs: failed, Why: func(dir string) string {
-		if observed[dir] {
-			return ""
+	for dir := range g.unread {
+		if !observed[dir] && g.unreadAtStart(dir) && !isGone(dir) {
+			_, failed[dir] = e.whyUnread(dir, observed)
 		}
-		return e.whyUnread(dir)
+	}
+	return health.Missed{Away: away, Unread: store.HealthUnread{Dirs: failed, Why: func(dir string) (at, why string) {
+		if observed[dir] {
+			return "", ""
+		}
+		return e.whyUnread(dir, observed)
 	}}}
 }
 
-// whyUnread says why a folder that no listing of this sweep returned was not read. It is ""
-// for one that was deleted, and for one that is not this run's to read: outside the roots,
-// excluded, or declined at the start and readable, which is a second way to a folder that is
-// read elsewhere.
-func (e *Engine) whyUnread(dir string) string {
-	at, why := e.storageGuard().check(dir)
+const (
+	notReadAtStart = "it could not be read when holdfast started; restart holdfast to have it read"
+	notGiven       = "this sweep was not given it to read"
+)
+
+// whyUnread says why a folder that no listing of this sweep returned was not read, and which
+// folder is the cause: the folder itself, or one above it. why is "" for one that was deleted,
+// and for one that is not this run's to read: outside the roots, excluded, or declined at the
+// start as a second path to a folder that is read elsewhere.
+func (e *Engine) whyUnread(dir string, observed map[string]bool) (at, why string) {
+	g := e.storageGuard()
+	at, why = g.check(dir)
 	_, err := e.listDir(dir)
-	switch {
-	case why == storageUncovered && e.storageGuard().unreadAtStart(at) && err != nil && !notThere(err):
-		return err.Error()
-	case why == storageUncovered || why == storageUnchecked:
-		return ""
-	case why != "":
-		return why
-	case notThere(err):
-		return ""
-	case err != nil:
-		return err.Error()
+	if why == "" && notThere(err) {
+		at, why = g.check(dir) // the storage can have gone between the two, as in confirmGone
 	}
-	return "this sweep was not given it to read"
+	switch {
+	case why == storageUnchecked:
+		return "", ""
+	case why == storageUncovered && !observed[at]:
+		if !g.unreadAtStart(at) {
+			return "", ""
+		}
+		if _, err := e.listDir(at); err != nil && !notThere(err) {
+			return at, err.Error()
+		}
+		return at, notReadAtStart
+	case why != "" && why != storageUncovered && !g.unidentified(at, why):
+		return at, why
+	case notThere(err) && (why == "" || why == storageUncovered):
+		return "", ""
+	}
+	// It is there, and was not read. The cause is the topmost folder above it of which the same
+	// is true: one folder nobody may enter hides every folder beneath it.
+	at, why = dir, notGiven
+	if err != nil && !notThere(err) {
+		why = err.Error()
+	}
+	for above := dir; !observed[above]; above = filepath.Dir(above) {
+		_, err := e.listDir(above)
+		switch {
+		case notThere(err):
+		case err != nil:
+			at, why = above, err.Error()
+		case why == notGiven:
+			at = above
+		}
+		if _, root := g.point(above); root || above == filepath.Dir(above) {
+			break
+		}
+	}
+	return at, why
 }
 
 // StorageAway says where what holds dir is not the storage it was at the start, and why; why
 // is "" when it is all there. It is the guard's own answer (storageGuard.check), except that
 // neither of these is storage that is away: a folder this run was never going to read, and an
-// ordinary folder that cannot be looked at, which is a folder nobody may read.
+// ordinary folder that cannot be looked at, whose storage was looked at above it.
 func (e *Engine) StorageAway(dir string) (at, why string) {
 	g := e.storageGuard()
 	at, why = g.check(dir)
-	if why == storageUncovered || why == storageUnchecked {
+	if why == storageUncovered || why == storageUnchecked || g.unidentified(at, why) {
 		return "", ""
-	}
-	if _, point := g.point(at); !point && strings.HasPrefix(why, storageUnidentified) {
-		if _, err := os.Stat(at); errors.Is(err, os.ErrPermission) {
-			return "", ""
-		}
 	}
 	return at, why
 }

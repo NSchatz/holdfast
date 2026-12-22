@@ -5,14 +5,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/health"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/schedule"
+	"github.com/NSchatz/holdfast/internal/startup"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -196,4 +199,102 @@ func TestServeHealthSweep_AFolderThatCannotBeListedKeepsItsLastResults(t *testin
 	if c, _, _ := st.HealthCheckOf(context.Background(), last.ID, inside[0]); last.Counts != (store.HealthCounts{OK: 3}) || !c.CheckedAt.Equal(now) {
 		t.Errorf("after the folder can be read again: %+v and %+v, want 3 ok checked now", last.Counts, c)
 	}
+}
+
+// The same across restarts, where the startup walk itself cannot read the folder: it is one
+// entry however many folders are in it and however many sweeps go by, and its results stay
+// also once it is repaired, until a start that reads it.
+func TestServeHealthSweep_AFolderUnreadableAtTheStartKeepsItsLastResults(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: a mode-000 directory still opens")
+	}
+	const films = 20
+	lib := t.TempDir()
+	movies := filepath.Join(lib, "Movies")
+	paths := []string{filepath.Join(lib, "beside.mkv")}
+	for i := range films {
+		paths = append(paths, filepath.Join(movies, "film"+strconv.Itoa(i), "a.mkv"))
+	}
+	for _, p := range paths {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("synthetic"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := func(dir string, m os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(dir, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := filepath.Join(movies, "film0")
+	t.Cleanup(func() { _ = os.Chmod(movies, 0o755); _ = os.Chmod(first, 0o755) })
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	cfg := &config.Config{LibraryRoots: []string{lib}, VideoExts: []string{"mkv"}, HealthSweepIntervalHours: 24}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_790_000_000, 0)
+	start := func() *health.Sweeper {
+		t.Helper()
+		eng := engine.New(*cfg, probe.New("no-ffmpeg-is-run", "no-ffprobe-is-run"), nil, st, discardLog())
+		walk := startup.Run(startup.Check{Roots: cfg.LibraryRoots, StateDir: t.TempDir(),
+			IsMediaFile: func(string) bool { return true }, Excluded: cfg.DirectoryExcluded(),
+			Platform: startup.System(func(string) (string, error) { return "ext4", nil }, nil)})
+		if !walk.Start {
+			t.Fatalf("the start was refused: %+v", walk.Causes)
+		}
+		eng.SetWalk(walk)
+		sw := newHealthSweep(cfg, eng, st, func() bool { return false },
+			schedule.New(schedule.Window{}, 0, nil, discardLog()), nil, discardLog())
+		sw.Decoder = soundFiles{}
+		sw.Now = func() time.Time { return now }
+		sw.Wait = func(context.Context, time.Duration) bool {
+			t.Errorf("the sweep waits: %+v", sw.Live())
+			return false
+		}
+		return sw
+	}
+	expect := func(sw *health.Sweeper, when, folder, reason string) {
+		t.Helper()
+		now = now.Add(25 * time.Hour)
+		if _, err := sw.RunDue(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		last, _, _ := st.LastFinishedHealthSweep(context.Background())
+		problems, err := st.HealthProblems(context.Background(), last.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := store.HealthCounts{OK: films + 1}
+		if folder != "" {
+			want.Unreadable = 1
+		}
+		if last.Counts != want || !last.FinishedAt.Equal(now) || int64(len(problems)) != want.Unreadable {
+			t.Errorf("%s: %+v with the problems %+v, want %+v", when, last, problems, want)
+		}
+		if folder != "" && (len(problems) == 0 || problems[0].Path != folder || !strings.Contains(problems[0].Reason, reason)) {
+			t.Errorf("%s: the problems are %+v, want %s: %s", when, problems, folder, reason)
+		}
+	}
+	sw := start()
+	expect(sw, "at first", "", "")
+	mode(first, 0)
+	expect(sw, "one folder locked", first, "permission denied")
+	mode(first, 0o755)
+	mode(movies, 0)
+	expect(sw, "then the folder above it", movies, "permission denied")
+	sw = start()
+	expect(sw, "after a restart", movies, "permission denied")
+	expect(sw, "one sweep later", movies, "permission denied")
+	mode(movies, 0o755)
+	expect(sw, "repaired", movies, "restart holdfast")
+	expect(sw, "still repaired", movies, "restart holdfast")
+	expect(start(), "after another restart", "", "")
 }
