@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/NSchatz/holdfast/internal/startup"
@@ -21,7 +22,7 @@ import (
 //
 // So a listing is made once and carried to whoever needs it next. The walk's
 // listings are handed to the engine with the coverage set they bound
-// (SetCoverage) and are good for the FIRST scan after that walk: they are taken
+// (SetWalk) and are good for the FIRST scan after that walk: they are taken
 // by that scan and released as it consumes them, so a later scan lists for
 // itself and never acts on a picture of the library taken before it began.
 
@@ -171,8 +172,36 @@ func isDirectory(path string) bool {
 // directory's listing is released as the scan consumes it, so nothing may read
 // it afterwards. Passing nil entries is a coverage set with no entry
 // information: the scan then lists those directories itself and says so.
+//
+// It records nothing about the storage those directories are on: SetWalk does, and is what
+// a run that may replace a file uses. nil dirs is "no startup check ran", an empty non-nil
+// slice is "nothing may be enumerated".
 func (e *Engine) SetCoverage(dirs []string, entries map[string][]startup.Entry) {
-	e.Coverage = dirs
+	e.publishCoverage(dirs, nil, entries)
+}
+
+// SetWalk is SetCoverage over a whole startup check, the storage it accepted included.
+func (e *Engine) SetWalk(res startup.Result) {
+	e.publishCoverage(res.Coverage, res.Storage, res.Entries)
+}
+
+// coverage is what one startup walk covered. It is immutable once published.
+type coverage struct {
+	// dirs are the directories the walk traversed successfully, in walk order.
+	dirs []string
+	// storage is what the walk established about the storage under them, nil where the
+	// caller had only directories to give.
+	storage *startup.Storage
+}
+
+// publishCoverage replaces the coverage snapshot. The directories are copied, so nothing a
+// caller does to its slice afterwards reaches a reader.
+func (e *Engine) publishCoverage(dirs []string, storage *startup.Storage, entries map[string][]startup.Entry) {
+	var next *coverage
+	if dirs != nil {
+		next = &coverage{dirs: slices.Clone(dirs), storage: storage}
+	}
+	e.coverage.Store(next)
 	e.carried.Store(newListings(entries))
 }
 

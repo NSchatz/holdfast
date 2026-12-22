@@ -595,14 +595,21 @@ func (s *SQLite) TerminalHolds(ctx context.Context, path string, current InputsF
 // would otherwise arrive in NotRecorded - and this figure is read as "what the next scan
 // will re-open", which that row never is, under any configuration.
 func (s *SQLite) SurveyDecisionInputs(ctx context.Context, current InputsForPath) (DecisionInputsSurvey, error) {
+	return surveyDecisionInputs(ctx, s.db, current)
+}
+
+// surveyDecisionInputs is that read over whichever handle or transaction q is.
+func surveyDecisionInputs(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, current InputsForPath) (DecisionInputsSurvey, error) {
 	where, args := surveyedRows(true)
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		`SELECT path, decision_inputs, source_height FROM jobs WHERE `+where, args...)
 	if err != nil {
 		return DecisionInputsSurvey{}, fmt.Errorf("store: survey decision inputs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return classifyRecordedInputs(rows, current)
+	return classifyRecordedInputs(ctx, rows, current)
 }
 
 // surveyedRows is the WHERE both surveys count over, and the reason they must agree: the
@@ -641,10 +648,16 @@ func surveyedRows(hasReason bool) (string, []any) {
 // bands its files decides each one under the band its height selects. A row there that
 // stored no height cannot be placed in a band, so it is neither moved nor matching: it is
 // NoSourceHeight, an upper bound stated as one.
-func classifyRecordedInputs(rows *sql.Rows, current InputsForPath) (DecisionInputsSurvey, error) {
+//
+// ctx is asked before every row, so a cancelled survey stops at the row it is on: Next goes
+// on yielding rows until database/sql has noticed the cancellation on a goroutine of its own.
+func classifyRecordedInputs(ctx context.Context, rows *sql.Rows, current InputsForPath) (DecisionInputsSurvey, error) {
 	var out DecisionInputsSurvey
 	parsed := map[string]DecisionInputs{}
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return DecisionInputsSurvey{}, fmt.Errorf("store: survey decision inputs rows: %w", err)
+		}
 		var path string
 		var recorded sql.NullString
 		var height sql.NullInt64

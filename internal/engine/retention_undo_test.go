@@ -358,7 +358,7 @@ func TestRetentionUndo_TheRetentionAreaIsNeverEvidenceThatAFileIsGone(t *testing
 			if withCoverage {
 				// Exactly what the startup walk produces - it descends into the
 				// retention area, so the area is in Coverage.
-				eng.Coverage = []string{root, undoDir}
+				eng.SetCoverage([]string{root, undoDir}, nil)
 			}
 
 			_, observed := eng.enumerate()

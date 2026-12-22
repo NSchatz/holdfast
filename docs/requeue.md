@@ -123,8 +123,10 @@ verdict reaches it in microseconds, with nothing encoded, nothing written beside
 and the source itself untouched - and the new verdict records the values in force, so the
 next scan leaves it alone.
 
-`run` and `serve` report, before the scan re-opens anything, how many rows were taken under
-a configuration that has since moved and how many record no inputs at all. `validate`
+`run` and `serve` report how many rows were taken under a configuration that has since moved
+and how many record no inputs at all, counted over the ledger as it stood before the scan
+re-opened anything. `run` reports it before its scan; `serve` counts behind its listener, so
+on a large ledger the report can follow the first scan's own lines. `validate`
 reports the same two counts - as numbers, including when both are zero, because "nothing has
 moved" is the answer worth being able to trust - and reads the ledger **read-only**, because
 a validate that migrated your store as a side effect of describing it would leave that file

@@ -875,7 +875,7 @@ func TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry(t *testing.T
 	logs := &capturedLog{}
 	cfg := baseCfg(d)
 	e := New(cfg, probe.New(ffmpeg, ffprobe), nil, newTestStore(t, d), logs.logger())
-	e.Coverage = []string{d} // the branch that used to ask ctx once per DIRECTORY
+	e.SetCoverage([]string{d}, nil) // the branch that used to ask ctx once per DIRECTORY
 	e.held.Store(&holdBacks{paths: map[string]string{}})
 	e.cleanStaleTemps(cancelled)
 
@@ -892,7 +892,7 @@ func TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry(t *testing.T
 	// lets the directory check through and is done by the first entry.
 	midLoop := &capturedLog{}
 	mid := New(cfg, probe.New(ffmpeg, ffprobe), nil, newTestStore(t, d), midLoop.logger())
-	mid.Coverage = []string{d}
+	mid.SetCoverage([]string{d}, nil)
 	mid.held.Store(&holdBacks{paths: map[string]string{}})
 	mid.cleanStaleTemps(cancelAfter(1))
 

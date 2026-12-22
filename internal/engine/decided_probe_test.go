@@ -207,8 +207,8 @@ func TestDecided_AskingFirstChangesNeitherTheOrderNorWhatIsObserved(t *testing.T
 		"c/unreadable.mkv": {},
 		"d/middle.mkv":     facts(9_000, 1920, 1080, 3600),
 	})
-	eng.Coverage = []string{filepath.Join(root, "a"), filepath.Join(root, "b"),
-		filepath.Join(root, "c"), filepath.Join(root, "d")}
+	eng.SetCoverage([]string{filepath.Join(root, "a"), filepath.Join(root, "b"),
+		filepath.Join(root, "c"), filepath.Join(root, "d")}, nil)
 	for _, rel := range []string{"a/decided.mkv", "b/decided.mkv"} {
 		seedRowForRealFile(t, eng.Store.(*testStore), filepath.Join(root, rel), store.Done,
 			&store.Outcome{DecisionInputs: DecisionInputsFor(eng.Cfg)})

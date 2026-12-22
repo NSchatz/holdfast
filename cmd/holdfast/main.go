@@ -321,7 +321,7 @@ func reportLedgerAgainstConfig(cfg *config.Config, stdout io.Writer) {
 }
 
 // logLedgerAgainstConfig is the daemon's half of the same report `validate` prints: what
-// the ledger was decided under, logged before the scan re-opens anything.
+// the ledger was decided under, read before the scan re-opens anything.
 //
 // Every condition it can meet is DEGRADED-AND-CONTINUING, so every one of them is a `warn`
 // and none is an `error`. An error means a human must act, and there is nothing for one to
@@ -814,18 +814,6 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 	// on either side of each step. It is emitted before anything reads the ledger, because
 	// it is the one moment the shape under that evidence moves.
 	reportMigrations(log, st.MigrationReport())
-	// What the ledger was decided under, BEFORE anything re-opens: a scan offers every
-	// row whose recorded decision inputs have moved - and every row that records none -
-	// back to the guards, and an operator meeting a burst of activity they did not ask
-	// for is owed the reason in front of it rather than in a log line per file.
-	//
-	// A failure here is reported and survived. It is an announcement about work the scan
-	// is about to do; the scan does that work whether or not it could be counted first,
-	// and refusing to start over an unreadable count would turn a reporting nicety into
-	// an outage.
-	survey, surveyErr := decisionInputsReport(context.Background(), st, cfg)
-	logLedgerAgainstConfig(log, filepath.Join(effectiveStateDir(cfg), "jobs.db"), survey, surveyErr)
-
 	eng := engine.New(*cfg, prober, enc, st, log)
 	eng.Devices = devices
 	eng.Hardware = checks.hardware
@@ -840,10 +828,7 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 	// and no swap can happen under it. Its listings come across with it, so the
 	// first scan reads the entries that walk already read rather than paying for
 	// the same directories twice more.
-	eng.SetCoverage(res.Coverage, res.Entries)
-	// What storage each root and each mount the walk found is on now, so that a mount that
-	// goes away later is not read as a library somebody emptied (docs/filesystem.md).
-	eng.RecordStorage(res)
+	eng.SetWalk(res)
 	// Every temp this engine writes beside a source carries a record of the process that
 	// owns it, under the same state directory as the job store, classified by the same
 	// filesystem-type lookup the startup check used. It is what lets a bounded run remove a
@@ -1224,6 +1209,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer st.Close()
+	surveyLedger(context.Background(), cfg, st, log)
 
 	// SIGINT/SIGTERM cancels the context: the in-flight ffmpeg is killed, the temp
 	// discarded, and the source left untouched (the swap is the only mutation and
@@ -1455,7 +1441,14 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	// Everything started below is bound to this context, so a listener failure can stop it
 	// all exactly as a signal does, by cancelling it.
 	ctx, stopWork := context.WithCancel(ctx)
-	defer stopWork()
+	// The ledger survey, FIRST of that work: it fixes what it reads before it returns, and
+	// everything below may re-open rows. It then runs behind the listener. Every way out of
+	// this function cancels and joins it here, before the store handles above are closed.
+	survey := startLedgerSurvey(ctx, cfg, st, log)
+	defer func() {
+		stopWork()
+		survey.wait()
+	}()
 
 	ctrl := server.NewController(ctx, eng.RunOneshot, log)
 	hub := server.NewHub(reads, ctrl, log)

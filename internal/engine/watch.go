@@ -275,14 +275,15 @@ type unwatchable struct {
 // declines rather than walking the tree itself and discovering directories no scan would
 // look in.
 func (w *Watches) covered(r config.Root) ([]string, *unwatchable) {
-	if w.eng.Coverage == nil {
+	cov := w.eng.coverage.Load()
+	if cov == nil {
 		return nil, &unwatchable{
 			dependency: "the startup walk's coverage set (FILESYSTEM-1)",
 			attempted:  "asked for the directories the startup walk traversed successfully, and this run established none",
 		}
 	}
 	var dirs []string
-	for _, dir := range w.eng.Coverage {
+	for _, dir := range cov.dirs {
 		// The retention area holds originals the undo window is keeping. The scan does
 		// not list it and the watch does not register it: an event from in there could
 		// only ever be about bytes an operator was given a window to recover.

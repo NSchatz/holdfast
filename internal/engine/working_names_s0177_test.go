@@ -1290,7 +1290,7 @@ func TestS0177AC15_NewFormNamesAreNeverSourcesWhateverVideoExtsSays(t *testing.T
 			ts := newTestStore(t, d)
 			eng := New(cfg, probe.New(ffmpeg, ffprobe), spy, ts, discardLogger())
 			if withCoverage {
-				eng.Coverage = []string{d, filepath.Dir(retained)}
+				eng.SetCoverage([]string{d, filepath.Dir(retained)}, nil)
 			}
 			if err := eng.RunOneshot(context.Background()); err != nil {
 				t.Fatalf("RunOneshot: %v", err)

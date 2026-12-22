@@ -522,7 +522,7 @@ func TestQueueOrder_AC13_AStopWhileKeysAreReadStopsProbingAndOffersNothing(t *te
 	cfg.QueueOrder = config.QueueOrderSavingsPerHour
 	spent := &spentAWorker{Store: newTestStore(t, root)}
 	eng := toollessEngine(t, cfg, spent, discardLogger())
-	eng.Coverage = []string{filepath.Join(root, "a"), filepath.Join(root, "b")}
+	eng.SetCoverage([]string{filepath.Join(root, "a"), filepath.Join(root, "b")}, nil)
 	eng.orderFactsFn = book.probe
 	eng.Paused = func() bool { return book.total() >= 2 }
 
@@ -560,7 +560,7 @@ func TestQueueOrder_AC14_KeyReadingReportsProgressAndACountBeforeTheFirstOffer(t
 		QueueOrder: config.QueueOrderSavingsPerHour}
 	logs := &lockedBuffer{}
 	eng := New(cfg, probe.New("", ""), nil, nil, slog.New(slog.NewJSONHandler(logs, nil)))
-	eng.Coverage = dirs
+	eng.SetCoverage(dirs, nil)
 	eng.readDirFn = func(dir string) ([]os.DirEntry, error) {
 		out := make([]os.DirEntry, candidates/directories)
 		for j := range out {

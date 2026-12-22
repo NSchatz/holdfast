@@ -53,7 +53,7 @@ func TestScan_StartsWorkBeforeEnumerationCompletes(t *testing.T) {
 	mustWrite(t, filepath.Join(slow, "Late.mkv"))
 
 	eng := buildEngine(t, ffmpeg, ffprobe, root, nil, nil)
-	eng.Coverage = []string{early, slow}
+	eng.SetCoverage([]string{early, slow}, nil)
 
 	release := make(chan struct{})
 	var slowListingReturned atomic.Bool
@@ -132,7 +132,7 @@ func TestScan_ObservedIsCompleteAfterAStreamedPass(t *testing.T) {
 	}
 
 	eng := buildEngine(t, ffmpeg, ffprobe, root, nil, nil)
-	eng.Coverage = []string{first, empty, gone, last}
+	eng.SetCoverage([]string{first, empty, gone, last}, nil)
 
 	begun := make(chan struct{})
 	var once sync.Once
@@ -239,7 +239,7 @@ func streamEngine(t *testing.T, root string, coverage []string, workers int) (*E
 	t.Helper()
 	ffmpeg, ffprobe := tools(t)
 	e := buildEngine(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.Workers = workers })
-	e.Coverage = coverage
+	e.SetCoverage(coverage, nil)
 	a := &arrivals{}
 	e.statFn = a.statFn
 	e.EnsureHoldBacks(context.Background())

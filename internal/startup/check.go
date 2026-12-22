@@ -228,6 +228,10 @@ type Result struct {
 	// is what the walk SAW, never a licence to conclude anything about a
 	// directory nobody listed.
 	Entries map[string][]Entry
+	// Storage is what this check established about the storage it covered, for whoever has
+	// to ask later whether a path is still on it. nil from RunScratchOnly, which walks
+	// nothing.
+	Storage *Storage
 	// LocalSet is the complete set of filesystem types this build classifies
 	// local.
 	LocalSet []string
@@ -318,7 +322,7 @@ func Run(c Check) Result {
 		byResolved:  map[string]int{},
 		byPath:      map[string]int{},
 		entered:     map[Region]regionEntry{},
-		coveredSet:  map[string]bool{},
+		covered:     map[string]Info{},
 		regionMedia: map[Region]bool{},
 		regionKids:  map[Region][]Region{},
 		declined:    map[string]bool{},
@@ -349,7 +353,7 @@ func RunScratchOnly(c Check) Result {
 		byResolved:  map[string]int{},
 		byPath:      map[string]int{},
 		entered:     map[Region]regionEntry{},
-		coveredSet:  map[string]bool{},
+		covered:     map[string]Info{},
 		regionMedia: map[Region]bool{},
 		regionKids:  map[Region][]Region{},
 		declined:    map[string]bool{},
@@ -378,10 +382,10 @@ type checkRun struct {
 
 	// walk state
 	entered     map[Region]regionEntry // region -> what the walk observed entering it
-	coveredSet  map[string]bool
-	regionMedia map[Region]bool     // this region's own directory holds a media file
-	regionKids  map[Region][]Region // regions of the subdirectories of a region
-	declined    map[string]bool     // configured roots the region rule declined
+	covered     map[string]Info        // directory traversed successfully -> what it was then
+	regionMedia map[Region]bool        // this region's own directory holds a media file
+	regionKids  map[Region][]Region    // regions of the subdirectories of a region
+	declined    map[string]bool        // configured roots the region rule declined
 }
 
 func (r *checkRun) run() {
@@ -433,6 +437,8 @@ func (r *checkRun) run() {
 
 	// (7) The one decision.
 	r.decide()
+
+	r.res.Storage = r.storage()
 }
 
 // checkDeclarations applies the syntactic malformedness test and returns the

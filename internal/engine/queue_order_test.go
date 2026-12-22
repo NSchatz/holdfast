@@ -131,7 +131,7 @@ func coveredOrderingEngine(t *testing.T, root, order string, dirs ...string) *En
 	for i, d := range dirs {
 		dirs[i] = filepath.Join(root, d)
 	}
-	eng.Coverage = dirs
+	eng.SetCoverage(dirs, nil)
 	return eng
 }
 
@@ -404,7 +404,7 @@ func TestScan_ThePathOrderFeedsAWorkerBeforeTheLibraryIsListed(t *testing.T) {
 	cfg := baseCfg(root)
 	cfg.QueueOrder = config.QueueOrderPath
 	eng := toollessEngine(t, cfg, newTestStore(t, root), discardLogger())
-	eng.Coverage = []string{early, slow}
+	eng.SetCoverage([]string{early, slow}, nil)
 
 	release := make(chan struct{})
 	var slowListingReturned atomic.Bool
@@ -524,7 +524,7 @@ func TestEnumerate_AKeyedOrderHoldsOnlyTheKeyAndThePath(t *testing.T) {
 	cfg := config.Config{LibraryRoots: []string{root}, VideoExts: []string{"mkv"},
 		QueueOrder: config.QueueOrderLargest}
 	eng := New(cfg, probe.New("", ""), nil, nil, discardLogger())
-	eng.Coverage = dirs
+	eng.SetCoverage(dirs, nil)
 
 	var reads atomic.Int64
 	eng.statFn = func(path string) (os.FileInfo, error) {
