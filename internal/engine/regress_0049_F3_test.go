@@ -28,8 +28,8 @@ import (
 )
 
 // The link alone is what an interrupted swap leaves, since a record is written only after the
-// rename: that file is processed. With a live record as well, which no run is known to leave, a
-// swap would write no new record and strand that one, so the file waits for it (undo_live.go) and
+// rename: that file is processed. With a live record as well, which a power loss that undid the
+// rename and kept the record can leave, a swap would write no new record and strand that one, so the file waits for it (undo_live.go) and
 // is processed once its window has closed. Neither is ever `hardlinked`.
 func TestRegress0049F3_OurOwnRetainedLinkTripsTheHardlinkGuardOnceTheWindowIsOff(t *testing.T) {
 	for name, recorded := range map[string]bool{"the link alone": false, "the link and a live record": true} {
