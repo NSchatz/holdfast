@@ -122,19 +122,20 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 			Next:   "add the library root that holds the target to library_roots"}
 	}
 
+	// The very directory the start covered, under this name or the name of a link to it, which
+	// may be gone since. It is one directory with one real path, which the start checked, so it
+	// is admitted. A bind mount of it is not: that is a second real path to the same files, and
+	// the region rule in meet declines it.
+	was, covered := s.recorded(child, target)
+	if covered && live == was && child == target && !r.excluded(child) {
+		return live, nil
+	}
+
 	next := "submit the file under the path a scan reaches it by, or restart holdfast if the layout has changed"
 	if prev, entered := s.entered[live.Region]; entered && stillExposes(r, prev.path, live.Region) {
-		// The walk may know this very directory under the name of a link to it, while a
-		// submission arrives resolved. It is one directory with one real path, which the
-		// start checked, so it is admitted. A bind mount of it is not: that is a second real
-		// path to the same files, and the region rule in meet declines it. Nor is one the start
-		// could not list: a scan takes nothing from it either.
+		// One the start could not list is declined too: a scan takes nothing from it either.
 		if prev.err != nil {
 			next = "let holdfast list " + prev.path + ", then restart it"
-		} else if !r.excluded(child) && live == prev.info && child == target {
-			if known, kerr := r.resolvedForm(prev.path); kerr == nil && known == target {
-				return live, nil
-			}
 		}
 		r.entered[live.Region] = prev
 	}
@@ -153,7 +154,6 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 	// A directory the walk covered that is not what it was. One deleted and made again is a
 	// plain new folder. One on other storage, one that is a mount point now, and one that was
 	// a mount point then - so this may be the bare directory beneath it - are not.
-	was, covered := s.recorded(child, target)
 	if covered && (live.DevID != was.DevID || r.isMountPoint(child, live, parent)) || s.wasMount(target) {
 		return live, changed(child, was, live)
 	}
@@ -210,15 +210,8 @@ func (s *Storage) undeclared(r *checkRun) *Refusal {
 		Next:        "unmount it, or add the declaration to " + ConfigKey + " and restart holdfast"}
 }
 
-// wasMount reports whether the start recorded a checked path of its own at this resolved path.
-func (s *Storage) wasMount(target string) bool {
-	for _, rec := range s.accepted {
-		if rec.Resolved == target {
-			return true
-		}
-	}
-	return false
-}
+// wasMount reports whether a filesystem was mounted at this resolved path at the start.
+func (s *Storage) wasMount(target string) bool { return s.mounts[target] }
 
 func changed(path string, was, live Info) *Refusal {
 	then := "a mount point"

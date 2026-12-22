@@ -209,6 +209,12 @@ func TestAdmit(t *testing.T) {
 		"a link to other storage replaced by a plain folder": {
 			change: func(f *fakeFS) { f.remake("/srv/media/d-link") },
 			dir:    "/srv/media/d-link", refusedAt: "/srv/media/d-link", why: "no longer the storage"},
+		"a mount whose link was removed": {
+			change: func(f *fakeFS) { delete(f.nodes, "/srv/media/c-link") }, dir: "/srv/media/store"},
+		"a folder in a mount whose link was removed": {
+			change: func(f *fakeFS) { delete(f.nodes, "/srv/media/c-link") }, dir: "/srv/media/store/films"},
+		"a plain folder on another mount, reached by a link and made again": {
+			change: func(f *fakeFS) { f.remake("/srv/media/zfs/films") }, dir: "/srv/media/zfs/films"},
 		"a folder the start could not list": {
 			dir: "/srv/media/unlisted", refusedAt: "/srv/media/unlisted", why: "the listing failed"},
 

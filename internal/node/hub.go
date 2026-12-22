@@ -131,6 +131,9 @@ type Result struct {
 	StreamedDigest string
 	// EncodeSeconds is the encode time the node reported, 0 when it reported none.
 	EncodeSeconds float64
+	// Made is the working file as the upload created it, so the caller can tell it from
+	// another file at the same path.
+	Made os.FileInfo
 }
 
 // LeaseError is a lease that ended without a completed output. The working file the lease
@@ -315,6 +318,8 @@ type wait struct {
 	closed   bool
 	// encodeSec is the encode time the node's completion reported.
 	encodeSec float64
+	// made is the working file the admitted upload created.
+	made os.FileInfo
 }
 
 type outcome struct {
@@ -350,6 +355,7 @@ func (w *wait) close() {
 type upload struct {
 	lease    string
 	disowned bool
+	made     os.FileInfo
 }
 
 // pollState is where an acquire request stands.
@@ -916,7 +922,7 @@ func (h *Hub) outcomeOf(l Lease, w *wait, src *leaseSource) outcome {
 	}
 	if w != nil {
 		w.mu.Lock()
-		res.EncodeSeconds = w.encodeSec
+		res.EncodeSeconds, res.Made = w.encodeSec, w.made
 		w.mu.Unlock()
 	}
 	return outcome{res: res}

@@ -2,6 +2,11 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/node"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/startup"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -21,7 +28,9 @@ import (
 type mountable struct {
 	startup.Platform
 	mu     sync.Mutex
-	mounts map[string]string // mount point -> filesystem type
+	mounts map[string]string // mount point -> filesystem type, "" for one that was always there
+	// onInspect, when non-nil, is called after each look at a path has been answered.
+	onInspect func(path string)
 }
 
 func newMountable() *mountable {
@@ -80,14 +89,20 @@ func (m *mountable) over(path string) (point, fsType string) {
 
 func (m *mountable) Inspect(path string) (startup.Info, error) {
 	info, err := m.Platform.Inspect(path)
-	if point, typ := m.over(path); err == nil && point != "" {
+	m.mu.Lock()
+	then := m.onInspect
+	m.mu.Unlock()
+	if then != nil {
+		defer then(path)
+	}
+	if point, typ := m.over(path); err == nil && typ != "" {
 		info.DevID, info.Region.FS = "mounted:"+typ+point, "mounted:"+typ+point
 	}
 	return info, err
 }
 
 func (m *mountable) FSType(path string) (string, error) {
-	if point, typ := m.over(path); point != "" {
+	if _, typ := m.over(path); typ != "" {
 		return typ, nil
 	}
 	return m.Platform.FSType(path)
@@ -525,5 +540,415 @@ func TestStorageDoor_ARefusedSubmissionIsNotBlamedOnItsRow(t *testing.T) {
 	r := submit(t, eng, src).Results()[0]
 	if !r.StorageRefused || r.HeldByTerminalRow() || strings.Contains(logs.String(), "requeue") {
 		t.Errorf("the refusal is reported as the row's: %+v\n%s", r, logs.String())
+	}
+}
+
+// hidingTool wraps a tool so that its first call whose arguments hold match finds dir hidden
+// by a mount: moved out of sight, with another, empty directory in its place. It returns the
+// wrapper and where dir went. Nothing is said to the platform: another directory is enough.
+func hidingTool(t *testing.T, tool, match, dir string) (wrapper, under string) {
+	t.Helper()
+	at := t.TempDir()
+	wrapper, under = filepath.Join(at, "tool"), filepath.Join(at, "under")
+	script := "#!/bin/sh\ncase \"$*\" in *'" + match + "'*)\n" +
+		"[ -e '" + under + "' ] || { mv '" + dir + "' '" + under + "' && mkdir '" + dir + "'; } ;;\nesac\n" +
+		"exec '" + tool + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return wrapper, under
+}
+
+// Every verdict taken before the encode, on a file whose folder a mount hid just before the
+// probe or the tool behind that verdict read it. None of these reasons is cleared at the next
+// claim, so one of them recorded here would hold the file out after its storage came back.
+func TestStorageDoor_AMountIsNotAVerdictAboutTheSource(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	for _, tc := range []struct {
+		name, tool, match, blamed string
+		mutate                    func(*config.Config)
+		source                    func(t *testing.T, src string)
+		noRow                     bool // refused ahead of the claim, as at the door
+	}{
+		{name: "the source height", tool: "ffprobe", match: "", blamed: SkipUndeterminedSourceHeight,
+			mutate: capping(240), noRow: true},
+		{name: "the stream list", tool: "ffprobe", match: probe.StreamEntries, blamed: SkipUnreadableStreamList},
+		{name: "the dynamic HDR", tool: "hdr10plus", match: "", blamed: SkipHDR10PlusUnreadable,
+			mutate: func(c *config.Config) { c.PixelFormat = "auto" },
+			source: func(t *testing.T, src string) { mkDynamicSource(t, src, false, true) }},
+		{name: "the loudness the plan needs", tool: "ffmpeg", match: "loudnorm", blamed: "",
+			mutate: func(c *config.Config) {
+				reencodeTo("aac")(c)
+				c.PixelFormat, c.AudioLoudness = "yuv420p", config.AudioLoudnessR128
+			},
+			source: func(t *testing.T, src string) { mkAudioSource(t, ffmpeg, src) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, ts, rec, _, root := storageRig(t, []string{"tv"}, func(c *config.Config) {
+				c.MaxFailures = 1
+				if tc.mutate != nil {
+					tc.mutate(c)
+				}
+			})
+			dir := filepath.Join(root, "tv")
+			src := filepath.Join(dir, "film.mkv")
+			if tc.source == nil {
+				rec.source(t, src)
+			} else {
+				tc.source(t, src)
+			}
+			sum := sha256f(t, src)
+			probeAs := ffprobe
+			if tc.tool == "hdr10plus" {
+				probeAs = codecMaskingFFprobe(t, ffprobe)
+				eng.DoviTool, eng.HDR10PlusTool = dvTools(t)
+			}
+			eng.Probe = probe.New(ffmpeg, probeAs)
+			var under string
+			switch tc.tool {
+			case "ffprobe":
+				eng.Probe.FFprobe, under = hidingTool(t, ffprobe, tc.match, dir)
+			case "ffmpeg":
+				eng.Probe.FFmpeg, under = hidingTool(t, ffmpeg, tc.match, dir)
+			case "hdr10plus":
+				eng.HDR10PlusTool, under = hidingTool(t, eng.HDR10PlusTool, tc.match, dir)
+				// The tool reads what ffmpeg sends it, so the source is taken away outright.
+				eng.HDR10PlusTool = failingAfter(t, eng.HDR10PlusTool)
+			}
+			logs := captureLogs(eng)
+
+			if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := os.Stat(under); err != nil {
+				t.Fatalf("the fixture needs the mount to have landed: %v\n%s", err, logs.String())
+			}
+			if tc.noRow {
+				if row, ok := ledgerRowFor(t, ts, src); ok {
+					t.Errorf("the file got a row (%s %q)", row.Status, row.Outcome.Reason)
+				}
+			} else {
+				skippedForStorage(t, ts, src)
+			}
+			if tc.blamed != "" && strings.Contains(logs.String(), `"reason":"`+tc.blamed) || strings.Contains(logs.String(), "FAIL (") {
+				t.Errorf("the log blames the file:\n%s", logs.String())
+			}
+			if encoded(rec, src) {
+				t.Error("the file was encoded")
+			}
+			if sha256f(t, filepath.Join(under, "film.mkv")) != sum {
+				t.Error("the source changed")
+			}
+			if left := listDir(t, dir); len(left) != 0 {
+				t.Errorf("the job left %v on the storage that was mounted", left)
+			}
+
+			// With the storage back, nothing holds the file out of a claim.
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(under, dir); err != nil {
+				t.Fatal(err)
+			}
+			eng.Probe = probe.New(ffmpeg, probeAs)
+			claimed := false
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			eng.onClaim = func(string, string) { claimed = true; cancel() }
+			_ = eng.ProcessFile(ctx, "w0", src)
+			if !claimed {
+				t.Error("the file was not offered again once its storage was back")
+			}
+		})
+	}
+}
+
+// failingAfter runs tool and then fails, as a tool whose input went away does.
+func failingAfter(t *testing.T, tool string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "failing")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n'"+tool+"' \"$@\" >/dev/null 2>&1\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A mount that lands after the gates have passed, at each point of the way to the swap a test
+// can reach. What the job made under the mounted storage's path is not touched, whatever it
+// did there itself is removed, and nothing is held against the file.
+func TestStorageDoor_AMountAfterTheGatesLeavesNothingBehind(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		scratch bool
+		// arm sets the moment hide is called at.
+		arm func(eng *Engine, rec *realEncode, p *mountable, dir string, hide func())
+	}{
+		{"while the encode is made durable", false, func(eng *Engine, _ *realEncode, _ *mountable, _ string, hide func()) {
+			eng.fsyncPath = func(string) error { hide(); return errors.New("the file is gone") }
+		}},
+		{"while the original is retained", false, func(eng *Engine, _ *realEncode, _ *mountable, _ string, hide func()) {
+			eng.hookUndoArea = func(string) { hide() }
+		}},
+		{"after the original is retained", false, func(eng *Engine, _ *realEncode, _ *mountable, _ string, hide func()) {
+			eng.hookAfterRetain = func(string) error { hide(); return nil }
+		}},
+		{"while the accepted encode is copied back", true, func(eng *Engine, _ *realEncode, _ *mountable, _ string, hide func()) {
+			eng.afterCopyBack = func(string) error { hide(); return errors.New("the copy is gone") }
+		}},
+		// The check ahead of the copy is answered, and then the mount lands: the copy is
+		// written onto it.
+		{"just before the accepted encode is copied back", true, func(_ *Engine, rec *realEncode, p *mountable, dir string, hide func()) {
+			rec.after = func(string, string) {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.onInspect = func(path string) {
+					if path == dir {
+						hide()
+					}
+				}
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scratch := t.TempDir()
+			eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) {
+				c.MaxFailures, c.UndoWindowHours = 1, 24
+				if tc.scratch {
+					c.ScratchDir = scratch
+				}
+			})
+			dir := filepath.Join(root, "tv")
+			src := rec.source(t, filepath.Join(dir, "film.mkv"))
+			sum := sha256f(t, src)
+			var under string
+			var unmount func()
+			tc.arm(eng, rec, p, dir, func() {
+				if unmount == nil {
+					under, unmount = p.hide(t, dir, "nfs4")
+				}
+			})
+			logs := captureLogs(eng)
+
+			if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+				t.Fatal(err)
+			}
+
+			if unmount == nil {
+				t.Fatalf("the fixture needs the mount to have landed:\n%s", logs.String())
+			}
+			skippedForStorage(t, ts, src)
+			if strings.Contains(logs.String(), "FAIL (") {
+				t.Errorf("the log blames the file:\n%s", logs.String())
+			}
+			if left := listDir(t, dir); len(left) != 0 {
+				t.Errorf("the job left %v on the storage that was mounted", left)
+			}
+			if sha256f(t, filepath.Join(under, "film.mkv")) != sum {
+				t.Fatal("the source changed")
+			}
+			if left := listDir(t, scratch); len(left) != 0 {
+				t.Errorf("the scratch directory holds %v", left)
+			}
+			if hidden := len(listDir(t, under)) > 1; hidden != strings.Contains(logs.String(), "out of reach") {
+				t.Errorf("a working file is left under the mount: %v, and the log should say exactly that:\n%s", hidden, logs.String())
+			}
+		})
+	}
+}
+
+// With a scratch_dir, storage that moved while the encode ran gets no copy at all.
+func TestStorageDoor_NothingIsCopiedOntoStorageThatMoved(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) { c.ScratchDir = t.TempDir() })
+	dir := filepath.Join(root, "tv")
+	src := rec.source(t, filepath.Join(dir, "film.mkv"))
+	rec.after = func(string, string) { p.mount(dir, "nfs4") }
+	eng.afterCopyBack = func(path string) error {
+		t.Errorf("the encode was copied to %s", path)
+		return nil
+	}
+	submit(t, eng, src)
+	skippedForStorage(t, ts, src)
+}
+
+// A copy is known by the file that was made: another file at its path stays, even in the
+// directory the copy was made in.
+func TestStorageDoor_AnotherFileInTheCopysPlaceIsLeft(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) { c.ScratchDir = t.TempDir() })
+	dir := filepath.Join(root, "tv")
+	src := rec.source(t, filepath.Join(dir, "film.mkv"))
+	var copied string
+	eng.afterCopyBack = func(path string) error {
+		copied = path
+		theirs := filepath.Join(t.TempDir(), "theirs")
+		if err := os.WriteFile(theirs, []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(theirs, path); err != nil {
+			t.Fatal(err)
+		}
+		p.mount(dir, "nfs4")
+		return errors.New("the copy is gone")
+	}
+	submit(t, eng, src)
+	skippedForStorage(t, ts, src)
+	if got, _ := os.ReadFile(copied); string(got) != "theirs" {
+		t.Errorf("the file that took the copy's place holds %q", got)
+	}
+}
+
+// The copy back never opens over a file that is there already, and does not take it for its own.
+func TestStorageDoor_TheCopyBackOverwritesNothing(t *testing.T) {
+	eng, _, _, _, root := storageRig(t, []string{"tv"}, nil)
+	work, dst := filepath.Join(t.TempDir(), "work"), filepath.Join(root, "tv", "theirs")
+	for path, body := range map[string]string{work: "the encode", dst: "theirs"} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made, err := eng.copyBackBesideSource(work, dst)
+	if err == nil || made != nil {
+		t.Errorf("made %v, err %v; want a refusal that made nothing", made, err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "theirs" {
+		t.Errorf("the file that was there holds %q", got)
+	}
+}
+
+// A software fallback that fails under a mount is the mount's doing as well.
+func TestStorageDoor_AMountDuringTheFallbackIsNotTheFilesFailure(t *testing.T) {
+	eng, ts, rec, p, root := storageRig(t, []string{"tv"}, func(c *config.Config) {
+		c.Encoder, c.HWFallback, c.MaxFailures = "vaapi", config.HWFallbackSoftware, 1
+	})
+	eng.Hardware = Hardware{"vaapi": usable(true, true)}
+	dir := filepath.Join(root, "tv")
+	src := rec.source(t, filepath.Join(dir, "film.mkv"))
+	runs := 0
+	eng.Enc = EncoderFunc(func(context.Context, string, string, *probe.VideoProps) error {
+		if runs++; runs == 2 {
+			p.hide(t, dir, "nfs4")
+		}
+		return errors.New("the stand-in encoder failed on purpose")
+	})
+	if err := eng.ProcessFile(context.Background(), "w0", src); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("the encoder ran %d times, and the fixture needs the fallback to run", runs)
+	}
+	skippedForStorage(t, ts, src)
+}
+
+// A node's upload that begins after the mount landed creates the working file on the mounted
+// storage. It is this job's file, and it goes with the job.
+func TestStorageDoor_ANodeUploadOntoAMountIsRemoved(t *testing.T) {
+	r := newNodeRig(t, func(c *config.Config) { c.MaxFailures = 1 })
+	dir := filepath.Join(r.root, "tv")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := r.source(filepath.Join("tv", "film.mkv"))
+	sum := sha256f(t, src)
+	p := newMountable()
+	startOver(t, r.eng, r.root, p)
+
+	poll := r.poll("node-a")
+	done := r.offer(src)
+	l := waitAnswer(t, poll).lease
+	out, source := r.reencode(l), fileDigestOf(t, src)
+	under, _ := p.hide(t, dir, "nfs4")
+	if a := r.put(l, out, digestOf(out)); a.status != http.StatusOK {
+		t.Fatalf("upload: %d %s", a.status, a.body)
+	}
+	if left := listDir(t, dir); len(left) != 1 {
+		t.Fatalf("the fixture needs the upload on the mounted storage, which holds %v", left)
+	}
+	if a := r.post(leasePath(node.RouteComplete, l.LeaseID), node.CompleteRequest{Epoch: l.Epoch,
+		OutputDigest: digestOf(out), SourceDigest: source, OutputBytes: int64(len(out))}); a.status != http.StatusOK {
+		t.Fatalf("complete: %d %s", a.status, a.body)
+	}
+	waitDone(t, done)
+
+	skippedForStorage(t, r.ts, src)
+	if left := listDir(t, dir); len(left) != 0 {
+		t.Errorf("the upload was left on the mounted storage: %v", left)
+	}
+	if sha256f(t, filepath.Join(under, "film.mkv")) != sum {
+		t.Error("the source changed")
+	}
+}
+
+// A folder that stays refused is warned about once, however many files are admitted in the
+// folders beneath it that are still what they were.
+func TestStorageDoor_AnAdmittedFileBeneathARefusedFolderEndsNoWarning(t *testing.T) {
+	eng, _, rec, p, root := storageRig(t, []string{"nas/films"}, func(c *config.Config) { c.DryRun = true })
+	nas := filepath.Join(root, "nas")
+	refused := []string{rec.source(t, filepath.Join(nas, "a.mkv")), rec.source(t, filepath.Join(nas, "b.mkv"))}
+	admitted := rec.source(t, filepath.Join(nas, "films", "c.mkv"))
+	p.mount(nas, "nfs4")
+	p.mount(filepath.Join(nas, "films"), "")
+	logs := captureLogs(eng)
+	submit(t, eng, refused[0])
+	submit(t, eng, admitted)
+	submit(t, eng, refused[1])
+	warned := 0
+	for _, r := range jsonRecords(t, logs.String()) {
+		if r["level"] == "WARN" && r["path"] == nas {
+			warned++
+		}
+	}
+	if !strings.Contains(logs.String(), "would transcode") || warned != 1 {
+		t.Errorf("%d warning(s) about %s, want one, with the file beneath it admitted:\n%s", warned, nas, logs.String())
+	}
+}
+
+// EVERY VERDICT IN ProcessFile GOES THROUGH record, which asks the storage question first. A
+// site that wrote the ledger itself could blame a file for a mount, so a new one fails here
+// until it goes through record or is added below with the reason it need not.
+func TestStorageDoor_EveryVerdictAsksTheStorageFirst(t *testing.T) {
+	need := map[string]int{
+		// The answer itself, and the two ways record writes a verdict it has asked about.
+		"finish": 2, "fail": 1,
+		// The withheld path and the hard link count: a person's decision, and a number read
+		// off the stat the door took. Both are cleared at the next claim.
+		"RecordSkip": 2,
+		// Asks at its one call, ahead of the claim it takes.
+		"recordUndeterminedHeight": 1,
+		// The rename failed. It re-stats the source and records a failure only where the source
+		// is still, attribute for attribute, the file that was encoded.
+		"handleFailedSwap": 1,
+		// The swap has happened.
+		"finishStore": 1,
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "engine.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "ProcessFile" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+					switch name := sel.Sel.Name; name {
+					case "finish", "fail", "RecordSkip", "recordUndeterminedHeight", "handleFailedSwap", "finishStore",
+						"Finish", "RecordSwapIncident", "recordIncident":
+						got[name]++
+					}
+				}
+			}
+			return true
+		})
+	}
+	for name := range got {
+		if got[name] != need[name] {
+			t.Errorf("ProcessFile calls %s %d time(s), want %d: a verdict goes through record", name, got[name], need[name])
+		}
+	}
+	if len(got) != len(need) {
+		t.Errorf("ProcessFile calls %v, want %v", got, need)
 	}
 }

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/NSchatz/holdfast/internal/startup"
@@ -56,15 +57,44 @@ func (e *Engine) reportStorageRefused(f, attempted string, r *startup.Refusal) {
 		append(args, "next", r.Next)...)
 }
 
-// storageAccepted forgets what was said about the directories above an admitted file, so the
-// same trouble another day is a warning again.
-func (e *Engine) storageAccepted(f string) {
+// storageAccepted forgets what was said about a directory above f that is admitted itself
+// now, so the same trouble another day is a warning again. A file admitted beneath one that
+// is still refused ends nothing.
+func (e *Engine) storageAccepted(c *coverage, f string) {
+	if c == nil || c.storage == nil {
+		return
+	}
 	for dir := filepath.Dir(f); ; dir = filepath.Dir(dir) {
-		e.storageRefusals.Delete(dir)
+		if _, said := e.storageRefusals.Load(dir); said {
+			if _, refused := c.storage.Admit(dir); refused == nil {
+				e.storageRefusals.Delete(dir)
+			}
+		}
 		if dir == filepath.Dir(dir) {
 			return
 		}
 	}
+}
+
+// workingFile is what tells a job's own working file from another at the same path, which is
+// what a mount over the directory puts there: the file itself where its creation was seen,
+// and otherwise the directory it was made in.
+type workingFile struct{ dir, file os.FileInfo }
+
+// remove deletes the file at path only where it is this job's. hidden reports that this
+// job's file is out of reach, under whatever took its directory's place.
+func (w workingFile) remove(path string) (hidden bool) {
+	dir, _ := os.Stat(filepath.Dir(path))
+	sameDir := os.SameFile(w.dir, dir)
+	mine := sameDir
+	if w.file != nil {
+		now, _ := os.Lstat(path)
+		mine = os.SameFile(w.file, now)
+	}
+	if mine {
+		_ = os.Remove(path)
+	}
+	return !mine && !sameDir
 }
 
 // storageRefusedKey carries a *bool a caller of ProcessFile wants set when the file is
