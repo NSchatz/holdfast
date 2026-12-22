@@ -666,7 +666,7 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 		t.Error("a name on a mount that came after the start and is away was taken for a removed one")
 	}
 	// An ordinary folder with nothing left in it may be a mountpoint nobody knows of.
-	plain := filepath.Join(r.root, "tv", "plain")
+	plain := filepath.Join(r.root, "plain")
 	if err := os.Mkdir(plain, 0o755); err != nil {
 		t.Fatal(err)
 	}
