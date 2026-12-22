@@ -89,6 +89,13 @@ else bad "weighted deal's heaviest shard ${lw} s does not beat round-robin's ${l
 heavy="$(awk -F'\t' '$1 == "deal" && $3 ~ /^TestAHeavy/ { print $2 }' <<<"$weighted" | sort -u | wc -l)"
 [ "$heavy" -eq 4 ] && ok "the four heaviest tests go to four shards" || bad "the four heaviest tests share shards ($heavy distinct)"
 
+# Each package is spread over every shard, even where that leaves the sums uneven: package a's four
+# equal tests go to four shards although one of them already holds package b's long test.
+printf '%s\tTestLong\t30\n%s\tTestP1\t10\n%s\tTestP2\t10\n%s\tTestP3\t10\n%s\tTestP4\t10\n' "$q" "$p" "$p" "$p" "$p" > "$tmp/chains"
+spread="$(cut -f1,2 "$tmp/chains" | PR_SHARD_WEIGHTS="$tmp/chains" "$script" --plan "$n" 2>/dev/null |
+  awk -F'\t' '$1 == "deal" && $3 ~ /^TestP/ { print $2 }' | sort -u | wc -l)"
+[ "$spread" -eq 4 ] && ok "a package's tests are spread over every shard" || bad "a package's four equal tests share shards ($spread distinct)"
+
 # 2. Determinism: the same inputs deal the same shards, whatever order the names arrive in.
 again="$(sort -r "$tmp/names" | PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" 2>/dev/null)"
 [ "$again" = "$weighted" ] && ok "the weighted deal is deterministic" || bad "the weighted deal changed between two runs"
