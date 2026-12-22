@@ -40,31 +40,29 @@ plan() {
     || echo "--plan with ${1##*/} exited $?: $(cat "$tmp/stderr")" >> "$tmp/crashes"
 }
 
-# check_plan <label> <plan output>: every name in exactly one shard; each shard's flag is the
-# shard's own names (-run) or, on the last, every other shard's names (-skip).
+# check_plan <label> <plan output> [<names>]: every name (the fixture's unless given) in exactly one
+# shard; each shard's flag matches exactly the shard's own names (-run) or, on the last, every
+# other shard's (-skip). The patterns are RUN, over the names and over near misses of each.
 check_plan() {
-  local label="$1" out="$2" dealt dup s want got
+  local label="$1" out="$2" names="${3:-$all}" dealt dup s flag pattern want got runs="" skip="" near
   dealt="$(awk -F'\t' '$1 == "deal" { print $3 }' <<<"$out" | sort)"
   dup="$(uniq -d <<<"$dealt")"
-  if [ "$dealt" = "$all" ] && [ -z "$dup" ]; then ok "$label: every name is dealt to exactly one shard"
+  if [ "$dealt" = "$names" ] && [ -z "$dup" ]; then ok "$label: every name is dealt to exactly one shard"
   else bad "$label: dealt names differ from the input (duplicates: ${dup:-none})"; fi
+  near="$({ sed 's/$/x/' <<<"$names"; sed 's/.$//' <<<"$names"; sed 's/^/x/' <<<"$names"; } | sort -u | comm -23 - <(echo "$names"))"
   for ((s = 0; s < n; s++)); do
-    if [ "$s" -eq $((n - 1)) ]; then
-      want="-skip	^($(awk -F'\t' -v s="$s" '$1 == "deal" && $2 != s { print $3 }' <<<"$out" | sort | paste -sd'|'))\$"
-    else
-      want="-run	^($(awk -F'\t' -v s="$s" '$1 == "deal" && $2 == s { print $3 }' <<<"$out" | sort | paste -sd'|'))\$"
-    fi
-    got="$(awk -F'\t' -v s="$s" '$1 == "args" && $2 == s { print $3 "\t" $4 }' <<<"$out")"
-    [ "$got" = "$want" ] || { bad "$label: shard $s flag is '$got', want '$want'"; return; }
+    if [ "$s" -eq $((n - 1)) ]; then flag="-skip"; else flag="-run"; fi
+    want="$(awk -F'\t' -v s="$s" -v skip="$flag" '$1 == "deal" && (skip == "-skip" ? $2 != s : $2 == s) { print $3 }' <<<"$out" | sort)"
+    pattern="$(awk -F'\t' -v s="$s" -v f="$flag" '$1 == "args" && $2 == s && $3 == f { print $4 }' <<<"$out")"
+    [ -n "$pattern" ] || { [ -z "$want" ] && continue; bad "$label: shard $s has no $flag pattern"; return; }
+    got="$(printf '%s\n%s\n' "$names" "$near" | grep -E -- "$pattern" | sort || true)"
+    [ "$got" = "$want" ] || { bad "$label: shard $s's $flag matches '$got', want '$want'"; return; }
+    if [ "$flag" = "-run" ]; then runs="$(printf '%s\n%s' "$runs" "$got" | sed '/^$/d' | sort)"; else skip="$got"; fi
   done
   ok "$label: each shard runs its own names and the last skips every other shard's"
-  # Union of the -run lists plus the last shard's own names is every name, and the -skip list
-  # is exactly the union of the -run lists: nothing falls between the shards.
-  local runs skip
-  runs="$(awk -F'\t' '$1 == "args" && $3 == "-run" { gsub(/^\^\(|\)\$$/, "", $4); print $4 }' <<<"$out" | tr '|' '\n' | sort)"
-  skip="$(awk -F'\t' '$1 == "args" && $3 == "-skip" { gsub(/^\^\(|\)\$$/, "", $4); print $4 }' <<<"$out" | tr '|' '\n' | sort)"
-  if [ "$runs" = "$skip" ]; then ok "$label: the last shard's -skip list is exactly the other shards' -run lists"
-  else bad "$label: the last shard's -skip list differs from the other shards' -run lists"; fi
+  # Nothing falls between the shards: what the last one skips is exactly what the others run.
+  if [ "$runs" = "$skip" ]; then ok "$label: the last shard skips exactly what the other shards run"
+  else bad "$label: the last shard's -skip differs from the other shards' -run"; fi
 }
 
 # max_load <plan output>: the heaviest shard under the fixture weights, whatever the plan used.
@@ -128,6 +126,19 @@ want="$(printf 'args\t0\t-run\t^(TestOnly)$\nargs\t3\t-skip\t^(TestOnly)$')"
 if [ "$(grep -c '^deal' <<<"$out")" -eq 1 ] && [ "$(grep '^args' <<<"$out")" = "$want" ]; then
   ok "a single name runs on one shard and the last skips it"
 else bad "a single name was not dealt once ($out)"; fi
+
+# Names that share a prefix share it in the pattern, and still match only themselves.
+grouped="$(printf '%s\n' TestG TestG_ TestG_A TestG_AB TestG_A_x TestG_B TestGH_A TestH_only Test_x | sort -u)"
+out="$(sed "s|^|$p\t|" <<<"$grouped" | PR_SHARD_WEIGHTS="$tmp/weights" "$script" --plan "$n" 2>/dev/null)"
+check_plan "grouped names" "$out" "$grouped"
+
+# The real tree's names, and the longest pattern of the nightly run's 8 shards: one argument, under the cap.
+real="$(cd "$here" && git grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' -- '*_test.go' | sed -E 's/^func //; s/\($//' | grep -vx TestMain | sort -u)"
+out="$(sed "s|^|$p\t|" <<<"$real" | "$script" --plan "$n" 2>/dev/null)"
+check_plan "this tree's names" "$out" "$real"
+longest="$(sed "s|^|$p\t|" <<<"$real" | "$script" --plan 8 2>/dev/null | awk -F'\t' '$1 == "args" { if (length($4) > m) m = length($4) } END { print m + 0 }')"
+if [ "$longest" -gt 0 ] && [ "$longest" -lt 125000 ]; then ok "the longest pattern is $longest bytes, of the 131071 one argument can hold"
+else bad "the longest pattern is $longest bytes; one argument holds 131071"; fi
 
 # 5. The refresh script rebuilds the file from go test -json output: measured rows replace,
 #    unmeasured rows stay, subtests and non-JSON lines are ignored, and the result deals.

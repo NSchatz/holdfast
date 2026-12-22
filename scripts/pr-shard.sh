@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs shard <k> of <n> of a pull request's `go test` (pr.yml): the packages scripts/pr-scope.sh
-# chose, with their top-level tests dealt across the shards, so the slow integration suites
-# (cmd/holdfast, internal/server) run in parallel jobs.
+# Runs shard <k> of <n> of a `go test`, its packages' top-level tests dealt across the shards, so
+# the slow integration suites run in parallel jobs: a pull request's (pr.yml, the packages
+# scripts/pr-scope.sh chose) and the nightly full gate's (ci.yml through `make gate-tests`, every
+# package, internal/engine included).
 #
 # Dealing is by expected duration: scripts/pr-shard-weights.tsv holds `<import path>\t<TestName>\t
 # <seconds>` per test; a name's weight is the sum over the in-scope packages that define it (a
@@ -13,7 +14,9 @@
 # Fail-safe: shard k < n-1 runs `-run` of the names dealt to it; the LAST shard runs `-skip` of
 # every name dealt to the others, so a test this name scan missed still runs there.
 #
-# PR_SHARD_JSON=<file> (pr.yml sets it) runs `go test -json` into <file> and prints a readable
+# PR_SHARD_TEST_FLAGS replaces go test's flags; `make gate-tests` passes the Makefile's TEST_FLAGS.
+#
+# PR_SHARD_JSON=<file> (both workflows set it) runs `go test -json` into <file> and prints a readable
 # log instead: the package lines as plain `go test` prints them, then every failed test's output,
 # then this shard's slowest tests. Unset, it is the plain `go test`.
 #
@@ -77,15 +80,27 @@ plan() {
   fi
 }
 
+# alternation: sorted names on stdin as one regex alternation, names with the same text up to their
+# first `_` sharing it, `TestA_(x|y)`: all the names together are one argument, and Linux caps that.
+alternation() {
+  awk '
+    function flush() { if (NR > 1) out = out sep (many ? head "(" tails ")" : head tails); if (NR > 1) sep = "|" }
+    { i = index($0, "_"); h = substr($0, 1, i); t = substr($0, i + 1) }
+    i && NR > 1 && h == head { tails = tails "|" t; many = 1; next }
+    { flush(); head = h; tails = t; many = 0 }
+    END { if (NR) { NR = 2; flush(); print out } }
+  '
+}
+
 # shard_args <k> <n> <deal>: the go test flag and regex for shard k, tab-separated; empty when
 # a shard before the last was dealt nothing.
 shard_args() {
   local k="$1" n="$2" deal="$3" list
   if [ "$k" -eq $((n - 1)) ]; then
-    list="$(awk -F'\t' -v k="$k" '$1 != k { print $2 }' <<<"$deal" | sed '/^$/d' | sort | paste -sd'|')"
+    list="$(awk -F'\t' -v k="$k" '$1 != k { print $2 }' <<<"$deal" | sed '/^$/d' | sort | alternation)"
     [ -n "$list" ] && printf -- '-skip\t^(%s)$\n' "$list"
   else
-    list="$(awk -F'\t' -v k="$k" '$1 == k { print $2 }' <<<"$deal" | sort | paste -sd'|')"
+    list="$(awk -F'\t' -v k="$k" '$1 == k { print $2 }' <<<"$deal" | sort | alternation)"
     [ -n "$list" ] && printf -- '-run\t^(%s)$\n' "$list"
   fi
   return 0
@@ -113,14 +128,17 @@ deal="$(for p in "$@"; do
     sed -E 's/^func //; s/\($//' | grep -vx 'TestMain' | sed "s|^|$p$tab|" || true
 done | plan "$n")"
 
-args=(-race -timeout 90m)
+read -ra args <<<"${PR_SHARD_TEST_FLAGS:--race -timeout 90m}"
+flags="${args[*]}"
 flag="$(shard_args "$k" "$n" "$deal")"
+# Linux refuses one argument over 128 KiB, which reds the shard: say so while there is still room.
+[ "${#flag}" -lt 122000 ] || echo "::warning::pr-shard $k/$n: the test-name pattern is ${#flag} bytes; an argument over 131071 cannot run"
 if [ -n "$flag" ]; then
   args+=("${flag%%"$tab"*}" "${flag#*"$tab"}")
 elif [ "$k" -ne $((n - 1)) ]; then
   echo "pr-shard $k/$n: no tests dealt to this shard"; exit 0
 fi
-echo "pr-shard $k/$n: expected load $(awk -F'\t' -v k="$k" '$1 == k { s += $3 } END { printf "%.1f", s }' <<<"$deal") s; go test ${args[*]:0:3} ... $*"
+echo "pr-shard $k/$n: expected load $(awk -F'\t' -v k="$k" '$1 == k { s += $3 } END { printf "%.1f", s }' <<<"$deal") s; go test $flags ${flag%%"$tab"*} ... $*"
 
 if [ -z "${PR_SHARD_JSON:-}" ]; then
   go test "${args[@]}" "$@"
