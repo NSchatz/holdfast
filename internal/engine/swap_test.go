@@ -686,7 +686,7 @@ func TestSwap_IndistinguishablePreSwapRecordsAreIndeterminate(t *testing.T) {
 	}
 	f.eng.fsLookup = lookups("ext4") // local, and still not untouched
 	// nil abandon: this fixture takes no undo retention, so there is nothing to drop.
-	f.eng.handleFailedSwap(context.Background(), f.src, key, tmp, f.src, same, same, errSwap, &store.Outcome{}, nil)
+	f.eng.handleFailedSwap(context.Background(), f.src, key, tmp, f.src, same, same, errSwap, &store.Outcome{}, "", nil)
 
 	row, ok := jobRow(t, f.ts, f.src, key)
 	if !ok {

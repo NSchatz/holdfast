@@ -1411,15 +1411,16 @@ func (s sink) sawHeld(path string) {
 // halted reports whether this sink has asked the enumeration to stop.
 func (s sink) halted() bool { return s.stopped != nil && s.stopped() }
 
-// collect is a sink that gathers every path into files and never stops the enumeration. It is
-// how a caller that wants the whole list - the read-only plan pass - drives the same
-// enumeration the scan streams.
-func collect(files *[]string) sink {
-	return sink{offer: func(p string) bool { *files = append(*files, p); return true }}
-}
-
-// enumerate returns every source this run may act on, in hand-out order, and the set of
-// directories it LISTED SUCCESSFULLY to find them.
+// enumerateStream is the enumeration as a pass runs it, over the listings that pass
+// holds: the startup walk's where this is the first scan after that walk, the
+// sweep's where the sweep already listed for this one, and its own otherwise. It
+// RELEASES each directory's entries as it consumes them, so the entry
+// information a walk collected does not outlive the scan that used it.
+//
+// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
+// directory's listing plus the observed map, and neither grows with the number of FILES in
+// the library. See docs/enumeration.md for the order it hands them out in and for what
+// a later declared queue order may build on it.
 //
 // With a Coverage set (FILESYSTEM-1) it lists exactly the directories the startup walk
 // traversed successfully and nothing else: no recursion of its own, so a directory the walk
@@ -1432,37 +1433,12 @@ func collect(files *[]string) sink {
 // the RECORD-based one: a parked job's two recorded paths, and any recorded replacement path
 // whose disposition still excludes it.
 //
-// The observed set is the SAME evidence in its other form: a directory is in it only when a
-// listing of that directory returned and that listing is the one this scan drew its sources
-// from. A missing, unreadable or declined directory is absent, which the retention pass
-// reads as "no evidence" rather than "the files are gone". A covered directory that listed
-// EMPTY is in it: holdfast looked and found nothing, which is not the same as never looking.
-func (e *Engine) enumerate() ([]string, map[string]bool) { return e.enumerateIn(e.passListings()) }
-
-// enumerateIn is the enumeration as a pass runs it, collected into a slice. It is what a
-// caller that wants the whole answer at once drives - the read-only plan pass, and the cases
-// that assert what a given tree enumerates - and it is the SAME traversal the scan streams,
-// in the same hand-out order, so a plan and the scan it predicts cannot disagree about
-// either the set or the sequence.
-//
-// The scan itself does NOT come through here: it calls enumerateStream directly, so nothing
-// on the path a daemon takes ever holds the library's paths at once.
-func (e *Engine) enumerateIn(pass *listings) ([]string, map[string]bool) {
-	var files []string
-	observed := e.enumerateOrdered(pass, collect(&files))
-	return files, observed
-}
-
-// enumerateStream is the enumeration as a pass runs it, over the listings that pass
-// holds: the startup walk's where this is the first scan after that walk, the
-// sweep's where the sweep already listed for this one, and its own otherwise. It
-// RELEASES each directory's entries as it consumes them, so the entry
-// information a walk collected does not outlive the scan that used it.
-//
-// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
-// directory's listing plus the observed map, and neither grows with the number of FILES in
-// the library. See docs/enumeration.md for the order it hands them out in and for what
-// a later declared queue order may build on it.
+// The observed set it returns is the SAME evidence in its other form: a directory is in it
+// only when a listing of that directory returned and that listing is the one this scan drew
+// its sources from. A missing, unreadable or declined directory is absent, which the
+// retention pass reads as "no evidence" rather than "the files are gone". A covered directory
+// that listed EMPTY is in it: holdfast looked and found nothing, which is not the same as
+// never looking.
 func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 	// filtered counts the files the configured path filters kept out of this scan, among
 	// the entries of the directories it listed. It counts FILES and never directories: a
@@ -3031,8 +3007,30 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
 	if err := e.rename(tmp, final); err != nil {
-		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, abandon)
+		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil
+	}
+
+	// The swap has happened, so the retention becomes a promise this tool has to keep:
+	// record it, with the fingerprint of what the swap left behind so a restore can
+	// refuse to overwrite anything else. Never BEFORE the rename: the record would describe a
+	// swap that may never happen, and a ledger that claims a file was replaced when it was not
+	// is worse than one that is a moment behind. And ahead of everything else, because until it
+	// is written a process that is killed leaves an original nothing can restore or release:
+	//
+	//   - in place, the rename took the original's own name, so the record is the very next thing.
+	//     A power loss can still undo the rename and keep the record, which then names the file
+	//     at its path; that file is taken again (recordInTheWay);
+	//   - into another container, the original keeps its name until the removal below, so the
+	//     record comes right before that, once the rename is known to be durable.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
+	if final == f {
+		// The original's name is gone either way, so there is nothing to hold back where the
+		// record cannot be written: recordRetained has said so.
+		_ = e.recordRetained(ctx, f, final, retained, fi.Size())
 	}
 
 	// Durability after the swap (TRANSCODE-17). fsync the parent directory so the
@@ -3057,6 +3055,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			abandon()
 			return fmt.Errorf("fsync parent dir after rename of %s: %w", final, dirErr)
 		}
+		if err := e.recordRetained(ctx, f, final, retained, fi.Size()); err != nil {
+			// The original still has its own name, and is not removed for a promise nobody wrote
+			// down: both files stay, as above, and the next scan's collision guard says so. The
+			// link is then only a second name for the original, so it goes. The job FAILED, which
+			// an operator can read on its row and which spends a bounded run's count: a ledger
+			// that refuses this record refuses the next file's too.
+			abandon()
+			out.Reason = "the undo record of the original could not be written (" + err.Error() + "), so the original was not " +
+				"removed: it and its replacement, " + final + ", are both on disk"
+			afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
+			return fmt.Errorf("record the original of %s before removing it: %w", f, err)
+		}
 		// Test seam (TRANSCODE-16 fixture c): simulate a crash in the window between the
 		// rename and the delete. nil in production, so this is a no-op there.
 		if e.hookAfterRename != nil {
@@ -3068,7 +3078,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				return err
 			}
 		}
-		if err := os.Remove(f); err != nil {
+		// Looked at again, right before: the flush and the ledger write above can each take
+		// seconds, and what is at the path by now may be a newer file that nothing retained.
+		if !stillTheOriginal(f, key, retained) {
+			e.Log.Warn("transcoded ok, but the file at the source path is no longer the one that was encoded, so it is not removed",
+				"file", f, "replacement", final, "entry", key, "now", probe.Fingerprint(f))
+		} else if err := os.Remove(f); err != nil {
 			e.Log.Warn("transcoded ok but could not remove original", "file", f, "err", err)
 		}
 		// Persist the removal too. Unlike the rename this is best-effort: a lost removal
@@ -3088,6 +3103,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	if sidecars != nil {
 		out.SubtitleSidecars = store.RecordSidecars(e.publishSidecars(f, dir, sidecars, fi.Mode().Perm()&^0o111))
 	}
+	if undoneAlready(f, key, final) {
+		// A done row would report a file that is not there, and count its source as space won.
+		e.Log.Info("what the swap published is not there any more (restored or removed), so no done row is written", "file", f, "replacement", final)
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
+		return nil
+	}
 	// The sizes either side of the swap. fi was stat'd at entry (the pre-encode
 	// source), so SourceBytes is accurate even though f may already be gone (a
 	// container-changing swap removed it). BOTH are persisted, not just their
@@ -3095,24 +3120,6 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// (TRANSCODE-14) and what lets a UI show "before → after" instead of a bare delta.
 	newSize := probe.FileSize(final)
 	out.SourceBytes, out.OutputBytes = ptr(fi.Size()), ptr(newSize)
-
-	// The swap has happened, so the retention becomes a promise this tool has to keep:
-	// record it, with the fingerprint of what the swap left behind so a restore can
-	// refuse to overwrite anything else. Recorded AFTER the swap deliberately - before
-	// it the record would describe a swap that may never happen, and a ledger that
-	// claims a file was replaced when it was not is worse than one that is a moment
-	// behind. The window that opens here is covered without a record: the retained
-	// original carries this tool's own marker and the source's own fingerprint in its
-	// NAME, which is how the hardlink guard recognises it even if this write is lost.
-	//
-	// From here to the end every ledger write goes through afterSwap: the file on disk has
-	// changed, and a shutdown that dropped these writes would leave an original nothing can
-	// restore or release, and a swap no row reports.
-	if retained != "" {
-		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
-			e.reportUnrecorded(ctx, f, retained, err)
-		}
-	}
 
 	// The log line carries the comparison format, the scored stream and the chroma figure
 	// beside the score, because "recorded alongside the score" has to mean everywhere the
