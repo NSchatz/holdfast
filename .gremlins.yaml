@@ -227,6 +227,16 @@ holdfast-slices:
       - TestTwoNames_RequeueNamesARowItCannotPlace
       - TestTwoNames_TooManyNamesAreSaidOnce
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
+      - TestUndoTwoNames_ASwapToAnotherContainerAsksAboutBothPaths
+      - TestUndoTwoNames_NoContainerIsChangedWithoutTheLink
+      - TestUndoTwoNames_NothingIsSwappedWhileTheRecordsCannotBeListed
+      - TestUndoTwoNames_AnUnlistedLedgerStillDropsTheJobsOwnRecord
+      - TestUndoTwoNames_ANameThatComesBackFindsItsOriginal
+      - TestUndoTwoNames_ARecordInAFolderThatCannotBeReadIsDoubt
+      - TestUndoTwoNames_LinksThatShowTwoFilesCostNoEncode
+      - TestUndoTwoNames_AWorkingPathIsHeldThoughItsFolderChanged
+      - TestUndoTwoNames_OneFoldingForKeysAndNames
+      - TestUndoTwoNames_APlanAndADryRunAskOnceAndSayWhatARunWould
       - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
       - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
       - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
@@ -239,6 +249,16 @@ holdfast-slices:
       - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
       - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
       - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
+      - TestReleaseClaim_ASweepLeavesAnOriginalAJobTookAgain
+      - TestReleaseClaim_AJobLeavesAnOriginalASweepHasClaimed
+      - TestReleaseClaim_ADeadSweepsClaimIsFinished
+      - TestReleaseClaim_IsGivenBackWhereTheFileStays
+      - TestReleaseClaim_NothingHappensWithoutTheLedger
+      - TestReleaseClaim_AReleaseThatFinishedInBetweenLeavesALink
+      - TestReleaseClaim_ARecordUnderTheOtherNameIsSettledToo
+      - TestReleaseClaim_AWindowIsRenewedOnlyOnceItCloses
+      - TestReleaseClaim_ARestoreWinsOverAnExpiry
+      - TestReleaseClaim_IsShownAsBeingReleased
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename

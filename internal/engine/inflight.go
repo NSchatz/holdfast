@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 
@@ -48,7 +47,7 @@ func placeKey(path string) string {
 	if !ok {
 		return path
 	}
-	return fmt.Sprintf("%d:%d/%s", st.Dev, st.Ino, strings.ToLower(filepath.Base(path)))
+	return fmt.Sprintf("%d:%d/%s", st.Dev, st.Ino, foldName(filepath.Base(path)))
 }
 
 // workingPaths is the working paths the jobs in flight in this process have picked, each with its
@@ -64,7 +63,7 @@ func holdWorkingPath(path string) bool {
 	key := placeKey(path)
 	workingPaths.mu.Lock()
 	defer workingPaths.mu.Unlock()
-	if heldLocked(key) {
+	if heldLocked(path, key) {
 		return false
 	}
 	workingPaths.held[filepath.Clean(path)] = key
@@ -85,10 +84,14 @@ func workingPathHeld(path string) bool {
 	key := placeKey(path)
 	workingPaths.mu.Lock()
 	defer workingPaths.mu.Unlock()
-	return heldLocked(key)
+	return heldLocked(path, key)
 }
 
-func heldLocked(key string) bool {
+// heldLocked asks by the path too: the folder there now may not be the one the path was picked in.
+func heldLocked(path, key string) bool {
+	if _, held := workingPaths.held[filepath.Clean(path)]; held {
+		return true
+	}
 	for _, k := range workingPaths.held {
 		if k == key {
 			return true

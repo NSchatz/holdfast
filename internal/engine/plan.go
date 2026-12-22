@@ -154,6 +154,10 @@ func (e *Engine) Plan(ctx context.Context, opt PlanOptions) *PlanPass {
 	// would have to create.
 	e.held.Store(holdBacksFrom(ctx, opt.Ledger, e.Log))
 
+	if opt.Ledger != nil {
+		opt.Ledger = &listedOnce{LedgerReader: opt.Ledger}
+	}
+
 	pass := &PlanPass{}
 	// The daemon's own enumeration, in its own order, driven through a sink that also HEARS
 	// what the filters and the hold-backs kept out. Hearing is all it does: the two reports
@@ -301,7 +305,16 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 	case v.stopped():
 		pf.Guard = v.guard
 	default:
-		heldAt(v.target)
+		if heldAt(v.target) || !e.Cfg.UndoEnabled() {
+			break
+		}
+		u := e.undo()
+		if u.reads = ledger; ledger == nil {
+			u.reads = noRecords{}
+		}
+		if u.cannotRetain(ctx, f, probe.Fingerprint(f)) != nil {
+			pf.Guard = SkipUndoRetentionFailed
+		}
 	}
 	return pf
 }

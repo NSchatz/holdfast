@@ -1460,6 +1460,38 @@ func (s *SQLite) DropRetained(ctx context.Context, sourcePath, retainedPath stri
 	return nil
 }
 
+// asRead matches the live record a caller read, as it read it (asReadArgs).
+const asRead = `source_path = ? AND swapped_path = ? AND retained_path = ? AND swapped_fingerprint = ?
+	AND retained_at = ? AND expires_at = ? AND ` + liveRetention
+
+func asReadArgs(r Retained) []any {
+	return []any{r.SourcePath, r.SwappedPath, r.RetainedPath, r.SwappedFingerprint, r.RetainedAt, r.ExpiresAt}
+}
+
+// SetRetentionExpiry is documented on the Store interface.
+func (s *SQLite) SetRetentionExpiry(ctx context.Context, r Retained, expiresAt int64) (bool, error) {
+	return s.changedOne(ctx, "set retention expiry", `UPDATE retained_originals SET expires_at = ?, schema_version = ? WHERE `+asRead,
+		append([]any{expiresAt, currentStamp()}, asReadArgs(r)...)...)
+}
+
+// DropRetentionAsRead is documented on the Store interface.
+func (s *SQLite) DropRetentionAsRead(ctx context.Context, r Retained) (bool, error) {
+	return s.changedOne(ctx, "drop retention", `DELETE FROM retained_originals WHERE `+asRead, asReadArgs(r)...)
+}
+
+// changedOne runs a write that matches one row or none, and reports which.
+func (s *SQLite) changedOne(ctx context.Context, doing, query string, args ...any) (bool, error) {
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("store: %s: %w", doing, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: %s rows affected: %w", doing, err)
+	}
+	return n > 0, nil
+}
+
 // RecordSkip is documented on the Store interface. The ON CONFLICT DO UPDATE is
 // gated by `WHERE jobs.status = 'pending'`, which is what keeps a mutable guard from
 // clobbering a real outcome: on a fresh key the INSERT runs (1 row); on a pending

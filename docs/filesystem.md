@@ -387,6 +387,8 @@ What else to know:
 - **Every root and mount is looked at first**, at the start of each pass, so one that has stopped
   answering holds up the pass. `holdfast run --file` checks only the root its file is under and
   the mounts beneath that root, but it does still look for expired originals under every root.
+- **Mounts that give two names of one file different inode numbers** cannot be used with the undo
+  window ([undo.md](undo.md#what-it-costs)).
 - **A mount that comes and goes between two passes**, with no swap on it, is never seen.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.

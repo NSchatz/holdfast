@@ -285,6 +285,14 @@ type Engine struct {
 	namesAway sync.Map
 	namesCut  sync.Once
 
+	// linksTested is what linksShowOneFile found, by filesystem, and sameLink is its look at the two
+	// names, nil in production.
+	linksTested sync.Map
+	sameLink    func(a, b string) bool
+
+	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
+	dryRecords atomic.Pointer[listedOnce]
+
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
 	// scan racing it gets nothing rather than a shared half-consumed map.
@@ -773,6 +781,11 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// its two recorded paths - plus every recorded replacement path still carrying a
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
+
+	if e.Cfg.DryRun && e.Store != nil {
+		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
+		defer e.dryRecords.Store(nil)
+	}
 
 	// IN FLIGHT from here - after the snapshot above is published, never before - until this
 	// returns, so every route into ProcessFile meanwhile is judged against that snapshot
@@ -2174,7 +2187,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	held := func(working string) (stop bool, err error) {
 		rec, err := e.recordInTheWay(ctx, f, key, f, final)
 		if err == nil && rec == nil {
-			rec, err = recordAtThePlace(ctx, e.Store, f, final)
+			rec, err = recordAtThePlace(ctx, e.ledger(), f, final)
 		}
 		if err == nil && rec == nil {
 			return false, nil
@@ -2210,7 +2223,22 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// ctx-cancel leaves it orphaned for cleanStaleTemps to sweep on the next startup. The
 	// path is the build's own construction (see swap.go).
 
+	// cannotUndo skips a file whose original the undo window could not keep, ahead of the encode. It
+	// is settled again right before the swap, which is where it counts; found out only there, a
+	// directory nobody can write to costs a full encode on every pass.
+	cannotUndo := func(why error) {
+		e.Log.Info("skip (the original could not be retained, so the swap could not be undone - nothing was encoded)",
+			"file", f, "err", why)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+	}
+
 	if e.Cfg.DryRun {
+		if e.Cfg.UndoEnabled() {
+			if err := e.undo().cannotRetain(ctx, f, key); err != nil {
+				cannotUndo(err)
+				return nil
+			}
+		}
 		// A DRY RUN'S DECISION IS RECORDED: the file passed every guard, so a run with
 		// dry_run off would transcode it, which is the question an operator turns dry_run on
 		// to answer. Nothing is encoded, swapped or deleted - this returns before the temp
@@ -2300,9 +2328,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			"keep_commentary", prof.CommentaryKept())
 	}
 
-	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode. Both are settled again right before the swap,
-	// which is where they count; found out only there, a directory nobody can write to costs a full
-	// encode on every pass.
+	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode, and settled again right before the swap.
 	//
 	// leftoverStays stops a job whose original has a leftover link that is still there, with the
 	// window off, and removes working, this job's own file, first.
@@ -2342,9 +2368,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if storageMoved("read this file", "") {
 				return nil
 			}
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - nothing was encoded)",
-				"file", f, "err", err)
-			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+			cannotUndo(err)
+			return nil
+		}
+		if err := e.linksShowOneFile(dir); err != nil {
+			cannotUndo(err)
 			return nil
 		}
 	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
@@ -3023,6 +3051,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				// retain may have made its area on the storage that took this one's place. This
 				// removes it only while it is empty.
 				pruneUndoDir(filepath.Join(dir, UndoDirName))
+				return nil
+			}
+			if errors.Is(rerr, errSourceReplaced) {
+				e.Log.Warn("FAIL (source changed before the swap - refusing to overwrite the newer content)", "file", f, "err", rerr)
+				_ = os.Remove(tmp)
+				out.Reason = "source changed before the swap"
+				record(store.Failed, GateSwap, out)
 				return nil
 			}
 			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",

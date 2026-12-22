@@ -41,6 +41,13 @@ lives at the command line where the operator already is.
 the same data, not by a copy. One inode, two names, no additional bytes - which is the
 only design a tool whose purpose is reclaiming disk could honestly offer.
 
+holdfast tells its link from another file by the inode number. Some SMB and FUSE mounts give two
+names of one file different numbers. holdfast tests that once on each file system, with a small file
+and a link to it beside the first source, before anything is encoded. Where the numbers differ it
+swaps nothing there while the window is on (`undo-retention-failed`), and one warning says so. Mount
+it so that hard links share a number (for SMB, the `serverino` option) and restart holdfast, or turn
+the window off.
+
 **But the space a swap reclaimed does not come back until the window closes.** That is
 the real cost of the setting, and it is worth doing the arithmetic before choosing a
 number: a first pass over a library holds **every original it replaced** for
@@ -149,9 +156,9 @@ one an interrupted run left for that very file, still linked to it: the swap fin
 the record up to date. With the window off that file waits as well, since no new record would be
 written.
 
-A record can also know the folder by a link that has been removed since. Where a leftover link of
-the file has the same name as that record's, nobody can tell whether it is the record's, so it is
-kept and the file is not swapped. This ends on the first scan after the record's window closes. A
+A record can also know the folder by a link that has been removed since. Where that record is of the
+very file at hand, by the name of its retained original, nobody can tell whether the two share one
+link. So a leftover link is kept and the file is not swapped, with the window on or off. This ends on the first scan after the record's window closes. A
 record under no configured library root has no such end: the file waits, and counts towards `--limit`
 on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
 
@@ -190,6 +197,17 @@ release removes its name and returns **zero**, and says zero. (The same manual p
 notes the space is also held while any process still has the file open, which nothing
 can observe from here - so a returned figure is what became available, at best,
 immediately.)
+
+**A release and a swap can want the same original.** An interrupted run can leave a source whose
+undo link is still there, with a record whose window closes later. A job that then swaps that file
+uses the link again. If that window has closed, or closes within ten minutes, the record gets a new
+one just before the rename. The release claims a record in the ledger just before it removes the
+file. Whichever is first wins, also between two processes on one ledger: the release leaves a record
+that was given a new window, and the job skips a file whose original is being released
+(`undo-retention-failed`) until the next scan. It skips it too while a record that may name the same
+link lies in a folder that cannot be looked at. `holdfast restore` holds a release back in the same
+way, for ten minutes. A claim left by a process that died is finished by the first pass ten minutes
+later. Until then the record still leads to the original, and is listed as `being released`.
 
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A
