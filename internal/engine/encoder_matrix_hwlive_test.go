@@ -19,6 +19,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/encoder"
+	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -27,7 +28,7 @@ import (
 // ---- hardware encoders: honest capability-gated skip -------------------------
 
 // TestHardwareEncoders_AvailabilityTable proves, for every registered hardware
-// Spec, that internal/encoder.Available reports the truth about this host. In
+// Spec, that internal/encoder/hwprobe.Available reports the truth about this host. In
 // THIS container there is no GPU/device of any kind, so every hardware encoder is
 // expected to be unavailable - asserted explicitly (not just skipped) so the test
 // REDS if Available ever starts lying (e.g. reporting a hardware encoder available
@@ -54,7 +55,7 @@ func TestHardwareEncoders_AvailabilityTable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			available := encoder.Available(context.Background(), ffmpeg, ffprobe, spec,
+			available := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
 				ProbeEncode(config.Config{CRF: 23, Preset: "medium", PixelFormat: "auto"}, ffmpeg, prober, hwdevice.Assign(nodes)))
 			if !available.Usable() {
 				t.Skipf("%s (%s) not available on this host (no matching GPU/device) - honest skip, not a false green", key, spec.FFmpegCodec)

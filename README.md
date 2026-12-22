@@ -473,8 +473,8 @@ once N have reached an encode. `--queue-order` overrides the configured order fo
 library's own traversal, the only order that streams), `largest`, `smallest`, `newest`, `oldest`, or
 [`savings_per_hour`](docs/design/queue-order.md#savings-per-hour) - the source whose encode is
 estimated to reclaim the most bytes per hour of encode
-plus verify work, which probes every candidate once before the first is offered. That estimate is an
-ordering key and nothing more: it is published nowhere, in keeping with there being no per-file
+plus verify work, which probes every candidate not already decided once before the first is
+offered. That estimate is an ordering key and nothing more: it is published nowhere, in keeping with there being no per-file
 estimated saving. A [`priority`](docs/design/queue-order.md#priority) on a library root, a resolution rule or an
 encode profile (a whole number from -1000 to 1000, default `0`) orders ahead
 of it, higher first. Both decide **sequence only** - never which files are offered, never any guard,

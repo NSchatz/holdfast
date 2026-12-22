@@ -123,7 +123,7 @@ func (f EncoderFunc) Encode(ctx context.Context, in, out string, props *probe.Vi
 //
 // CPU libx265 is the archival default; SVT-AV1 and the hardware encoders (NVENC/
 // QSV/VAAPI/AMF, TRANSCODE-6) are opt-in and gated behind a runtime capability
-// check (internal/encoder.Available) BEFORE the engine ever calls Encode - see
+// check (internal/encoder/hwprobe.Available) BEFORE the engine ever calls Encode - see
 // cmd/holdfast's cmdRun. Encode itself never re-derives availability; it trusts
 // the caller checked, and simply builds and runs the command for whatever registry
 // encoder the plan names.
@@ -779,7 +779,7 @@ var timestampArgs = []string{"-fps_mode", "passthrough", "-enc_time_base:v", "de
 //     before -i - see deviceArgs) + -vf format=<input format>,hwupload (+ -profile:v
 //     main10 for p010le) + -qp <quality>. No device is reachable here, so these shapes
 //     are proven on golden argv and a stand-in ffmpeg; the startup check
-//     (internal/encoder.Available, through this same builder) keeps them from running
+//     (internal/encoder/hwprobe.Available, through this same builder) keeps them from running
 //     on a host whose device does not encode, and a hardware report (brief T43) is what
 //     shows them on a real one.
 //   - hevc_amf: -rc cqp -qp_i <quality> -qp_p <quality>.

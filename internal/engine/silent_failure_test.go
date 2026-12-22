@@ -233,7 +233,7 @@ func TestGates_EverySilentFFmpegFailureKeepsTheSource(t *testing.T) {
 			// the crop gate after it.
 			name:   "letterbox.mkv",
 			source: func(t *testing.T, path string) { mkCropLetterbox(t, ffmpeg, path, "4", "") },
-			mutate: func(c *config.Config) { c.Crop = crop.Auto },
+			mutate: func(c *config.Config) { c.Crop = config.CropAuto },
 			want: map[string]int{kindCropSample: 10, kindCropBlackness: 2, kindEncode: 1, kindDecodeCheck: 1,
 				kindRemux: 1, kindDecoder: 2},
 			decisions: map[string]func(t *testing.T, row store.Job, ran map[string]int){
