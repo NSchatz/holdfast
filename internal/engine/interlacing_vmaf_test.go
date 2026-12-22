@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/crop"
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/downscale"
 	"github.com/NSchatz/holdfast/internal/probe"
@@ -326,7 +327,7 @@ func gateVerdict(t *testing.T, ffmpeg, ffprobe, dir, src, out, key string,
 		return r, nil
 	}
 	prof := eng.Cfg.TopLevelProfile()
-	_, gate, class, err := eng.vmafGate(context.Background(), out, src, prof, film, downscale.Scale{})
+	_, gate, class, err := eng.vmafGate(context.Background(), out, src, prof, film, crop.Rect{}, downscale.Scale{})
 	refused := "accepted"
 	if err != nil {
 		refused = "refused"
