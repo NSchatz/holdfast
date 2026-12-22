@@ -31,6 +31,11 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Query parameters. A repeated key is a list. Never a credential. */
   query?: [string, string][];
+  /**
+   * Let the browser keep the answer and ask the server whether it still holds. Only for a
+   * document that carries no library datum, and ignored on a request that carries a token.
+   */
+  revalidate?: boolean;
 }
 
 /**
@@ -100,7 +105,8 @@ async function send(
   const init: RequestInit = {
     headers,
     signal: options.signal,
-    cache: "no-store",
+    // "no-cache" always asks the server; a 304 reaches this code as the 200 it stands for.
+    cache: options.revalidate === true && token === "" ? "no-cache" : "no-store",
     redirect: "error",
     mode: "same-origin",
     credentials: "omit",
@@ -175,7 +181,7 @@ export interface SurfaceDocument {
 export async function loadSurface(
   options: { fetch?: Fetch; signal?: AbortSignal } = {},
 ): Promise<ApiResult<SurfaceDocument>> {
-  const result = await getJSON<unknown>(SCHEMA_PATH, options);
+  const result = await getJSON<unknown>(SCHEMA_PATH, { ...options, revalidate: true });
   if (result.kind !== "ok") {
     return result;
   }

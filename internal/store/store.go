@@ -1002,9 +1002,9 @@ type Store interface {
 	// whether a row exists at all (exists=false + status="" means never seen).
 	Get(ctx context.Context, path, fingerprint string) (status Status, failCount int, exists bool, err error)
 
-	// List returns job rows for reporting, newest-updated first. A non-empty statuses
-	// filters to that set; limit > 0 caps the result. It is a pure read, so no amount of
-	// API traffic can alter file handling.
+	// List returns job rows for reporting, in ListPage's order: newest-updated first, then
+	// path, then fingerprint. A non-empty statuses filters to that set; limit > 0 caps the
+	// result. It is a pure read, so no amount of API traffic can alter file handling.
 	List(ctx context.Context, statuses []Status, limit int) ([]Job, error)
 
 	// ListPage is one PAGE of the rows in a status set, in a TOTAL order: newest transition

@@ -1236,6 +1236,20 @@ func TestMigrations_ShippedTextIsNeverEdited(t *testing.T) {
 		{"scored video stream", "7008f2ffddfebe1e635bb7be29271994ac7ba8299432aa6c6022ce346a1ab2f2"},
 		{"deciding library profile", "e00b0e0b2b03c8a227374129473c3eab001985ac7058901aed5769e9df29a3ea"},
 		{"record version stamp", "e45ec375c0800d37ea3ce46599d13304f4307ddca2f0e43200dcb3aa72814a0e"},
+		{"transcode profile column", "121561cd1bf3382067daf8c61a09d9214427eaafc2e1ea304e6f4dc6c118e3ec"},
+		{"withheld paths", "9a38349efe5506dcf75de35384566422fdad8128e4aa7c3ede631fbb6b9b3a17"},
+		{"dry-run target path", "20e84a955047550c9413daf9646c6ae165c8fd25889ec94f145d4ac02901241f"},
+		{"stream selection record", "90049d9dafe211b486bf3aeae50bbe2e71cd63ec949c4cae57980ef1a018434b"},
+		{"source and output resolution", "bc5e4438089a0ae2ee201186772d1db8a8850b43f94a129f68b8d85151d452e2"},
+		{"applied deinterlace", "54b45e37c46cc20611e6ac03f9113302acdf42b75b620f8555cd35b07d204beb"},
+		{"applied downscale", "06af054d2813fe8cd89553bd212e0d9967cf6f02e0571f985a14c2cf4a7fea8b"},
+		{"subtitle sidecars", "3b2d9e586ba3ac7fd818d413b832e9c69c52508c7a98b07918156d90c79a7f5d"},
+		{"audio tracks", "e8e5ca17ae6be4e6c49860fc12e9884ada338c3350b82e597fe7da6c179ddf67"},
+		{"crop", "b72c0a466e0fd69680881f252b3d0d7ac9780131f591d0b59182a235b6678643"},
+		{"health sweep", "50746c916eec2c828c6259a4ae61fbb68321a3c28f62fc488bf77a09df6cdfb8"},
+		{"node leases", "086cefc6b3e841922fa381d2275b06714b4ed0a4c9c31943973c218036e547fc"},
+		{"playback evidence", "5c0b869c4f1b48943cf792023358912ff4b4df8e2083035633f9bbb43eb17a43"},
+		{"paged ledger read index", "b3c0a37b085b209308cfd7a0046b857965f251eaed69f5ec9f954d5d9e920587"},
 	}
 	if len(migrations) < len(shipped) {
 		t.Fatalf("migrations has %d entries, fewer than the %d that have shipped - an entry was "+
@@ -1281,7 +1295,9 @@ func atShippedVersion(t *testing.T, path string, version int) {
 		seedV0(t, path)
 		return
 	}
-	db, err := sql.Open("sqlite", "file:"+path)
+	// synchronous(OFF) is this connection's alone and leaves the same file: a fixture nobody
+	// pulls the plug on need not wait for the disk on every one of its steps.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=synchronous(OFF)")
 	if err != nil {
 		t.Fatalf("open a v%d db: %v", version, err)
 	}
@@ -1306,11 +1322,11 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 	// A fixture below this build's version must be recognisably an OLDER database rather
 	// than this one wearing an older number, and what says so is the shape the NEWEST step
-	// adds. That shape is a whole TABLE again (playback evidence's), so the question is
-	// asked of sqlite_master.
-	if version < len(migrations) && hasTable(t, db, newestStepTable) {
-		t.Fatalf("a v%d fixture already carries the %s table, which the newest step creates - it is not an older database",
-			version, newestStepTable)
+	// adds. That shape is an INDEX (the paged read's), so the question is asked of
+	// sqlite_master.
+	if version < len(migrations) && hasIndex(t, db, newestStepIndex) {
+		t.Fatalf("a v%d fixture already carries the %s index, which the newest step creates - it is not an older database",
+			version, newestStepIndex)
 	}
 	// The stamp column arrives AT stampedFromVersion and every version from there on
 	// legitimately has it, so this sanity check is against THAT step and not against the end
@@ -1321,11 +1337,11 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 }
 
-// newestStepTable is a table the LAST migration creates. It tracks the END of the
+// newestStepIndex is the index the LAST migration creates. It tracks the END of the
 // migrations slice: a step appended after this one moves it, along with the wind-back
-// fixtures. Where that step adds a column instead, this becomes a column name and the two
-// readers ask pragma_table_info rather than sqlite_master.
-const newestStepTable = "playback_sessions"
+// fixtures. Where that step adds a table or a column instead, this names that and the two
+// readers ask hasTable or hasColumn.
+const newestStepIndex = "idx_jobs_page"
 
 // stampedFromVersion is the step that added the per-record version stamp. It is looked up
 // in the history rather than written out, so appending a step cannot move it by accident.
@@ -1506,8 +1522,8 @@ func TestMigrate_AStepMatchingItsDeclarationCommitsAndAdvancesTheStampedVersion(
 			step.Version, step.Name, schemaVersion(), last.name)
 	}
 	// Committed, not merely attempted: the shape the step adds is there afterwards.
-	if !hasTable(t, s.db, newestStepTable) {
-		t.Errorf("the step was reported applied and the %s table is not there", newestStepTable)
+	if !hasIndex(t, s.db, newestStepIndex) {
+		t.Errorf("the step was reported applied and the %s index is not there", newestStepIndex)
 	}
 }
 
@@ -1592,89 +1608,97 @@ func TestMigrate_AnUndeclaredRowCountChangeRollsTheStepBackAndRefusesTheOpen(t *
 // flat zero declared there would make this guard refuse a legitimate first open, which for
 // a daemon is total. Only a fresh open exercises it.
 func TestMigrate_EveryShippedVersionMigratesCleanWithEveryRecordIntact(t *testing.T) {
-	for version := 0; version < schemaVersion(); version++ {
-		t.Run(fmt.Sprintf("from v%d", version), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "jobs.db")
-			atShippedVersion(t, path, version)
+	// Grouped, so this test's own reported time (what the PR shards are dealt by) includes
+	// its parallel cases: a parent's time leaves out the parallel children it waits for.
+	t.Run("open", func(t *testing.T) {
+		for version := 0; version < schemaVersion(); version++ {
+			t.Run(fmt.Sprintf("from v%d", version), func(t *testing.T) {
+				// Each version is its own database file, and the test itself is not parallel, so no
+				// test that swaps the migrations slice runs beside these.
+				t.Parallel()
+				path := filepath.Join(t.TempDir(), "jobs.db")
+				atShippedVersion(t, path, version)
 
+				s, err := Open(path)
+				if err != nil {
+					t.Fatalf("opening a v%d database must migrate it, not fail: %v", version, err)
+				}
+				defer func() { _ = s.Close() }()
+
+				if got, want := userVersion(t, path), schemaVersion(); got != want {
+					t.Errorf("a migrated v%d database is at user_version %d, want %d", version, got, want)
+				}
+				if got, want := len(s.MigrationReport()), schemaVersion()-version; got != want {
+					t.Errorf("%d step(s) were outstanding from v%d and %d were reported", want, version, got)
+				}
+
+				ctx := context.Background()
+				rows, err := s.List(ctx, nil, 0)
+				if err != nil {
+					t.Fatalf("List after migration: %v", err)
+				}
+				if len(rows) != seededJobRows {
+					t.Fatalf("a migrated v%d database holds %d job record(s), want %d", version, len(rows), seededJobRows)
+				}
+				byPath := make(map[string]Job, len(rows))
+				for _, j := range rows {
+					byPath[j.Path] = j
+				}
+				if j := byPath["/lib/failed.mkv"]; j.Status != Failed || j.FailCount != 2 ||
+					j.Fingerprint != "30:300" || j.UpdatedAt != 1002 {
+					t.Errorf("a record written at v%d came back mangled: %+v", version, j)
+				}
+				if j := byPath["/lib/done.mkv"]; j.Status != Done || j.Fingerprint != "10:100" {
+					t.Errorf("a done record written at v%d came back mangled: %+v", version, j)
+				}
+				if version >= 5 {
+					r, ok, err := s.GetRetained(ctx, "/lib/kept.mkv")
+					if err != nil || !ok {
+						t.Fatalf("the retention written at v%d did not survive: ok=%v err=%v", version, ok, err)
+					}
+					if r.SourceBytes != 8888 || r.RetainedPath != "/lib/.holdfast-undo/kept" || r.RestoredAt != nil {
+						t.Errorf("the retention written at v%d came back mangled: %+v", version, r)
+					}
+				}
+				if version >= 7 {
+					parked, err := s.ParkedIncidents(ctx)
+					if err != nil {
+						t.Fatalf("ParkedIncidents: %v", err)
+					}
+					if len(parked) != 1 || parked[0].SourcePath != "/lib/parked.mkv" ||
+						parked[0].ReplacementPath != "/lib/parked.hevc.mkv" {
+						t.Errorf("the incident written at v%d came back as %+v", version, parked)
+					}
+				}
+			})
+		}
+
+		t.Run("from a fresh database", func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "jobs.db")
 			s, err := Open(path)
 			if err != nil {
-				t.Fatalf("opening a v%d database must migrate it, not fail: %v", version, err)
+				t.Fatalf("a fresh database must open: %v", err)
 			}
 			defer func() { _ = s.Close() }()
 
 			if got, want := userVersion(t, path), schemaVersion(); got != want {
-				t.Errorf("a migrated v%d database is at user_version %d, want %d", version, got, want)
+				t.Errorf("a fresh database is at user_version %d, want %d", got, want)
 			}
-			if got, want := len(s.MigrationReport()), schemaVersion()-version; got != want {
-				t.Errorf("%d step(s) were outstanding from v%d and %d were reported", want, version, got)
+			report := s.MigrationReport()
+			if len(report) != schemaVersion() {
+				t.Fatalf("a fresh database applied %d step(s) and reported %d", schemaVersion(), len(report))
 			}
-
-			ctx := context.Background()
-			rows, err := s.List(ctx, nil, 0)
-			if err != nil {
-				t.Fatalf("List after migration: %v", err)
+			// The one shipped step that moves a count, on the one database where it moves it.
+			totals, ok := countedIn(report[5], "ledger_totals")
+			if !ok || totals.Before != 0 || totals.After != 1 {
+				t.Errorf("the totals step recorded %+v (present=%v) on a fresh database, want 0 rows then 1",
+					totals, ok)
 			}
-			if len(rows) != seededJobRows {
-				t.Fatalf("a migrated v%d database holds %d job record(s), want %d", version, len(rows), seededJobRows)
-			}
-			byPath := make(map[string]Job, len(rows))
-			for _, j := range rows {
-				byPath[j.Path] = j
-			}
-			if j := byPath["/lib/failed.mkv"]; j.Status != Failed || j.FailCount != 2 ||
-				j.Fingerprint != "30:300" || j.UpdatedAt != 1002 {
-				t.Errorf("a record written at v%d came back mangled: %+v", version, j)
-			}
-			if j := byPath["/lib/done.mkv"]; j.Status != Done || j.Fingerprint != "10:100" {
-				t.Errorf("a done record written at v%d came back mangled: %+v", version, j)
-			}
-			if version >= 5 {
-				r, ok, err := s.GetRetained(ctx, "/lib/kept.mkv")
-				if err != nil || !ok {
-					t.Fatalf("the retention written at v%d did not survive: ok=%v err=%v", version, ok, err)
-				}
-				if r.SourceBytes != 8888 || r.RetainedPath != "/lib/.holdfast-undo/kept" || r.RestoredAt != nil {
-					t.Errorf("the retention written at v%d came back mangled: %+v", version, r)
-				}
-			}
-			if version >= 7 {
-				parked, err := s.ParkedIncidents(ctx)
-				if err != nil {
-					t.Fatalf("ParkedIncidents: %v", err)
-				}
-				if len(parked) != 1 || parked[0].SourcePath != "/lib/parked.mkv" ||
-					parked[0].ReplacementPath != "/lib/parked.hevc.mkv" {
-					t.Errorf("the incident written at v%d came back as %+v", version, parked)
-				}
+			if got := rowCountOf(t, path, "ledger_totals"); got != 1 {
+				t.Errorf("a fresh database holds %d totals row(s), want the one singleton", got)
 			}
 		})
-	}
-
-	t.Run("from a fresh database", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "jobs.db")
-		s, err := Open(path)
-		if err != nil {
-			t.Fatalf("a fresh database must open: %v", err)
-		}
-		defer func() { _ = s.Close() }()
-
-		if got, want := userVersion(t, path), schemaVersion(); got != want {
-			t.Errorf("a fresh database is at user_version %d, want %d", got, want)
-		}
-		report := s.MigrationReport()
-		if len(report) != schemaVersion() {
-			t.Fatalf("a fresh database applied %d step(s) and reported %d", schemaVersion(), len(report))
-		}
-		// The one shipped step that moves a count, on the one database where it moves it.
-		totals, ok := countedIn(report[5], "ledger_totals")
-		if !ok || totals.Before != 0 || totals.After != 1 {
-			t.Errorf("the totals step recorded %+v (present=%v) on a fresh database, want 0 rows then 1",
-				totals, ok)
-		}
-		if got := rowCountOf(t, path, "ledger_totals"); got != 1 {
-			t.Errorf("a fresh database holds %d totals row(s), want the one singleton", got)
-		}
 	})
 }
 

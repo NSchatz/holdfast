@@ -142,7 +142,12 @@ func validateSlices(c Config, path string) error {
 		if len(s.Tests) == 0 {
 			return fmt.Errorf("%s: names no tests - every mutant would be judged by a test run that runs nothing, and LIVE", where)
 		}
+		named := map[string]bool{}
 		for _, t := range s.Tests {
+			if named[t] {
+				return fmt.Errorf("%s: names %s twice, so it would claim one more test than it runs", where, t)
+			}
+			named[t] = true
 			if !sliceTestRe.MatchString(t) {
 				return fmt.Errorf("%s: %q is not a top-level Test or Fuzz function name", where, t)
 			}

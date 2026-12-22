@@ -352,7 +352,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		next := mintCursor(store.PositionOf(jobs[len(jobs)-1]), query.filter)
 		out.NextCursor = &next
 	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeRead(w, r, "history", out)
 }
 
 // historyTotal is the total the page was capped against.
