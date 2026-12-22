@@ -213,3 +213,4 @@ holdfast-slices:
       - TestNoRoom_TheMarginRefusesWhatWouldOtherwiseFit
       - TestSourceRoom_TheHostsFiguresAreARefusal
       - TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused
+# ci timing: a comment, nothing else.
