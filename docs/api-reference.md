@@ -1225,6 +1225,10 @@ publishes for a row** - the export calls that same projection, so the two cannot
 operator-run read of your own store: no listener, no port, no network surface, and it never writes to the
 store it reads.
 
+The file `--out` creates is mode `0600`, like [a new ledger](docker.md#ledger-permissions), because its rows
+name the files in your library. To let another account read it, `chmod` it afterwards, or redirect stdout to a
+file of your own making.
+
 **"Never writes" is enforced, not promised.** The ledger is opened `mode=ro`, so SQLite itself refuses
 every write, and - unlike starting the daemon - the export **does not migrate**. That matters most in the
 one situation you would reach for it: around an upgrade. A read that quietly bumped the schema would leave
