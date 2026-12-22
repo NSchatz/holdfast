@@ -123,8 +123,9 @@ library has been listed, and `path` remains the only value that does.
 
 `savings_per_hour` reads no attribute for ordering and instead PROBES every candidate once -
 the snapshot probe every job takes, for its video bitrate, dimensions and duration - before
-the first worker is fed. So it reaches its first worker only after the library has been listed
-AND every candidate probed, which on a large library is minutes; it logs a progress record at
+the first worker is fed. A file the scan has already decided is left out before that probe
+([docs/design/queue-order.md](design/queue-order.md#decided-files)). So it reaches its first
+worker only after the library has been listed AND every candidate still to be decided probed, which on a large library is minutes; it logs a progress record at
 least once per 1,000 candidates and, before the first file is offered, how many keys were read
 and how many could not be. It holds the same `(key, path)` pair per candidate as the attribute
 orders. No figure for that probing time is stated here: none has been measured the way the

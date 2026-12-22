@@ -34,6 +34,10 @@ import (
 // THE KEY IS READ ONCE PER CANDIDATE, through the same seam every other pre-claim attribute
 // read goes through (Engine.stat), so what a pass costs is a number a case can COUNT rather
 // than a claim about a profile. `path` reads nothing at all.
+//
+// A KEY THAT WOULD COST A PROBE IS READ ONLY FOR A FILE THE PASS MAY STILL OFFER. The scan's
+// sink says which candidates are already decided (sink.decided, the feed's own hold-out), and
+// those are left out before the probe rather than probed, sorted and then not offered.
 
 // candidate is one file waiting to be offered under a keyed order: its ordering key, its
 // queue priority and its path, and the one bit that says whether the key could be read.
@@ -94,10 +98,13 @@ func (e *Engine) enumerateOrdered(pass *listings, to sink) map[string]bool {
 	halted := false
 	observed := e.enumerateStream(pass, sink{
 		offer: func(p string) bool {
-			c, ok := e.candidateFor(ctx, order, prioritised, p, int64(len(queue)), to, keys)
-			if !ok {
+			c, got := e.candidateFor(ctx, order, prioritised, p, int64(len(queue)), to, keys)
+			switch got {
+			case candidateHalted:
 				halted = true
 				return false
+			case candidateDecided:
+				return true
 			}
 			queue = append(queue, c)
 			return true
@@ -164,9 +171,28 @@ func (e *Engine) orderFacts(ctx context.Context, path string, withBitrate bool) 
 	return f
 }
 
-// candidateFor reads one candidate's ordering key and priority. ok is false only when the
-// sink asked to stop before a probe this candidate needed: no probe starts after a stop is
-// observed (S0164 AC-13).
+// candidacy is what candidateFor made of one path.
+type candidacy int
+
+const (
+	// candidateQueued: the candidate takes its place in the queue, its key read or not.
+	candidateQueued candidacy = iota
+	// candidateHalted: the sink asked to stop before a probe this candidate needed.
+	candidateHalted
+	// candidateDecided: the sink answered that this pass would not offer the file, so the
+	// probe its place in the queue would have cost was not taken and it is not queued.
+	candidateDecided
+)
+
+// candidateFor reads one candidate's ordering key and priority. It answers candidateHalted
+// only when the sink asked to stop before a probe this candidate needed: no probe starts
+// after a stop is observed (S0164 AC-13).
+//
+// THE HOLD-OUT IS ASKED BEFORE THE PROBE, and only where there is a probe to save: an order
+// that reads no more than one attribute is left exactly as it was, and its files meet the
+// hold-out where they are offered. A sink with no hold-out (the read-only plan pass) reads
+// every key. The answer is asked for again when a file that WAS queued is offered, because a
+// queue is worked through for hours and its rows move meanwhile.
 //
 // Each candidate costs AT MOST ONE read of each kind: one stat under `largest`, `smallest`,
 // `newest` and `oldest` (and none under `path`), and at most one probe - its source facts
@@ -180,7 +206,7 @@ func (e *Engine) orderFacts(ctx context.Context, path string, withBitrate bool) 
 // still offered (AC-10). The fail-safe direction on a question about SEQUENCE is to answer it
 // late rather than to answer it wrongly.
 func (e *Engine) candidateFor(ctx context.Context, order string, prioritised bool, path string,
-	seq int64, to sink, keys *keyReading) (candidate, bool) {
+	seq int64, to sink, keys *keyReading) (candidate, candidacy) {
 	c := candidate{path: path}
 	root, _ := e.rootFor(path)
 	needHeight := prioritised && root.PriorityNeedsSourceHeight()
@@ -189,7 +215,10 @@ func (e *Engine) candidateFor(ctx context.Context, order string, prioritised boo
 	var facts sourceFacts
 	if savings || needHeight {
 		if to.halted() {
-			return candidate{}, false
+			return candidate{}, candidateHalted
+		}
+		if to.decided != nil && to.decided(path) {
+			return candidate{}, candidateDecided
 		}
 		facts = e.orderFacts(ctx, path, savings)
 		if to.probed != nil {
@@ -205,14 +234,14 @@ func (e *Engine) candidateFor(ctx context.Context, order string, prioritised boo
 		keys.read(err == nil)
 		if err != nil {
 			e.reportUnreadableOrderingKey(order, path, opSavings, err)
-			return candidate{path: path, unread: true}, true
+			return candidate{path: path, unread: true}, candidateQueued
 		}
 		c.key = key
 	default:
 		fi, err := e.stat(path)
 		if err != nil {
 			e.reportUnreadableOrderingKey(order, path, opStat, err)
-			return candidate{path: path, unread: true}, true
+			return candidate{path: path, unread: true}, candidateQueued
 		}
 		at := probe.AttributesOf(fi)
 		switch order {
@@ -228,13 +257,13 @@ func (e *Engine) candidateFor(ctx context.Context, order string, prioritised boo
 		if needHeight {
 			if !facts.video || !facts.dims {
 				e.reportUnreadableOrderingKey(order, path, opPriorityHeight, errNoHeight)
-				return candidate{path: path, unread: true}, true
+				return candidate{path: path, unread: true}, candidateQueued
 			}
 			height = facts.source.Height
 		}
 		c.priority = int32(e.Cfg.PriorityOf(root, path, height))
 	}
-	return c, true
+	return c, candidateQueued
 }
 
 // The operations an unreadable-key record names (observability O4): what was tried.
@@ -276,7 +305,7 @@ func (e *Engine) savingsKey(root config.Root, path string, f sourceFacts) (int64
 }
 
 // keyReading is the progress of one pass's `savings_per_hour` key reading: it probes every
-// candidate before the first is offered, which on a large library is minutes, so it says so
+// candidate not already decided before the first is offered, which on a large library is minutes, so it says so
 // at least once per keyProgressEvery candidates and once on finishing (S0164 AC-14). Under
 // every other order it records nothing.
 type keyReading struct {

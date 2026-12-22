@@ -42,9 +42,16 @@ So the steady state trades a claim transaction for an indexed read, and a first 
 unprocessed library pays one indexed read per file for the privilege. Neither is nested and
 neither grows with the size of the library or of the ledger.
 
-A queue order other than the default `path` adds **one further attribute read per
-candidate**, taken by the enumeration to read that candidate's ordering key. It is the only
+A queue order of `largest`, `smallest`, `newest` or `oldest` adds **one further attribute read
+per candidate**, taken by the enumeration to read that candidate's ordering key. It is the only
 thing that ordering costs per file; see docs/enumeration.md for what it holds.
+
+`savings_per_hour`, and a rule `priority` banded by source height under any order, need **one
+probe** per candidate instead, which is an `ffprobe` process and costs far more than everything
+else on this page. The feed's question is asked before that probe, so a file whose row still
+holds costs no probe; a file still to be decided pays its probe and asks the question a second
+time when its turn comes. See
+[docs/design/queue-order.md](design/queue-order.md#decided-files).
 
 Nothing here nests and no per-file work grows with the size of the library or of the
 ledger. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo

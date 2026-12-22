@@ -899,7 +899,7 @@ listed; with one, the queue is held until the listing is finished.
 A `priority` at the top level (or `HOLDFAST_PRIORITY`) refuses to start, saying where it goes;
 so does a value out of range, a fraction, a word, or the key with no value, naming the key and
 where it was written. A rule's priority under a banded `when` needs the source height, read
-once per file per scan before the first file is offered; a file whose height cannot be read is
+once per scan, before the first file is offered, for each file not already decided; a file whose height cannot be read is
 offered last, with a warning, never dropped. `holdfast validate` prints a root's priority in
 its block, a rule's on its rule line and an encode profile's beside the queue order. The
 design is [docs/design/queue-order.md](design/queue-order.md#priority).

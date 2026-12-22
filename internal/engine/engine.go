@@ -1659,6 +1659,9 @@ func (e *Engine) scanOnce(ctx context.Context, pass *listings, bud *budget) (map
 	observed := e.enumerateOrdered(pass, sink{
 		ctx:  ctx,
 		temp: sawTemp,
+		// The same hold-out offer asks below, handed to the ordering so that it asks before
+		// it PROBES a file for its place in the queue: a decided file is not worth one.
+		decided: func(f string) bool { return holdOut.declines(ctx, f) },
 		offer: func(f string) bool {
 			if stop() {
 				return false
@@ -1727,6 +1730,13 @@ type sink struct {
 	// them. The read-only plan pass sets them (S0180); no scan does.
 	excluded func(path string)
 	held     func(path string)
+
+	// decided, when non-nil, reports that this pass would not offer path if it were handed
+	// over now. The queue ordering asks it before it probes a file for its place in the
+	// queue, and leaves out one it answers true for: the file is not offered, and its
+	// directory is observed exactly as it would have been. It must answer true only where
+	// offer would decline the file too. Only the scan sets it.
+	decided func(path string) bool
 
 	// ctx is the pass's context, which a probe the queue ordering takes runs under. nil is
 	// context.Background(): an enumeration a case drives directly.
