@@ -1083,6 +1083,9 @@ func TestTwoNames_AStartWhileANameIsAwayForgetsNothing(t *testing.T) {
 			for _, line := range jsonRecords(t, r.logs.String()) {
 				if line["level"] == "WARN" && line["name"] == name {
 					warned++
+					if next, _ := line["next"].(string); !strings.Contains(next, "stop withholding that path") {
+						t.Errorf("the warning does not name that way out: %q", next)
+					}
 					if msg, _ := line["msg"].(string); strings.Contains(msg, "every other film with this file name") != (kind == "withheld") {
 						t.Errorf("the warning says %q", msg)
 					}

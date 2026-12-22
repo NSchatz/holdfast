@@ -307,12 +307,20 @@ Five consequences worth knowing:
   the walk met**. A name stops counting once it leads to another file, or is gone from storage that is
   present, such as a removed link. While its storage is away or cannot be read it still counts: a file
   the ledger holds by that name is left for the next scan, and the log names it. If the name is gone
-  for good and the log still says so, remove the empty folder it was mounted at and restart holdfast.
+  for good and the log still says so, remove the empty folder it was mounted at and restart holdfast,
+  or stop withholding that path: that is the way out where the withheld file itself was deleted and
+  there is no empty folder to remove.
   That holds after a restart too, when the walk could not meet the name: a withheld, restored or
-  parked path with the file name of the film at hand is asked about in the same way. A withholding
+  parked path with the file name of the film at hand is asked about in the same way. **The exception**
+  is a start while the drive is away and its mountpoint is gone with it, as with an automounter that
+  removes it, or holds a stray file. The name then looks deleted, and the film is encoded. A fixed
+  mountpoint that stays empty while the drive is away is the safe setup. A pass reads these paths
+  once, so one that is withheld during a pass, by a name this start did not meet, counts from the
+  next pass. A withholding
   records a path only, so while its storage is away **every film with that file name waits**. A folder
   that is left empty counts as storage that is away, until it is removed or holds something. A path
-  under no configured root, or in an excluded folder, holds nothing. The same file name in another case, on storage
+  under no configured root, or in an excluded folder, holds the film only while it can be reached and
+  leads to it. The same file name in another case, on storage
   that ignores case, does not count. Past about 32 names of one folder some are not followed, which is
   a warning in the log.
 - Each file costs one look at its directory before its job starts, and one before its

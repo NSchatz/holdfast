@@ -68,7 +68,8 @@ time when its turn comes. See
 Nothing here nests and no per-file work grows with the size of the library or of the
 ledger. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo
 window's expiry sweep, the temp sweep, and one read of the ledger for the paths it holds a file by
-(withheld, restored, parked), once per pass whatever the library holds.
+(withheld, restored, parked), once per pass whatever the library holds. A file submitted outside a
+pass takes that ledger read for itself.
 
 The store work is SERIALIZED. The ledger is opened with a single write connection
 (`SetMaxOpenConns(1)`), deliberately, because the claim's mutual exclusion is the only

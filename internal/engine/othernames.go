@@ -120,7 +120,7 @@ func (e *Engine) leaveForName(f, name, held string) {
 	say("skip (the ledger holds a file by a name that may be another name of this one, and that name cannot be looked at now: "+
 		"left for the next scan"+others+")", "file", f, "name", name, "held", held,
 		"next", "put the storage of that name back, or let holdfast read it; if it is gone for good, remove the empty folder it was "+
-			"mounted at and restart holdfast")
+			"mounted at and restart holdfast, or stop withholding that path if it is withheld")
 }
 
 // withheldAs returns the first of names an operator withheld, "" where they withheld none.
