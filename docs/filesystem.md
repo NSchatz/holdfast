@@ -197,6 +197,44 @@ than refused, because "the encode is running over NFS" is the answer to a throug
 complaint you would otherwise chase for a week. [The scratch directory](scratch.md)
 carries the rest of it.
 
+<a id="after-the-start"></a>
+
+## After the start
+
+Storage can be mounted after holdfast has started, and a file on it can still be named: by
+`POST /api/scan`, by a Sonarr or Radarr webhook, by a lease taken back after a restart, or by
+a scan of a directory that has since become a mount point. So the storage is **checked again
+for every file**, on every one of those routes, when its job is about to start and once more
+just before the original is retained and replaced. An encode can run for hours in between.
+
+- **A directory the start covered** must still be the one it listed: the same directory, on
+  the same device. If other storage is mounted over it, or a mount that was there has gone,
+  its files are left alone until the storage is back or holdfast restarts. That holds even
+  where the new storage is local, or a declaration covers it.
+- **A directory made since the start** meets the startup checks above, one folder at a time
+  from the nearest directory the start covered. A plain new folder is processed, and so is
+  one deleted and made again on the same storage. A mount that is not local needs its
+  `allow_non_local` entry. A bind mount or link to a folder the start already covered is
+  declined, and so is a folder `exclude_paths` reaches.
+- **Between the two checks** the directory must not have changed at all.
+
+A refused file is left byte for byte as it was. The log says at `warn` which path was refused,
+what was found there and, where one would help, the exact `declaration` to add to
+`allow_non_local`. Later files refused at the same path for the same reason are logged at
+`info`. A declaration is read at the next start.
+
+A file refused before its job starts gets no ledger row. One refused after its encode is
+recorded as skipped, `storage-not-accepted`, its encode is discarded, and it counts no
+failure. Neither holds the file out: it is checked afresh whenever it is offered again.
+
+Three limits:
+
+- A mount that lands between the last check and the rename is not seen. A few file operations
+  separate the two.
+- A network filesystem may get a new device number when it is mounted again. holdfast then
+  sees different storage, and leaves the files there alone until it restarts.
+- Two mounts made after the start that show the same new folder are not recognised as one.
+
 ## What the startup check costs
 
 The check is not free and it is not lazy, so here is the bill.
@@ -232,7 +270,7 @@ appeared in between is enumerated by the next scan, not that one: every later
 scan in a `serve` process lists for itself, so the wait is until the next scan
 rather than until the next restart.
 
-Three consequences worth knowing:
+Four consequences worth knowing:
 
 - On a cold cache over a slow network mount, startup can take a while. That is
   the traversal, not the encoder.
@@ -241,5 +279,7 @@ Three consequences worth knowing:
   again, and a bind loop or a symlink cycle terminates instead of running for
   ever. The same bound applies to the scan that follows: a source is enumerated
   only from a directory that this run's startup walk traversed successfully.
+- Each file costs one look at its directory before its job starts, and one before its
+  swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the
   walk pays nothing beneath it - and neither does any scan after it.

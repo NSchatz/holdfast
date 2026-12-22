@@ -1861,7 +1861,7 @@ func TestNodes_ARestartTakesTwoLiveLeasesBackAtOnce(t *testing.T) {
 	noTempBeside(t, r.root)
 }
 
-// TestNodes_ARecoveredLeaseWhoseJobDoesNotComeBackIsAbandonedBeforeReady: the three ways a
+// TestNodes_ARecoveredLeaseWhoseJobDoesNotComeBackIsAbandonedBeforeReady: the ways a
 // recovered lease's job never takes it back. Each lease is ended - not left to run out -
 // before the hub may grant again, and the node's next heartbeat is 410.
 func TestNodes_ARecoveredLeaseWhoseJobDoesNotComeBackIsAbandonedBeforeReady(t *testing.T) {
@@ -1879,6 +1879,11 @@ func TestNodes_ARecoveredLeaseWhoseJobDoesNotComeBackIsAbandonedBeforeReady(t *t
 			if err := os.Remove(src); err != nil {
 				t.Fatal(err)
 			}
+		}, true},
+		"its storage was mounted after the start": {func(t *testing.T, r *nodeRig, _ string) {
+			p := newMountable()
+			startOver(t, r.eng, r.root, p)
+			p.mount(r.root, "nfs4")
 		}, true},
 		"the plan is no longer leasable": {func(_ *testing.T, r *nodeRig, _ string) {
 			// An adoption has no ticket to ask about encoders, so the plan itself is changed:

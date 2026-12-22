@@ -307,26 +307,16 @@ type Check struct {
 	ScratchMinFreeGB int
 	// Platform is the substitutable view of the host.
 	Platform Platform
+	// Fresh returns a view of the host with nothing cached in it, for the questions asked
+	// after the start (Storage.Admit). Without one Admit refuses every path.
+	Fresh func() Platform
 }
 
 // Run takes the whole check and returns everything it established, including the
 // single start-or-refuse decision. It creates nothing, removes nothing, renames
 // nothing, and opens no media file.
 func Run(c Check) Result {
-	r := &checkRun{
-		c: c,
-		// Coverage starts non-nil and stays non-nil: see Result.Coverage. A
-		// walk that traverses nothing must hand back an EMPTY bound, never the
-		// absent bound that means "walk everything".
-		res:         Result{LocalSet: LocalTypes(), Coverage: []string{}, Entries: map[string][]Entry{}},
-		byResolved:  map[string]int{},
-		byPath:      map[string]int{},
-		entered:     map[Region]regionEntry{},
-		covered:     map[string]Info{},
-		regionMedia: map[Region]bool{},
-		regionKids:  map[Region][]Region{},
-		declined:    map[string]bool{},
-	}
+	r := newCheckRun(c)
 	r.run()
 	return r.res
 }
@@ -347,9 +337,20 @@ func Run(c Check) Result {
 // is against the CONFIGURED roots in resolved form - which is a resolve per root, not
 // a traversal of one.
 func RunScratchOnly(c Check) Result {
+	r := newCheckRun(c)
+	r.checkScratch()
+	r.decide()
+	return r.res
+}
+
+// newCheckRun is one check that has established nothing yet.
+func newCheckRun(c Check) *checkRun {
 	r := &checkRun{
-		c:           c,
-		res:         Result{LocalSet: LocalTypes(), Coverage: []string{}},
+		c: c,
+		// Coverage starts non-nil and stays non-nil: see Result.Coverage. A
+		// walk that traverses nothing must hand back an EMPTY bound, never the
+		// absent bound that means "walk everything".
+		res:         Result{LocalSet: LocalTypes(), Coverage: []string{}, Entries: map[string][]Entry{}},
 		byResolved:  map[string]int{},
 		byPath:      map[string]int{},
 		entered:     map[Region]regionEntry{},
@@ -361,9 +362,7 @@ func RunScratchOnly(c Check) Result {
 	for _, root := range c.Roots {
 		r.roots = append(r.roots, cleanPath(root))
 	}
-	r.checkScratch()
-	r.decide()
-	return r.res
+	return r
 }
 
 type checkRun struct {
@@ -389,10 +388,6 @@ type checkRun struct {
 }
 
 func (r *checkRun) run() {
-	for _, root := range r.c.Roots {
-		r.roots = append(r.roots, cleanPath(root))
-	}
-
 	// (1) The declarations, first and lexically. The check is syntactic: it is
 	// decided from the declared text and the configured root text alone, so it
 	// touches no storage, cannot fail, and does not depend on anything the walk
@@ -438,7 +433,7 @@ func (r *checkRun) run() {
 	// (7) The one decision.
 	r.decide()
 
-	r.res.Storage = r.storage()
+	r.res.Storage = r.storage(wellFormed)
 }
 
 // checkDeclarations applies the syntactic malformedness test and returns the

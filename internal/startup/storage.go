@@ -8,6 +8,12 @@ import "slices"
 type Storage struct {
 	covered  map[string]Info
 	accepted []Record
+	// entered is every region the walk met: covered, unlistable or pruned.
+	entered map[Region]regionEntry
+	// check is the configuration the start was decided over, and declarations its
+	// well-formed opt-ins. Admit asks the same questions of a later layout with both.
+	check        Check
+	declarations []string
 }
 
 // Directory returns what a covered directory was when the walk listed it, under the path the
@@ -21,10 +27,10 @@ func (s *Storage) Directory(dir string) (Info, bool) {
 // on storage classified local, or on storage a declaration covers.
 func (s *Storage) Accepted() []Record { return slices.Clone(s.accepted) }
 
-// storage snapshots what this check established. The covered map is handed over, not copied:
-// it is the last thing the check does, and nothing writes it afterwards.
-func (r *checkRun) storage() *Storage {
-	s := &Storage{covered: r.covered}
+// storage snapshots what this check established. The maps are handed over, not copied:
+// it is the last thing the check does, and nothing writes them afterwards.
+func (r *checkRun) storage(declarations []string) *Storage {
+	s := &Storage{covered: r.covered, entered: r.entered, check: r.c, declarations: declarations}
 	for _, rec := range r.res.Records {
 		if rec.Kind != KindScratchDir && !rec.Missing && !rec.Denied && (rec.Class.IsLocal() || rec.Covered) {
 			s.accepted = append(s.accepted, rec)

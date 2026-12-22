@@ -56,7 +56,8 @@ const TempSuffix = ".holdfast-part"
 
 // mutableGuardSkips are the skip reasons that are a CONDITION rather than a verdict about
 // the file: a seed that will finish, a retention area that will become writable, a
-// filesystem that will be cleared, a withholding an operator will lift. Each parks its file behind a skipped row, and each is
+// filesystem that will be cleared, storage that will be declared or put back, a withholding an
+// operator will lift. Each parks its file behind a skipped row, and each is
 // re-evaluated on every scan, so a row carrying one is cleared the moment its guard stops
 // firing and the file re-enters the pipeline on THAT scan.
 //
@@ -73,7 +74,7 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom}
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -272,6 +273,10 @@ type Engine struct {
 	// sweep, the health sweep and the watch read it from goroutines of their own, so each
 	// loads it ONCE per operation and reads that one value to its end.
 	coverage atomic.Pointer[coverage]
+
+	// storageRefusals is what reportStorageRefused has already warned about: the refused
+	// directory, and why.
+	storageRefusals sync.Map
 
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
@@ -1738,6 +1743,17 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// THE STORAGE, at the door (storagedoor.go): the start accepted the storage it found, and
+	// this file may be on storage mounted since. Every route to a swap comes through here, and
+	// not all of them come from the covered scan. A refused file is left as a held-back one is:
+	// no claim, no row, nothing written, so it is asked again whenever it is next offered.
+	storage := e.coverage.Load()
+	storageAtDoor, refused := storage.admit(f)
+	if refused != nil {
+		e.reportStorageRefused(f, "start this file", refused)
+		return nil
+	}
+
 	// THE PLAY HOLD, at the door: a file a media server is playing right now is not started.
 	// It is left exactly as a held-back file is - no claim, no row, nothing written - so it
 	// stays a candidate and the next scan offers it again.
@@ -2659,6 +2675,20 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		_ = os.Remove(tmp)
 		out.Reason = "fsync temp before swap: " + err.Error()
 		e.fail(ctx, f, key, GateSwap, out)
+		return nil
+	}
+
+	// THE STORAGE AGAIN, against the coverage the door read: the encode ran for hours, and
+	// everything below links and renames in the source's own directory. It must still be the
+	// directory the door admitted. It runs before the retention, so a refusal leaves no undo
+	// link behind, and so outside the re-fingerprint's window below.
+	//
+	// A refusal is a SKIP under a mutable guard, not a failure, for the reason no-room is one:
+	// it is a condition of the host, and a failure would count toward max_failures.
+	if refused := storage.stillAdmits(f, storageAtDoor); refused != nil {
+		e.reportStorageRefused(f, "swap the accepted encode over this file", refused)
+		_ = os.Remove(tmp)
+		e.finish(ctx, f, key, store.Skipped, e.because(SkipStorageNotAccepted, by, prof, ts, props))
 		return nil
 	}
 
