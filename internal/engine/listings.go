@@ -196,6 +196,15 @@ type coverage struct {
 	storage *startup.Storage
 }
 
+// identity is what the walk recorded of a directory, the zero value where it recorded nothing.
+func (c *coverage) identity(dir string) startup.Info {
+	if c == nil || c.storage == nil {
+		return startup.Info{}
+	}
+	info, _ := c.storage.Directory(dir)
+	return info
+}
+
 // publishCoverage replaces the coverage snapshot. The directories are copied, so nothing a
 // caller does to its slice afterwards reaches a reader.
 func (e *Engine) publishCoverage(dirs []string, storage *startup.Storage, entries map[string][]startup.Entry) {

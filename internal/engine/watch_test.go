@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -786,7 +787,7 @@ func TestWatch_BoundIsReportedAndExhaustionDegradesLoudly(t *testing.T) {
 		{
 			name: "the host's own watch limit",
 			arrange: func(_ *Watches, stub *stubBackend, dirs []string) {
-				stub.failOn[dirs[1]] = errors.New("no space left on device")
+				stub.failOn[dirs[1]] = syscall.ENOSPC
 			},
 			dependency: "the host's own watch limit",
 		},

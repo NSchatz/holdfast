@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,11 +154,64 @@ func TestWatch_TheBoundHoldsWhileItFollows(t *testing.T) {
 	if n := degraded(); n != 1 {
 		t.Errorf("a deleted folder was reported as a limit (%d warnings)", n)
 	}
-	stub.fail(three, errors.New("no space left on device"))
+	stub.fail(three, syscall.ENOSPC)
 	r.follows(t, "one refused", w, stub, root, tv, two, four)
 	if n := degraded(); n != 2 {
 		t.Errorf("%d warnings once the host refused a folder, want a second", n)
 	}
+	// Any other refusal is about that one folder: the next ones are watched all the same.
+	five := filepath.Join(tv, "5")
+	r.film(t, "tv/5/e.mkv")
+	stub.fail(three, syscall.EACCES)
+	r.follows(t, "one not readable", w, stub, root, tv, two, four, five)
+	r.follows(t, "still not readable", w, stub, root, tv, two, four, five)
+	if n := degraded(); n != 3 || !strings.Contains(r.logs.String(), "the platform's watch on a directory") {
+		t.Errorf("%d warnings once a folder could not be read, want a third with its own reason:\n%s", n, r.logs)
+	}
+}
+
+// What is held is seen to also past the folder that finds no room.
+func TestWatch_WhatIsHeldIsRenewedAtTheBound(t *testing.T) {
+	r, w, stub := followRig(t, 3)
+	root, tv := r.root, filepath.Join(r.root, "tv")
+	r.film(t, "tv/2/b.mkv")
+	r.follows(t, "at the bound", w, stub, root, tv, filepath.Join(tv, "2"))
+	r.film(t, "tv/1/a.mkv")
+	r.film(t, "tv/11/a.mkv")
+	stub.reset()
+	r.follows(t, "past the bound", w, stub, root, tv, filepath.Join(tv, "2"))
+	if ops := stub.done(); !slices.Contains(ops, "add "+filepath.Join(tv, "2")) {
+		t.Errorf("the watch did %v, want the folder it holds registered again", ops)
+	}
+}
+
+// The bound is one for every root, so a folder that moves from the last root to the first needs
+// the last one's removals before the first one's additions.
+func TestWatch_RoomIsMadeInEveryRootFirst(t *testing.T) {
+	r := newRewalkRig(t, func(c *config.Config) {
+		c.LibraryRoots = []string{filepath.Join(c.LibraryRoots[0], "tv"), filepath.Join(c.LibraryRoots[0], "xx")}
+		for _, dir := range c.LibraryRoots {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustWrite(t, filepath.Join(c.LibraryRoots[1], "old.mkv"))
+		watchedRoots(c, 0)
+	})
+	stub := newStubBackend()
+	w := r.eng.NewWatches()
+	w.mechanism = "inotify"
+	w.maxDescriptors = 3
+	w.newBackend = func() (watchBackend, error) { return stub, nil }
+	r.film(t, "xx/show/e1.mkv")
+	r.pass(t)
+	w.start(context.Background())
+	first, last := filepath.Join(r.root, "tv"), filepath.Join(r.root, "xx")
+	r.follows(t, "at the bound", w, stub, first, last, filepath.Join(last, "show"))
+	if err := os.Rename(filepath.Join(last, "show"), filepath.Join(first, "show")); err != nil {
+		t.Fatal(err)
+	}
+	r.follows(t, "moved to the first root", w, stub, first, last, filepath.Join(first, "show"))
 }
 
 // lockedBackend is an event source that holds its lock until its error is taken, as the
@@ -266,4 +320,135 @@ func TestWatch_AFilmInAFolderAPassFoundIsProcessed(t *testing.T) {
 		t.Fatal(err)
 	}
 	lands("tv/renamed/season", "e3.mkv", 4)
+}
+
+// platformRig is a started library with a started watch on the platform's own events. The stub
+// cannot stand in here: what is judged is which path the source reports a directory by.
+func platformRig(t *testing.T) (*rewalkRig, *Watches) {
+	t.Helper()
+	if thisMechanism() == "" {
+		t.Skip("this platform has no event source")
+	}
+	r := newRewalkRig(t, func(c *config.Config) { watchedRoots(c, 0) })
+	w := r.eng.NewWatches()
+	w.start(context.Background())
+	t.Cleanup(func() { _ = w.Close() })
+	return r, w
+}
+
+// reported writes a film and checks that the watch names it by the path it has now.
+func reported(t *testing.T, r *rewalkRig, w *Watches, when, name string) {
+	t.Helper()
+	film := r.film(t, name)
+	deadline := time.After(5 * time.Second)
+	var got []string
+	for {
+		select {
+		case ev := <-w.backend.Events():
+			if ev.Path == film {
+				return
+			}
+			got = append(got, ev.Path)
+		case <-deadline:
+			t.Fatalf("%s: a film at %s is not reported; the watch named %v", when, film, got)
+		}
+	}
+}
+
+func (r *rewalkRig) move(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(r.root, from), filepath.Join(r.root, to)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // the source takes a move in on its own time
+}
+
+// A folder that moves after the walk and before the watch follows it is refused under its old
+// path, and the source has to forget that path or it reports the folder by it for good.
+func TestWatch_AFolderMovedBeforeItIsFollowedIsReportedWhereItIs(t *testing.T) {
+	r, w := platformRig(t)
+	r.film(t, "tv/b/season/e1.mkv")
+	r.pass(t)
+	w.follow(context.Background())
+	reported(t, r, w, "before", "tv/b/season/e2.mkv")
+	r.film(t, "tv/other/e1.mkv") // the walk publishes either way, and this makes it news
+	r.pass(t)
+	r.move(t, "tv/b", "tv/a")
+	w.follow(context.Background())
+	r.pass(t)
+	w.follow(context.Background())
+	reported(t, r, w, "after", "tv/a/season/e3.mkv")
+}
+
+// Two folders that swap names, and one whose name a new folder takes, are other directories at
+// paths that are still covered.
+func TestWatch_APathThatIsAnotherFolderNowIsRegisteredAnew(t *testing.T) {
+	r, w := platformRig(t)
+	r.film(t, "tv/a/season/e1.mkv")
+	r.film(t, "tv/b/season/e1.mkv")
+	r.pass(t)
+	w.follow(context.Background())
+	r.move(t, "tv/a", "tv/x")
+	r.move(t, "tv/b", "tv/a")
+	r.move(t, "tv/x", "tv/b")
+	r.pass(t)
+	w.follow(context.Background())
+	reported(t, r, w, "swapped", "tv/a/season/e2.mkv")
+	reported(t, r, w, "swapped", "tv/b/season/e2.mkv")
+
+	r.move(t, "tv/b", "tv/0")
+	r.film(t, "tv/b/season/e1.mkv")
+	r.pass(t)
+	w.follow(context.Background())
+	reported(t, r, w, "made again", "tv/0/season/e3.mkv")
+	reported(t, r, w, "made again", "tv/b/season/e3.mkv")
+}
+
+// fsnotify hands an error over while it holds the lock that registering and closing need, so
+// neither may depend on anybody reading the errors: nobody does at the start and at the end.
+func TestWatch_AnErrorNobodyTakesHoldsNothingUp(t *testing.T) {
+	if thisMechanism() != "inotify" {
+		t.Skip("the errors are inotify's: it refuses to take back a watch whose directory is gone")
+	}
+	b, err := newFSNotifyBackend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	mkdir := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := errors.Join(os.Mkdir(dir, 0o755), b.Add(dir)); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	busy := mkdir("busy")
+	var dirs []string
+	for i := range 2 * watchErrorBuffer {
+		dirs = append(dirs, mkdir(fmt.Sprint(i)))
+	}
+	// With the queue full fsnotify stands still, and by the time it learns that these moved they
+	// are gone. Each is one error.
+	for i := range watchEventBuffer + 10 {
+		mustWrite(t, filepath.Join(busy, fmt.Sprint(i)))
+	}
+	waitFor(t, "the event queue to fill", func() bool { return len(b.Events()) == watchEventBuffer })
+	time.Sleep(50 * time.Millisecond) // for the two events that wait beside the queue
+	for _, dir := range dirs {
+		if err := errors.Join(os.Rename(dir, dir+"x"), os.Remove(dir+"x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() {
+		for range b.Events() {
+		}
+	}()
+	waitFor(t, "an error", func() bool { return len(b.Errors()) > 0 })
+	done := make(chan struct{})
+	go func() { defer close(done); _ = b.Add(root); _ = b.Close() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the event source did not take a folder and close")
+	}
 }

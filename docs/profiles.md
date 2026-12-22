@@ -997,7 +997,8 @@ The directories registered are exactly the ones the last scan read - a subtree t
 it [left out](filesystem.md#folders-made-after-the-start) is one the watch touches in no way at
 all. A directory created later is found by the next scan rather than by the watch, and is
 watched from about a second after that scan has walked the library. A file that lands in it
-between the two is found by the scan after. A directory a scan no longer reads is no longer
+between the two is found by the scan after, which with `scan_interval_sec: 0` is the next one
+asked for or the next start. A directory a scan no longer reads is no longer
 watched. When the bound is reached after the start, new directories go without a watch and the
 record above is made then.
 

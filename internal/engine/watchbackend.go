@@ -52,6 +52,7 @@ type watchBackend interface {
 type fsnotifyBackend struct {
 	w      *fsnotify.Watcher
 	events chan watchEvent
+	errs   chan error
 	done   chan struct{}
 }
 
@@ -61,6 +62,10 @@ type fsnotifyBackend struct {
 // source of truth.
 const watchEventBuffer = 1024
 
+// watchErrorBuffer is how many errors of the platform's may wait for the watch's own loop. Each
+// says that events may have been missed, so one more than this many says nothing new.
+const watchErrorBuffer = 16
+
 // newFSNotifyBackend obtains a watcher from the platform. The error it returns is the
 // whole of "this build has no filesystem-event backend here", and it is reported as the
 // dependency that failed rather than swallowed.
@@ -69,8 +74,10 @@ func newFSNotifyBackend() (watchBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &fsnotifyBackend{w: w, events: make(chan watchEvent, watchEventBuffer), done: make(chan struct{})}
+	b := &fsnotifyBackend{w: w, events: make(chan watchEvent, watchEventBuffer),
+		errs: make(chan error, watchErrorBuffer), done: make(chan struct{})}
 	go b.translate()
+	go b.relay()
 	return b, nil
 }
 
@@ -87,13 +94,26 @@ func (b *fsnotifyBackend) translate() {
 	}
 }
 
+// relay takes the platform's errors until it has closed. It never waits: fsnotify can hold its
+// lock until its error is taken, and Add, Remove and Close all need that lock, also while the
+// watch is starting or stopping and nothing reads Errors.
+func (b *fsnotifyBackend) relay() {
+	defer close(b.errs)
+	for err := range b.w.Errors {
+		select {
+		case b.errs <- err:
+		default:
+		}
+	}
+}
+
 func (b *fsnotifyBackend) Add(dir string) error { return b.w.Add(dir) }
 
 func (b *fsnotifyBackend) Remove(dir string) error { return b.w.Remove(dir) }
 
 func (b *fsnotifyBackend) Events() <-chan watchEvent { return b.events }
 
-func (b *fsnotifyBackend) Errors() <-chan error { return b.w.Errors }
+func (b *fsnotifyBackend) Errors() <-chan error { return b.errs }
 
 // Close releases every descriptor this backend holds. The translation goroutine is
 // released FIRST so it cannot be parked on a send nobody will receive.
