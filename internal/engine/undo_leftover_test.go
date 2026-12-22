@@ -126,7 +126,7 @@ func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newUndoRig(t, nil, "tv")
 			src, link := r.leftover(t, retainedPathFor)
-			sum := sha256f(t, src)
+			sum, key := sha256f(t, src), probe.Fingerprint(src)
 			if tc.recorded {
 				if err := r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src)); err != nil {
 					t.Fatal(err)
@@ -138,6 +138,9 @@ func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 				}
 				if tc.change != nil {
 					tc.change(r, t, src)
+				}
+				if probe.Fingerprint(src) != key {
+					return nil // the look at the source before the swap ends the job
 				}
 				return errors.New("given up")
 			}
