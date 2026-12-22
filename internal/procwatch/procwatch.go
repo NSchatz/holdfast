@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 )
 
@@ -71,6 +72,20 @@ func Contain(cmd *exec.Cmd) {
 	}
 }
 
+// limit is the Limit of Options that give none.
+var limit = DefaultLimit
+
+// LimitForTests replaces DefaultLimit in a test binary, so that a stuck ffmpeg fails its own test by
+// name instead of the package by its time limit. It panics in any other program. Call it in TestMain.
+func LimitForTests(d time.Duration) { limitForTests(d, testing.Testing()) }
+
+func limitForTests(d time.Duration, underTest bool) {
+	if !underTest {
+		panic("procwatch: LimitForTests is for tests only")
+	}
+	limit = d
+}
+
 // Watch is one process being watched.
 type Watch struct {
 	o      Options
@@ -85,7 +100,7 @@ type Watch struct {
 // Start watches p until Stop.
 func Start(p *os.Process, o Options) *Watch {
 	if o.Limit <= 0 {
-		o.Limit = DefaultLimit
+		o.Limit = limit
 	}
 	if o.Every <= 0 {
 		o.Every = defaultEvery

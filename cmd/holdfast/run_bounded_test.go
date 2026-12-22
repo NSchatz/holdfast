@@ -41,7 +41,7 @@ func boundedLayout(t *testing.T, extra string) (cfgPath, lib, state string) {
 	}
 	state = filepath.Join(dir, "state")
 	cfgPath = filepath.Join(dir, "config.yaml")
-	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\n" + extra
+	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\n" + oneFrameThread + extra
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -41,6 +42,8 @@ func TestMain(m *testing.M) {
 	if script := os.Getenv(s0157HelperEnv); script != "" {
 		os.Exit(s0157Helper(script))
 	}
+	// A stuck ffmpeg ends as a stalled encode that names itself, well inside the package's time limit.
+	procwatch.LimitForTests(time.Minute)
 	os.Exit(m.Run())
 }
 
