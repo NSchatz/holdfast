@@ -287,7 +287,7 @@ func TestServe_ShutdownJoinsTheLedgerSurvey(t *testing.T) {
 	defer tick.Stop()
 	hang := time.After(waitHTTPFloor)
 	stacks := make([]byte, 8<<20)
-	for !bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("main.(*ledgerSurvey).wait")) {
+	for !bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte(".(*ledgerSurvey).wait")) {
 		select {
 		case <-done:
 			close(release)
