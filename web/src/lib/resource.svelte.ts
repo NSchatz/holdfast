@@ -5,6 +5,7 @@
 import { untrack } from "svelte";
 
 import type { ApiResult } from "./api";
+import type { EarlyAnswer } from "./early";
 import { POLL_INTERVAL_MS, startPolling, type Poller, type VisibilitySource } from "./poll";
 
 export interface Resource<T> {
@@ -20,16 +21,18 @@ export interface Resource<T> {
   clear(): void;
 }
 
-export interface ResourceOptions {
+export interface ResourceOptions<T> {
   /** 0 reads once and then only on `refresh`. */
   intervalMs?: () => number | undefined;
   doc?: VisibilitySource;
   clock?: () => number;
+  /** A read already under way that stands in for this one, or undefined to load. */
+  early?: (signal: AbortSignal) => Promise<EarlyAnswer<T>> | undefined;
 }
 
 export function createResource<T>(
   load: (signal: AbortSignal) => Promise<ApiResult<T>>,
-  options: ResourceOptions = {},
+  options: ResourceOptions<T> = {},
 ): Resource<T> {
   let result = $state.raw<ApiResult<T> | undefined>(undefined);
   let readAt = $state<number | null>(null);
@@ -37,13 +40,14 @@ export function createResource<T>(
   const clock = options.clock ?? (() => Date.now());
 
   const read = async (signal: AbortSignal) => {
-    const answer = await load(signal);
+    const early = options.early?.(signal);
+    const { result: answer, at } = early === undefined ? { result: await load(signal), at: clock() } : await early;
     // An abandoned read's answer is about a request nobody is waiting for.
     if (signal.aborted) {
       return;
     }
     result = answer;
-    readAt = Math.floor(clock() / 1000);
+    readAt = Math.floor(at / 1000);
   };
 
   return {
