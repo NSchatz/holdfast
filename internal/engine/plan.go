@@ -19,7 +19,7 @@ import (
 // a run WOULD do, and a report that derived that from rules of its own would be a second
 // answer waiting to disagree with the first - the answer that decides whether a source is
 // destroyed. So this asks the same two things the scan asks, by calling them:
-// Engine.enumerate for which files a pass covers, and Engine.guardSource for what the
+// Engine.enumerateOrdered for which files a pass covers, and Engine.guardSource for what the
 // guards conclude about each. A library root, a video extension, a hold-back or a guard
 // added to the pipeline reaches this report with no second edit.
 //

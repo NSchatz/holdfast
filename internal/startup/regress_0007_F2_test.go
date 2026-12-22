@@ -49,7 +49,7 @@ func TestRegress0007F2_StartupsReportAndTheScanAgreeAboutEveryPath(t *testing.T)
 		t.Fatalf("a link onto a directory outside the roots was not reported as one this run does not descend into: %+v", res.Notices)
 	}
 
-	// Exactly what the engine's coverage-bounded enumerate() does.
+	// Exactly what the engine's coverage-bounded enumerateStream does.
 	scanned := enumerated(f, res)
 
 	// The property: startup's report and the scan never contradict each other.

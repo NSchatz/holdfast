@@ -170,16 +170,9 @@ func (g *nodeGate) acquire(ctx context.Context) (release func(), err error) {
 	}, nil
 }
 
-// full reports whether the gate queue is full: every slot is held AND as many jobs again
+// waitRoom blocks while the gate queue is full: every slot is held AND as many jobs again
 // are already waiting for one. While it is, no feeder asks for demand, so a node's poll is
 // answered with no work rather than with a job whose output would only queue.
-func (g *nodeGate) full() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.held >= g.slots && g.waiting >= g.slots
-}
-
-// waitRoom blocks while the gate queue is full.
 func (g *nodeGate) waitRoom(ctx context.Context) error {
 	for {
 		g.mu.Lock()
