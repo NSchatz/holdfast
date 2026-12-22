@@ -1785,6 +1785,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// source height where a band needs one, and the snapshot it takes is handed on to the
 	// guard chain below rather than taken twice.
 	root, rooted := e.rootFor(f)
+	if e.Observer != nil {
+		e.Probe.VideoProps(ctx, f)
+	}
 	prof, pre, heightKnown := e.effectiveProfile(ctx, f, root, e.Probe.VideoProps)
 	by := decidedBy(root, rooted)
 
