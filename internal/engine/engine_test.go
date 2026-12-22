@@ -3307,9 +3307,9 @@ func (w *writeCountingStore) Retain(ctx context.Context, r store.Retained) error
 	return w.Store.Retain(ctx, r)
 }
 
-func (w *writeCountingStore) DropRetained(ctx context.Context, sourcePath string) error {
+func (w *writeCountingStore) DropRetained(ctx context.Context, sourcePath, retainedPath string) error {
 	w.note(sourcePath, "DropRetained")
-	return w.Store.DropRetained(ctx, sourcePath)
+	return w.Store.DropRetained(ctx, sourcePath, retainedPath)
 }
 
 func (w *writeCountingStore) MarkRestored(ctx context.Context, sourcePath string, at int64) error {
@@ -3710,6 +3710,7 @@ func TestMutableGuard_StillClearsWhenTheConditionResolves(t *testing.T) {
 		{"no_room", SkipNoRoom},
 		{"storage_not_accepted", SkipStorageNotAccepted},
 		{"earlier_original_held", SkipEarlierOriginalHeld},
+		{"undo_leftover", SkipUndoLeftoverNotRemoved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
