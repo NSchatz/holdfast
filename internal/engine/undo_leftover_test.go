@@ -163,33 +163,47 @@ func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 }
 
 // The question to the ledger takes time, and the source can be replaced meanwhile. So the source is
-// looked at after it, right before the link would go.
+// looked at after it, right before the link would go, and the log says that the link stayed.
 func TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*config.Config)
-	}{{"an abandoned swap", nil}, {"a leftover, with the window off", windowOff}} {
+		status store.Status
+	}{{"an abandoned swap", nil, store.Failed}, {"a leftover, with the window off", windowOff, store.Pending}} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newUndoRig(t, nil, "tv")
-			src, link := r.leftover(t, retainedPathFor)
-			sum := sha256f(t, src)
-			r.restart(t, tc.change)
+			r := newUndoRig(t, tc.change, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+			sum, link := sha256f(t, src), retainedPathFor(src, probe.Fingerprint(src))
 			r.eng.hookAfterRetain = func(string) error { return errors.New("given up") }
+			if tc.change != nil {
+				r.eng.fsyncPath = func(string) error { // the encode is there, and the swap is next
+					if exists(link) {
+						return nil
+					}
+					return errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
+				}
+			}
 			next := ""
 			r.eng.Store = &askedStore{r.ts, func() {
-				if next == "" && encoded(r.rec, src) {
+				if next == "" && exists(link) {
 					next = r.replace(t, src)
 				}
 			}}
 			r.process(t, src)
 			if next == "" {
-				t.Fatal("the ledger was not asked after the encode")
+				t.Fatal("the ledger was not asked while the link was there")
 			}
 			if !exists(link) || sha256f(t, link) != sum {
 				t.Errorf("link there = %v; the last copy of the original is gone", exists(link))
 			}
 			if sha256f(t, src) != next {
 				t.Error("the new file was overwritten")
+			}
+			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != tc.status {
+				t.Errorf("row = %s (found %v), want %s", row.Status, ok, tc.status)
+			}
+			if !strings.Contains(r.logs.String(), "the link to that original is kept") || !strings.Contains(r.logs.String(), link) {
+				t.Errorf("the log does not name the kept link:\n%s", r.logs)
 			}
 		})
 	}
@@ -272,5 +286,199 @@ func TestUndoLeftover_AJobSentBackSpendsTheBound(t *testing.T) {
 		if codecOf(t, r.ffprobe, f) != "h264" {
 			t.Errorf("%s was swapped", f)
 		}
+	}
+}
+
+// locked makes a directory nobody but root can add or remove names in, until the test ends.
+func locked(t *testing.T, dir string) (unlock func()) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may write to any directory")
+	}
+	set := func(mode os.FileMode) {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Error(err)
+		}
+	}
+	set(0o555)
+	t.Cleanup(func() {
+		if exists(dir) {
+			set(0o755)
+		}
+	})
+	return func() { set(0o755) }
+}
+
+// skippedAsStuck asserts path has the skip an operator can act on, with no failure counted.
+func (r *undoRig) skippedAsStuck(t *testing.T, path string) {
+	t.Helper()
+	row, ok := ledgerRowFor(t, r.ts, path)
+	if !ok || row.Status != store.Skipped || row.Outcome.Reason != SkipUndoLeftoverNotRemoved || row.FailCount != 0 {
+		t.Errorf("row = %s %q, %d failure(s) (found %v), want skipped %s with none",
+			row.Status, row.Outcome.Reason, row.FailCount, ok, SkipUndoLeftoverNotRemoved)
+	}
+}
+
+// A link holdfast may not remove is found out before the encode, said on the file's row, and does
+// not keep a bounded run from the files behind it.
+func TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	behind := r.rec.source(t, filepath.Join(r.root, "tv", "later.mkv"))
+	unlock := locked(t, filepath.Dir(link))
+	run := func() {
+		t.Helper()
+		r.restart(t, windowOff)
+		if err := r.eng.RunBounded(context.Background(), Bound{Limit: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		run()
+		if encoded(r.rec, src) {
+			t.Error("the file was encoded for a swap that could not happen")
+		}
+		r.skippedAsStuck(t, src)
+	}
+	if codecOf(t, r.ffprobe, behind) != "hevc" {
+		t.Error("a second run with --limit 1 did not get past the file")
+	}
+	unlock()
+	run()
+	if codecOf(t, r.ffprobe, src) != "hevc" || exists(link) {
+		t.Error("the file was held out once the link could be removed")
+	}
+}
+
+// The same found out only right before the swap: nothing is swapped, and the encode does not stay.
+func TestUndoLeftover_OneThatAppearsDuringTheEncodeStopsTheSwap(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	sum, link := sha256f(t, src), retainedPathFor(src, probe.Fingerprint(src))
+	r.restart(t, windowOff)
+	r.eng.fsyncPath = func(path string) error {
+		if path == filepath.Dir(src) || exists(link) {
+			return nil
+		}
+		err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
+		locked(t, filepath.Dir(link))
+		return err
+	}
+	r.process(t, src)
+	if !encoded(r.rec, src) || !exists(link) {
+		t.Fatal("the fixture's link did not appear during the encode")
+	}
+	if sha256f(t, src) != sum {
+		t.Error("a file was swapped past a leftover link")
+	}
+	r.skippedAsStuck(t, src)
+	if got := listDir(t, filepath.Dir(src)); len(got) != 2 {
+		t.Errorf("the folder holds %v, want the source and the retention area", got)
+	}
+}
+
+// What licenses removing a link: it is this very file's, no live record names it, and the caller
+// is told where it stayed.
+func TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved(t *testing.T) {
+	setup := func(t *testing.T) (r *undoRig, src, link string, remove func() error) {
+		r = newUndoRig(t, windowOff, "tv")
+		src, link = r.leftover(t, retainedPathFor)
+		key := probe.Fingerprint(src)
+		return r, src, link, func() error { return r.eng.undo().removeLeftover(context.Background(), src, key) }
+	}
+	t.Run("another file", func(t *testing.T) {
+		_, _, link, remove := setup(t)
+		if err := errors.Join(os.Remove(link), os.WriteFile(link, []byte("another film"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); err != nil || !exists(link) {
+			t.Errorf("err = %v, file there = %v; want it left alone and in nobody's way", err, exists(link))
+		}
+	})
+	t.Run("recorded", func(t *testing.T) {
+		r, src, link, remove := setup(t)
+		other := filepath.Join(filepath.Dir(src), "other.mkv")
+		if err := r.eng.undo().record(context.Background(), other, other, link, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); !errors.Is(err, errEarlierRetentionRecorded) || !exists(link) {
+			t.Errorf("err = %v, link there = %v; want it refused and kept", err, exists(link))
+		}
+		r.process(t, src)
+		if encoded(r.rec, src) || !exists(link) {
+			t.Error("a file whose link a live record names was encoded, or lost the link")
+		}
+		r.skippedAsHeld(t, src)
+	})
+	t.Run("not removable", func(t *testing.T) {
+		_, _, link, remove := setup(t)
+		locked(t, filepath.Dir(link))
+		if err := remove(); !errors.Is(err, os.ErrPermission) || !exists(link) {
+			t.Errorf("err = %v, link there = %v; want the refusal passed on", err, exists(link))
+		}
+	})
+}
+
+// With the window on, a retention that is bound to fail costs no encode either.
+func TestUndoLeftover_ARetentionBoundToFailCostsNoEncode(t *testing.T) {
+	for name, block := range map[string]func(t *testing.T, src, link string) error{
+		"the area is a file": func(_ *testing.T, _, link string) error {
+			return os.WriteFile(filepath.Dir(link), nil, 0o600)
+		},
+		"the name is taken": func(_ *testing.T, _, link string) error {
+			return errors.Join(os.Mkdir(filepath.Dir(link), 0o755), os.WriteFile(link, []byte("another film"), 0o600))
+		},
+		"the area cannot be written": func(t *testing.T, _, link string) error {
+			err := os.Mkdir(filepath.Dir(link), 0o755)
+			locked(t, filepath.Dir(link))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+			if err := block(t, src, retainedPathFor(src, probe.Fingerprint(src))); err != nil {
+				t.Fatal(err)
+			}
+			r.process(t, src)
+			if encoded(r.rec, src) {
+				t.Error("the file was encoded for a swap that could not happen")
+			}
+			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+				t.Errorf("row = %s %q (found %v), want %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+			}
+		})
+	}
+	// An interrupted run's own link is there to be used again, wherever it lies.
+	t.Run("the link is already there", func(t *testing.T) {
+		r := newUndoRig(t, nil, "tv")
+		src, link := r.leftover(t, retainedPathFor)
+		locked(t, filepath.Dir(link))
+		r.process(t, src)
+		if codecOf(t, r.ffprobe, src) != "hevc" || onlyRetained(t, r.ts).RetainedPath != link {
+			t.Error("a link that could be used again held the file out")
+		}
+	})
+}
+
+// A job may reuse a link an earlier run recorded. Once nobody can say whether its swap happened,
+// that record must not delete what may be the last copy.
+func TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src, link := r.leftover(t, retainedPathFor)
+	sum := sha256f(t, src)
+	if err := r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src)); err != nil {
+		t.Fatal(err)
+	}
+	r.eng.renameFn = failingRename(errSwap)
+	r.eng.fsLookup = lookups("nfs")
+	r.process(t, src)
+	if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Indeterminate {
+		t.Fatalf("the fixture's swap is %s (found %v), want %s", row.Status, ok, store.Indeterminate)
+	}
+	r.eng.undoNow = func() time.Time { return time.Now().Add(9999 * time.Hour) }
+	r.eng.ReleaseExpired(context.Background())
+	if !exists(link) || sha256f(t, link) != sum {
+		t.Error("the link was deleted when the earlier record's window closed")
 	}
 }

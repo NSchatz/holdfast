@@ -270,6 +270,53 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	return "", errRetentionExists
 }
 
+// errNoLedgerAnswer is a leftover link the ledger could not speak for: no verdict on the file.
+var errNoLedgerAnswer = errors.New("the ledger could not say whether an undo record names the link")
+
+// errSourceReplaced is a link whose source is no longer the file it holds.
+var errSourceReplaced = errors.New("the source is no longer the file the link holds, so the link may be the last copy of it")
+
+// cannotRetain is why retain will fail for src, where that can be seen before an encode is spent on
+// it, or nil. It changes nothing, and it is not the answer: retain is, right before the swap.
+func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
+	dst := retainedPathFor(src, fingerprint)
+	area := filepath.Dir(dst)
+	fi, err := os.Stat(area)
+	switch {
+	case err != nil:
+		return nil // there is none yet, or nobody can say
+	case !fi.IsDir():
+		return fmt.Errorf("%s is not a directory", area)
+	}
+	if err := writableDir(area); err != nil && !sameFile(src, dst) {
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
+		return errRetentionExists
+	}
+	return nil
+}
+
+// leftoverStuck reports whether an interrupted run's link of src lies in a directory this process
+// may not write to, so removeLeftover is known to fail.
+func (u *UndoWindow) leftoverStuck(src, fingerprint string) bool {
+	for _, p := range retainedNames(src, fingerprint) {
+		if sameRegularFile(src, p) && writableDir(filepath.Dir(p)) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// writableDir asks the system whether this process may add and remove names in dir.
+func writableDir(dir string) error {
+	const writeAndSearch = 0x2 | 0x1 // W_OK | X_OK
+	if err := syscall.Access(dir, writeAndSearch); err != nil {
+		return &os.PathError{Op: "write to", Path: dir, Err: err}
+	}
+	return nil
+}
+
 // removeLeftover removes the link an interrupted run left of src, for a swap with the window OFF.
 // That swap retains nothing and records nothing, so after it the leftover would be the original's
 // only name, and no record would ever lead there: space nothing gives back, for an original nobody
@@ -282,13 +329,13 @@ func (u *UndoWindow) removeLeftover(ctx context.Context, src, fingerprint string
 		}
 		recorded, err := u.recordNames(ctx, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w (%s): %w", errNoLedgerAnswer, p, err)
 		}
 		if recorded {
 			return fmt.Errorf("%w (%s)", errEarlierRetentionRecorded, p)
 		}
 		if !sameRegularFile(src, p) { // again: the ledger was asked in between
-			return fmt.Errorf("the source is no longer the file %s holds, so that link may be the last copy of it", p)
+			return fmt.Errorf("%w (%s)", errSourceReplaced, p)
 		}
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -939,12 +986,14 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		move = u.renameFn
 	}
 	if err := move(r.RetainedPath, r.SourcePath); err != nil {
-		// The row is taken back only where the original is seen to be where it was. A rename over
-		// a network can take effect and still report an error, and a path that cannot be read
+		// The row is taken back only where the original is seen to be where it was, and not at its
+		// own path too: a network client can go on showing a name for a moment after it is gone. A
+		// rename there can take effect and still report an error, and a path that cannot be read
 		// says nothing: the row then stays, since without it a restored file is encoded again.
 		// What the row replaced is not put back. It spoke of a file that is not at that path, so
 		// no scan would have met it, and a copy put there later is judged like any new file.
-		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key {
+		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key &&
+			probe.Fingerprint(r.SourcePath) != key {
 			if derr := u.Store.ClearSkip(ctx, r.SourcePath, key, SkipRestoredOriginal); derr != nil {
 				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
 					"path", r.SourcePath, "fingerprint", key, "err", derr)

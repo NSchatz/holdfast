@@ -214,10 +214,18 @@ holdfast-slices:
       - TestUndoTwoNames_ACopysRecordIsNotThisLinks
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
+      - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode
+      - TestUndoLeftover_OneThatAppearsDuringTheEncodeStopsTheSwap
+      - TestUndoLeftover_OnlyThisFilesUnrecordedLinkIsRemoved
+      - TestUndoLeftover_ARetentionBoundToFailCostsNoEncode
+      - TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
       - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
       - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename
       - TestSwapRecord_IntoAnotherContainerItPrecedesTheRemoval
+      - TestSwapRecord_NothingIsRemovedForARecordThatWasNotWritten
+      - TestSwapRecord_OnlyTheOriginalIsRemoved
+      - TestSwapRecord_AnUndoneSwapWinsNoSpace
       # storage.go: what a missing file means while its storage is away.
       - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
       - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows
