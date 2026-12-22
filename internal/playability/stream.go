@@ -1,8 +1,10 @@
 package playability
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,70 +33,112 @@ type Stream struct {
 
 // ReadStream lists file's first video stream (not an attached picture) packet by packet:
 // each one's presentation time and keyframe flag, and the stream's time base. It reads the
-// whole file and decodes nothing.
+// whole file and decodes nothing. A caller that already runs the same listing for another
+// reader hands it to a Listing instead, and pays for one read.
 func (c Checker) ReadStream(ctx context.Context, file string) (*Stream, error) {
-	cmd, out, errs := command(ctx, c.FFprobe, "-v", "error", "-select_streams", "V:0",
+	cmd, _, _ := command(ctx, c.FFprobe, "-v", "error", "-select_streams", "V:0",
 		"-show_entries", "stream=time_base:packet=pts,flags", "-of", "compact=p=1:nk=0", "file:"+file)
+	var l Listing
+	cmd.Stdout, cmd.Stderr = &l, l.Messages()
+	return l.Stream(ctx, cmd.Run())
+}
+
+// Listing reads ffprobe's compact packet listing of one video stream as it is written to it:
+// one "stream|..." line and a "packet|..." line per packet, each a list of key=value fields.
+// Fields other than the ones the checks read (a decode timestamp, side data ffprobe prints
+// beside them) and lines of other sections are ignored; a field they read that does not read
+// is an error, never a default. Only the packets are kept, never the text. The zero value is
+// ready to use, for one listing.
+type Listing struct {
+	messages head
+	line     []byte // the line begun and not ended yet
+	s        Stream
+	streams  int
+	err      error // the first line that did not read; nothing after it is read
+}
+
+// Messages is the writer the listing's ffprobe prints its errors to.
+func (l *Listing) Messages() io.Writer { return &l.messages }
+
+// Write reads the lines p completes. It never fails: a line that does not read is reported by
+// Stream, so it never stops another reader of the same listing.
+func (l *Listing) Write(p []byte) (int, error) {
+	rest := p
+	for {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
+		}
+		l.line = append(l.line, rest[:i]...)
+		l.read(string(l.line))
+		l.line, rest = l.line[:0], rest[i+1:]
+	}
+	l.line = append(l.line, rest...)
+	return len(p), nil
+}
+
+// Stream is the stream the listing describes, once its ffprobe has ended as ran says: nil only
+// where it exited 0 and its whole listing was written here. A listing that failed or stopped
+// part-way is an error, whatever it had listed.
+func (l *Listing) Stream(ctx context.Context, ran error) (*Stream, error) {
 	// A clean listing is the answer whatever ffprobe printed beside it: it decodes nothing here,
 	// so only a failed exit's error line is a verdict about the file.
-	runErr := cmd.Run()
 	stderr := ""
-	if runErr != nil {
-		stderr = errs.String()
+	if ran != nil {
+		stderr = l.messages.String()
 	}
-	reason, unrun := verdict(ctx, "the packet listing", runErr, stderr)
+	reason, unrun := verdict(ctx, "the packet listing", ran, stderr)
 	if unrun != nil {
 		return nil, unrun
 	}
 	if reason != "" {
 		return nil, &Failure{Check: "stream", Reason: "ffprobe could not list the video stream's packets: " + reason}
 	}
-	s, err := parseStream(out.String())
-	if err != nil {
-		return nil, &Unrun{What: "the packet listing", Err: err}
+	l.read(string(l.line)) // a last line with no line end
+	l.line = nil
+	if l.err == nil && l.streams != 1 {
+		l.err = fmt.Errorf("%d video streams listed, want 1", l.streams)
 	}
-	if len(s.Packets) == 0 {
+	if l.err != nil {
+		return nil, &Unrun{What: "the packet listing", Err: l.err}
+	}
+	if len(l.s.Packets) == 0 {
 		return nil, &Failure{Check: "stream", Reason: "the file carries no video packet a player could start at"}
 	}
-	return s, nil
+	return &l.s, nil
 }
 
-// parseStream reads ffprobe's compact listing: one "stream|..." line and a "packet|..." line
-// per packet, each a list of key=value fields. Fields other than the ones asked for (side
-// data ffprobe prints beside them) are ignored; a field asked for that does not read is an
-// error, never a default.
-func parseStream(out string) (*Stream, error) {
-	s := &Stream{}
-	streams := 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		section, rest, _ := strings.Cut(line, "|")
-		fields := map[string]string{}
-		for _, f := range strings.Split(rest, "|") {
-			if k, v, ok := strings.Cut(f, "="); ok {
-				fields[k] = v
-			}
-		}
-		switch section {
-		case "packet":
-			p, err := parsePacket(fields)
-			if err != nil {
-				return nil, fmt.Errorf("packet %d: %w", len(s.Packets)+1, err)
-			}
-			s.Packets = append(s.Packets, p)
-		case "stream":
-			streams++
-			tb, ok := parseRational(fields["time_base"])
-			if !ok {
-				return nil, fmt.Errorf("time base %q does not read", fields["time_base"])
-			}
-			s.TimeBase = tb
+// read reads one line.
+func (l *Listing) read(line string) {
+	if l.err != nil {
+		return
+	}
+	section, rest, _ := strings.Cut(strings.TrimSpace(line), "|")
+	if section != "packet" && section != "stream" {
+		return
+	}
+	fields := map[string]string{}
+	for _, f := range strings.Split(rest, "|") {
+		if k, v, ok := strings.Cut(f, "="); ok {
+			fields[k] = v
 		}
 	}
-	if streams != 1 {
-		return nil, fmt.Errorf("%d video streams listed, want 1", streams)
+	if section == "packet" {
+		p, err := parsePacket(fields)
+		if err != nil {
+			l.err = fmt.Errorf("packet %d: %w", len(l.s.Packets)+1, err)
+			return
+		}
+		l.s.Packets = append(l.s.Packets, p)
+		return
 	}
-	return s, nil
+	l.streams++
+	tb, ok := parseRational(fields["time_base"])
+	if !ok {
+		l.err = fmt.Errorf("time base %q does not read", fields["time_base"])
+		return
+	}
+	l.s.TimeBase = tb
 }
 
 func parsePacket(f map[string]string) (Packet, error) {
