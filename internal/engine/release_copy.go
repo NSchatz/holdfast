@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -30,14 +31,21 @@ const (
 	copyDamaged                      // what is there is no version anybody would keep
 	copyStorageAway                  // it is not there, and neither is its storage
 	copyUnread                       // nobody can say
+	copyTooNew                       // another file is there, and may still be being written
 )
+
+// settledAfter is how long a file that is not the copy itself must have gone unwritten before
+// anything is concluded from it. A download or a file copy in progress can be past nine tenths of
+// the old size, or have all of its size from the first byte, and still fail.
+const settledAfter = time.Hour
 
 // lookForCopy looks for the file r's swap put in place. original is r's retained original, which is
 // never taken for the copy. why is what was found, for the log.
 //
 // The very file is known by its fingerprint. Sonarr and Radarr rename files within their folder, so
 // one that is not at its path is looked for beside it. Any other file at the path was put there by
-// somebody, and is taken for a newer version unless it is damaged (tooSmall).
+// somebody. Nothing is concluded from it while it is new (settledAfter), by a clock that may be off
+// either way; then it is taken for a newer version unless it is damaged (tooSmall).
 func (u *UndoWindow) lookForCopy(r store.Retained, original os.FileInfo) (state copyState, why string) {
 	state, why = copyMissing, "nothing is there"
 	switch fi, err := os.Stat(r.SwappedPath); {
@@ -48,6 +56,10 @@ func (u *UndoWindow) lookForCopy(r store.Retained, original os.FileInfo) (state 
 		why = "what is there is not a file"
 	case os.SameFile(fi, original) && isSymlink(r.SwappedPath):
 		why = "what is there is a link to the retained original"
+	case isTheCopy(fi, r):
+		return copyThere, ""
+	case u.clock().Sub(fi.ModTime()).Abs() < settledAfter:
+		return copyTooNew, "the file there was written less than an hour ago"
 	case !tooSmall(fi.Size(), r.SwappedFingerprint):
 		return copyThere, ""
 	default:
@@ -183,12 +195,19 @@ func (u *UndoWindow) mayRelease(ctx context.Context, r *store.Retained, original
 		u.Log.Warn("could not look at the copy a retained original was swapped for, so the original is kept (will retry next pass)",
 			"path", r.SourcePath, "copy", r.SwappedPath, "retained", r.RetainedPath, "err", why)
 		return releasedFailed, false
+	case copyTooNew:
+		u.Log.Debug("undo window: the file at the path of the copy may still be being written, so the original is left for a later pass",
+			"path", r.SourcePath, "copy", r.SwappedPath, "retained", r.RetainedPath)
+		if r.Kept() != "" {
+			return releasedKept, false
+		}
+		return releasedNotYet, false
 	}
 	if r.Kept() != "" {
 		return u.copyIsBack(ctx, r), false
 	}
 	if u.promisedByAnother(*r, original) {
-		return releasedPromised, false
+		return releasedNotYet, false
 	}
 	return 0, true
 }

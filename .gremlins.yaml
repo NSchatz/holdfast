@@ -238,6 +238,8 @@ holdfast-slices:
       - TestReleaseClaim_AnEarlierOriginalAtTheNameIsSaid
       - TestReleaseClaim_AnotherFileAtTheNameIsNoOriginal
       - TestReleaseCopy_AnOriginalGoesOnlyWhileItsCopyIsThere
+      - TestReleaseCopy_ANewFileIsLeftUntilItHasSettled
+      - TestReleaseCopy_WhatLiesBesideThePathMustBeAFileOfItsOwn
       - TestReleaseCopy_AnUnknownSizeProvesNothing
       - TestReleaseCopy_AKeptOriginalIsSaidOnce
       - TestReleaseCopy_ACopyLostDuringTheReleaseKeepsTheOriginal

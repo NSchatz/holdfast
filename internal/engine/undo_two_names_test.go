@@ -24,6 +24,7 @@ func twoNames(t *testing.T) (r *undoRig, linked, real string) {
 		t.Fatal(err)
 	}
 	real = r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	written(t, real, time.Unix(1_700_000_001, 0)) // a file written now holds a release back by itself
 	return r, filepath.Join(r.root, "a", "film.mkv"), real
 }
 

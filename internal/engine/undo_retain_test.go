@@ -103,6 +103,7 @@ func (f *retainFixture) retainWindow(t *testing.T, name string, at, expires time
 	if err := os.WriteFile(src, []byte("swap"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	written(t, src, time.Unix(1_700_000_001, 0))
 	ctx := context.Background()
 	if err := f.sql.Retain(ctx, r); err != nil {
 		t.Fatalf("Retain: %v", err)

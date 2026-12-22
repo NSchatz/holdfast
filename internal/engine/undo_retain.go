@@ -233,7 +233,7 @@ func (u *UndoWindow) enforceFloor(ctx context.Context, held []store.Retained, re
 				u.Log.Warn("undo retention: free space was below undo_retain_min_free_gb, so the oldest original held "+
 					"past its undo window on this filesystem was released before a playback or the ceiling released it",
 					"path", rs[i].SourcePath, "retained_at", rs[i].RetainedAt, "free_bytes", free, "floor_bytes", floor)
-			case releasedFailed, releasedUnrooted, releasedStorageAway, releasedPromised:
+			case releasedFailed, releasedUnrooted, releasedStorageAway, releasedNotYet:
 				keep = append(keep, rs[i]) // its record stays, and so does what it holds
 			}
 		}

@@ -208,12 +208,14 @@ or the free-space floor asked for it:
 | nothing, but the file holdfast swapped in is in the same folder under another name | is released |
 | nothing, on storage that is there | is **kept** (`copy-missing`) |
 | a file that is empty, or has less than nine tenths of the copy's bytes | is **kept** (`copy-damaged`) |
+| another file, of any size, last written less than an hour ago | is left for a later pass: it may still be being written |
 | nobody can say: the storage is away, or the path cannot be read | is left for the next pass |
 
 A cut-off file often has much of its size, so the line is drawn high. A version you made smaller on
 purpose falls below it. That costs you one warning, the original's space, and the wait of
 [the file at that path](#an-earlier-original-is-still-held), until you delete the original. A file that is damaged
-but has kept its size is not noticed.
+but has kept its size is not noticed, and nor is a write of a larger version that broke off more than an
+hour ago with nine tenths of the copy's bytes or more.
 
 A kept original has no end date. holdfast warns once, with its path. `holdfast restore` with no path lists it with the
 reason, `GET /api/summary` counts it in `undo_kept_without_copy`, and `/metrics` in

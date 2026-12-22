@@ -71,7 +71,7 @@ func (s *Server) undoRetention(ctx context.Context, now time.Time) *undoRetentio
 
 // undoKeptDTO is GET /api/summary's `undo_kept_without_copy` block: the originals that outlived
 // their undo window because the copy each was swapped for is not there to take its place
-// (docs/undo.md#the-copy-is-looked-at-first). Each waits for a person. They are inside
+// (docs/undo.md#the-copy-is-looked-at-first). Each waits for a person, or for its copy. They are inside
 // bytes_held_by_undo_window.
 type undoKeptDTO struct {
 	CopyMissing      int64 `json:"copy_missing"`

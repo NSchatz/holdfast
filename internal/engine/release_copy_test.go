@@ -46,7 +46,12 @@ func put(t *testing.T, path string, size int) {
 	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, make([]byte, size), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Unix(1_700_000_000+int64(size), 0)
+	written(t, path, time.Unix(1_700_000_000+int64(size), 0))
+}
+
+// written sets path's time to at.
+func written(t *testing.T, path string, at time.Time) {
+	t.Helper()
 	if err := os.Chtimes(path, at, at); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +164,104 @@ func TestReleaseCopy_AnOriginalGoesOnlyWhileItsCopyIsThere(t *testing.T) {
 	}
 }
 
+// A file somebody is still writing is no copy yet, however large, and no damage either, however
+// small. The file holdfast swapped in needs no age.
+func TestReleaseCopy_ANewFileIsLeftUntilItHasSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int
+		age  time.Duration
+		goes bool
+		kept store.KeptReason
+	}{
+		{"whole, written now", newBytes, 0, false, ""},
+		{"whole, just under an hour", newBytes, time.Hour - time.Second, false, ""},
+		{"whole, an hour old", newBytes, time.Hour, true, ""},
+		{"whole, by a clock that is ahead", newBytes, time.Second - time.Hour, false, ""},
+		{"whole, dated far ahead", newBytes, -time.Hour, true, ""},
+		{"short, written now", 1, 0, false, ""},
+		{"empty, written now", 0, 0, false, ""},
+		{"short, an hour old", 1, time.Hour, false, store.KeptCopyDamaged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetainFixture(t, windowOnly)
+			r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+			put(t, r.SwappedPath, tc.size)
+			written(t, r.SwappedPath, f.now.Add(-tc.age))
+			before, _ := f.record(t, r)
+			for range 2 {
+				f.logs.Reset()
+				f.u.ReleaseExpired(context.Background())
+			}
+			got, live := f.record(t, r)
+			if live == tc.goes || exists(r.RetainedPath) == tc.goes {
+				t.Fatalf("record %v, original there %v; want released = %v", live, exists(r.RetainedPath), tc.goes)
+			}
+			if !tc.goes && (got.Kept() != tc.kept || (tc.kept == "" && got != before)) {
+				t.Errorf("the record is %+v, want it kept for %q, and as it was where that is nothing", got, tc.kept)
+			}
+			if strings.Contains(f.logs.String(), `"level":"WARN"`) {
+				t.Errorf("the second pass warns:\n%s", f.logs)
+			}
+		})
+	}
+	t.Run("the copy itself, written now", func(t *testing.T) {
+		f := newRetainFixture(t, windowOnly)
+		r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+		written(t, r.SwappedPath, f.now)
+		r.SwappedFingerprint = probe.Fingerprint(r.SwappedPath)
+		if err := f.sql.Retain(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		if f.u.ReleaseExpired(context.Background()); exists(r.RetainedPath) {
+			t.Error("the original waits although its copy is there")
+		}
+	})
+	t.Run("in the place of a lost copy", func(t *testing.T) {
+		f := newRetainFixture(t, windowOnly)
+		r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+		remove(t, r.SwappedPath)
+		f.u.ReleaseExpired(context.Background())
+		put(t, r.SwappedPath, newBytes+1)
+		written(t, r.SwappedPath, f.now)
+		rep := f.u.ReleaseExpired(context.Background())
+		if got, _ := f.record(t, r); got.Kept() != store.KeptCopyMissing || rep.KeptWithoutCopy != 1 {
+			t.Errorf("record %+v, report %+v; want it kept as it was", got, rep)
+		}
+	})
+}
+
+// The file beside the path has to be the copy: not the original by another name, which goes with
+// it, nor an entry that holds no film.
+func TestReleaseCopy_WhatLiesBesideThePathMustBeAFileOfItsOwn(t *testing.T) {
+	for name, make := range map[string]func(r store.Retained, beside string) error{
+		"the original's own inode": func(r store.Retained, beside string) error { return os.Link(r.RetainedPath, beside) },
+		"a link that is no file":   func(_ store.Retained, beside string) error { return os.Symlink("nowhere", beside) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRetainFixture(t, windowOnly)
+			r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+			remove(t, r.SwappedPath)
+			beside := filepath.Join(f.root, "beside.mkv")
+			if err := make(r, beside); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Lstat(beside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.SwappedFingerprint = probe.AttributesOf(fi).String()
+			if err := f.sql.Retain(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			f.u.ReleaseExpired(context.Background())
+			if got, _ := f.record(t, r); got.Kept() != store.KeptCopyMissing || !exists(r.RetainedPath) {
+				t.Errorf("record %+v, original there %v; want it kept", got, exists(r.RetainedPath))
+			}
+		})
+	}
+}
+
 // A copy whose size the ledger does not know is no copy anybody checked.
 func TestReleaseCopy_AnUnknownSizeProvesNothing(t *testing.T) {
 	for _, fp := range []string{"0:0", "", "x:1", "-5:1"} {
@@ -214,6 +317,10 @@ func TestReleaseCopy_ACopyLostDuringTheReleaseKeepsTheOriginal(t *testing.T) {
 			if err := os.Symlink(path, path); err != nil {
 				t.Fatal(err)
 			}
+		}, ""},
+		"being replaced": {func(t *testing.T, path string) {
+			put(t, path, newBytes+1)
+			written(t, path, time.Unix(1_800_000_000, 0)) // the fixture's now
 		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -570,7 +570,7 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 		case store.KeptCopyMissing:
 			left = "kept: the copy it was swapped for is missing - restore it, or delete it by hand if the film was meant to go"
 		case store.KeptCopyDamaged:
-			left = "kept: the copy it was swapped for is damaged - move that file away and restore this one, or delete this one by hand"
+			left = "kept: the copy it was swapped for is damaged or much smaller - move that file away and restore this one, or delete this one by hand"
 		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
 			r.SourcePath, r.SourceBytes, left, r.RetainedPath)

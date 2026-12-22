@@ -192,6 +192,7 @@ func (f *storageFixture) retain(t *testing.T, dir, name string) store.Retained {
 		RetainedAt: f.now.Add(-2 * time.Hour).Unix(), ExpiresAt: f.now.Add(-time.Hour).Unix(),
 	}
 	mustWrite(t, src)
+	written(t, src, time.Unix(1_700_000_001, 0))
 	mustWrite(t, r.RetainedPath)
 	if err := f.ts.Retain(context.Background(), r); err != nil {
 		t.Fatalf("Retain: %v", err)

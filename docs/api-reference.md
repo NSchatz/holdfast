@@ -981,8 +981,8 @@ Beside the fields above the summary carries the held figure and a block per conf
   when the poll state could not be; the response is still `200`.
 - **`undo_kept_without_copy`** counts the originals kept past their undo window because the copy each was
   swapped for is not there to take its place ([docs/undo.md](undo.md#the-copy-is-looked-at-first)):
-  `copy_missing` and `copy_missing_bytes`, `copy_damaged` and `copy_damaged_bytes`. Each waits for somebody
-  to restore or delete it. `null` when the retention table could not be read.
+  `copy_missing` and `copy_missing_bytes`, `copy_damaged` and `copy_damaged_bytes`. Each is kept
+  until it is restored or deleted by hand, or its copy or another version is there again. `null` when the retention table could not be read.
 - The SSE snapshot carries the top-level `bytes_held_by_undo_window` and not the per-root block: a frame is
   published on every state change, and a filesystem read per root per frame is a cost no subscriber asked
   for.
@@ -1335,7 +1335,7 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   | `holdfast_bytes_held_by_undo_window` | bytes the undo window is still HOLDING, read at scrape time | why free space has not gone up. A retained original is a second link to the source's bytes, so reclaimed space is not returned to the filesystem until the window releases it. Falls as originals age out |
   | `holdfast_undo_originals_held_past_window` | retained originals whose undo window has closed and that `undo_retain_until_played` still holds, read at scrape time | how many swaps are waiting on a playback (or the ceiling, or the floor) before their original goes ([docs/undo.md](undo.md#retain-until-played)). Absent unless `undo_retain_until_played` is set |
   | `holdfast_bytes_held_past_undo_window` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` held only because the retention kept it past the window: the space a playback, the ceiling or `undo_retain_min_free_gb` will return. Absent on the same terms |
-  | `holdfast_undo_originals_kept_without_copy{reason}` | retained originals kept past their undo window because the copy each was swapped for is gone (`copy-missing`) or empty or much smaller than it was (`copy-damaged`), read at scrape time | each may be the last copy of a film, and nothing ends it but a person ([docs/undo.md](undo.md#the-copy-is-looked-at-first)). Alert on anything above 0 |
+  | `holdfast_undo_originals_kept_without_copy{reason}` | retained originals kept past their undo window because the copy each was swapped for is gone (`copy-missing`) or empty or much smaller than it was (`copy-damaged`), read at scrape time | each may be the last copy of a film, and no window ends it: it is kept until it is restored or deleted by hand, or its copy or another version is there again ([docs/undo.md](undo.md#the-copy-is-looked-at-first)). Alert on anything above 0 |
   | `holdfast_bytes_kept_without_copy{reason}` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` that no window will return |
   | `holdfast_health_sweep_files_checked_total{result}` | files the library health sweep fully decoded and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
   | `holdfast_health_sweep_corrupt_files` | files the newest FINISHED health sweep found corrupt, read at scrape time | the damage the library holds as of that sweep. Absent until a sweep has finished: nobody having looked is not zero. Alert on any rise |

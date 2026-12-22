@@ -86,7 +86,7 @@ func newUndoKeptCollector(log *slog.Logger) *undoKeptCollector {
 	return &undoKeptCollector{
 		log: log,
 		count: prometheus.NewDesc("holdfast_undo_originals_kept_without_copy",
-			"Retained originals kept past their undo window because the copy each was swapped for is missing or damaged. Each may be the last copy, and waits for somebody to restore or delete it.", []string{"reason"}, nil),
+			"Retained originals kept past their undo window because the copy each was swapped for is missing or damaged. Each may be the last copy, and is kept until somebody restores or deletes it or its copy is there again.", []string{"reason"}, nil),
 		bytes: prometheus.NewDesc("holdfast_bytes_kept_without_copy",
 			"Bytes of the originals counted by holdfast_undo_originals_kept_without_copy, a part of holdfast_bytes_held_by_undo_window.", []string{"reason"}, nil),
 	}

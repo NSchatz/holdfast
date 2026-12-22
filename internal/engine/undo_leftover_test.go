@@ -22,6 +22,7 @@ import (
 func (r *undoRig) leftover(t *testing.T, name func(src, key string) string) (src, link string) {
 	t.Helper()
 	src = r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	written(t, src, time.Unix(1_700_000_001, 0)) // a file written now holds a release back by itself
 	link = name(src, probe.Fingerprint(src))
 	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link)); err != nil {
 		t.Fatal(err)

@@ -959,8 +959,8 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 		rep.StorageAway++
 	case releasedKept:
 		rep.KeptWithoutCopy++
-	case releasedPromised:
-		// Kept for the other record, and quietly: nobody has to do anything.
+	case releasedNotYet:
+		// Left for a later pass, and quietly: nobody has to do anything.
 	case releasedElsewhere:
 		// Not this sweep's any more: whoever changed the record looks after it.
 		u.Log.Info("undo window: the record of a retained original changed since this pass listed it, so the original is left",
@@ -984,7 +984,7 @@ const (
 	releasedStorageAway                    // not there, and neither is its storage; the record stays
 	releasedElsewhere                      // the record is not the one this sweep read, or a restore took the file
 	releasedKept                           // the copy it was swapped for is missing or damaged; everything stays
-	releasedPromised                       // another record still needs the file; everything stays
+	releasedNotYet                         // another record still needs the file, or the one at the copy's path is too new to judge; everything stays
 	releasedFailed                         // the name could not be removed; the record stays
 )
 

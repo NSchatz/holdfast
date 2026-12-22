@@ -596,7 +596,7 @@ func TestRestore_ListsWhyAnOriginalIsKept(t *testing.T) {
 	}
 	st.Close()
 	code, out, errOut := cli(t, "restore", "--config", cfgPath)
-	for name, want := range map[string]string{"gone.mkv": "is missing", "cut.mkv": "is damaged"} {
+	for name, want := range map[string]string{"gone.mkv": "is missing", "cut.mkv": "is damaged or much smaller"} {
 		found := false
 		for _, line := range strings.Split(out, "\n") {
 			found = found || strings.Contains(line, name) && strings.Contains(line, want) && !strings.Contains(line, " left ")
