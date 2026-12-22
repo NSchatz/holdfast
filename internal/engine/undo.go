@@ -867,12 +867,14 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		move = u.renameFn
 	}
 	if err := move(r.RetainedPath, r.SourcePath); err != nil {
-		// The row is taken back only where the original is seen to be where it was. A rename over
-		// a network can take effect and still report an error, and a path that cannot be read
+		// The row is taken back only where the original is seen to be where it was, and not at its
+		// own path too: a network client can go on showing a name for a moment after it is gone. A
+		// rename there can take effect and still report an error, and a path that cannot be read
 		// says nothing: the row then stays, since without it a restored file is encoded again.
 		// What the row replaced is not put back. It spoke of a file that is not at that path, so
 		// no scan would have met it, and a copy put there later is judged like any new file.
-		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key {
+		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key &&
+			probe.Fingerprint(r.SourcePath) != key {
 			if derr := u.Store.ClearSkip(ctx, r.SourcePath, key, SkipRestoredOriginal); derr != nil {
 				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
 					"path", r.SourcePath, "fingerprint", key, "err", derr)

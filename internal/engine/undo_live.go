@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -75,13 +76,29 @@ func swapLeft(rec *store.Retained, f, key string) bool {
 
 // recordRetained writes the undo record of a swap that put a file at swapped, for the original of
 // f held at retained, or says that it could not. "" is a swap that retained nothing.
-func (e *Engine) recordRetained(ctx context.Context, f, swapped, retained string, sourceBytes int64) {
+func (e *Engine) recordRetained(ctx context.Context, f, swapped, retained string, sourceBytes int64) error {
 	if retained == "" {
-		return
+		return nil
 	}
-	if err := e.undo().record(ctx, f, swapped, retained, sourceBytes); err != nil {
+	err := e.undo().record(ctx, f, swapped, retained, sourceBytes)
+	if err != nil {
 		e.reportUnrecorded(ctx, f, retained, err)
 	}
+	return err
+}
+
+// stillTheOriginal reports whether f is the file this job encoded: its fingerprint is key and,
+// where the undo window took a link of it, it is that link's file. Nothing else at the path is
+// holdfast's to remove, and a path that cannot be read shows nothing.
+func stillTheOriginal(f, key, retained string) bool {
+	return probe.Fingerprint(f) == key && (retained == "" || sameRegularFile(f, retained))
+}
+
+// undoneAlready reports whether what the swap published is no longer there because it was taken
+// back: nothing is at final, or, in place, the source is there again. `holdfast restore` in
+// another process can do that as soon as the undo record is written.
+func undoneAlready(f, key, final string) bool {
+	return isGone(final) || (final == f && probe.Fingerprint(final) == key)
 }
 
 // reportUnrecorded says a swap ended with no record of the original it retained, whose bytes stay

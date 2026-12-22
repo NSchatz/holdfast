@@ -314,7 +314,8 @@ func TestRestoreRow_IsTakenBackWhereTheRestoreFails(t *testing.T) {
 // Only the original seen where it was takes the row back.
 func TestRestoreRow_StaysWhereTheMoveMayHaveHappened(t *testing.T) {
 	for name, move := range map[string]func(from, to string) error{
-		"it did": func(from, to string) error { return errors.Join(os.Rename(from, to), errSwap) },
+		"it did":                      func(from, to string) error { return errors.Join(os.Rename(from, to), errSwap) },
+		"the old name is still shown": func(from, to string) error { return errors.Join(os.Link(from, to), errSwap) },
 		"neither path can be read": func(from, to string) error {
 			return errors.Join(os.Rename(from, from+".away"), errSwap)
 		},
