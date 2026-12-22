@@ -159,8 +159,10 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 //
 // It writes one line per figure through fmt so `validate` can print it, and the caller
 // that has a logger logs it too.
-func decisionInputsReport(ctx context.Context, st store.Store, cfg *config.Config) (store.DecisionInputsSurvey, error) {
-	return st.SurveyDecisionInputs(ctx, engine.DecisionInputsPerPath(*cfg))
+func decisionInputsReport(ctx context.Context, ledger interface {
+	SurveyDecisionInputs(context.Context, store.InputsForPath) (store.DecisionInputsSurvey, error)
+}, cfg *config.Config) (store.DecisionInputsSurvey, error) {
+	return ledger.SurveyDecisionInputs(ctx, ledgerInputs(*cfg))
 }
 
 // decisionInputsLines renders the survey as the operator-facing sentences both callers

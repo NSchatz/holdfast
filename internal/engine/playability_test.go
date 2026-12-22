@@ -255,14 +255,14 @@ func TestPlayability_ACheckThatCannotRunIsTransient(t *testing.T) {
 	eng := buildEngine(t, ffmpeg, ffprobe, d, nil, nil)
 	eng.Probe = probe.New(filepath.Join(d, "no-such-ffmpeg"), ffprobe)
 	job := &EncodePlan{Output: out, Profile: eng.Cfg.TopLevelProfile()}
-	class, err := eng.playabilityGate(context.Background(), job, eng.outputListing(out))
+	class, err := eng.playabilityGate(context.Background(), job, eng.outputListing(out, true))
 	if err == nil || class != store.FailureTransient || !strings.Contains(err.Error(), "could not be run") {
 		t.Fatalf("class %q err %v, want a transient refusal saying the check could not be run", class, err)
 	}
 	// With both halves off nothing runs, so nothing is refused.
 	off, zero := false, 0
 	job.Profile.PlayabilityColdStarts, job.Profile.PlayabilitySegments = &zero, &off
-	if class, err := eng.playabilityGate(context.Background(), job, eng.outputListing(out)); err != nil || class != "" {
+	if class, err := eng.playabilityGate(context.Background(), job, eng.outputListing(out, true)); err != nil || class != "" {
 		t.Fatalf("the gate turned off refused: %q %v", class, err)
 	}
 }
@@ -277,9 +277,9 @@ func TestPlayability_TheListingIsReadOnce(t *testing.T) {
 		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "--", out)
 	counted, log := countingWrapper(t, d, "ffprobe", ffprobe)
 	eng := buildEngine(t, ffmpeg, counted, d, nil, nil)
-	listing := eng.outputListing(out)
-	a, errA := listing(context.Background())
-	b, errB := listing(context.Background())
+	listing := eng.outputListing(out, true)
+	a, errA := listing.stream(context.Background())
+	b, errB := listing.stream(context.Background())
 	if errA != nil || errB != nil || a != b || len(a.Packets) != 10 {
 		t.Fatalf("listing: %v %v, %p %p", errA, errB, a, b)
 	}
@@ -312,7 +312,7 @@ func TestClosedGOP_AnUnrunReadDoesNotHideAFoundMismatch(t *testing.T) {
 			job := &EncodePlan{Output: out, Profile: eng.Cfg.TopLevelProfile()}
 			job.Video.GOP = GOP{Set: true}
 			job.Metadata.Fidelity = hdr.FidelityOf(tc.pixFmt, hdr.Color{}, "")
-			class, err := eng.outputFidelity(context.Background(), job, eng.outputListing(out))
+			class, err := eng.outputFidelity(context.Background(), job, eng.outputListing(out, true))
 			if err == nil || class != tc.class || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("class %q err %v, want %q naming %q", class, err, tc.class, tc.want)
 			}
