@@ -53,6 +53,9 @@ YAML file, so a baked-in default would silently override your config-as-code - a
 `server_addr` it would quietly widen a deliberate `127.0.0.1` fail-safe. The compose file sets
 container paths in the open, where you can review them.
 
+**Changing to a newer release, or back to an older one**, is in [upgrading.md](upgrading.md). Copy
+the ledger first: an older build cannot open one a newer build has started on.
+
 There is **no `HEALTHCHECK`**, also on purpose. The image has no shell to run one, and the
 honest signal for a transcoder is not "is the HTTP port up" - a wedged encode answers that
 question green. Watch `/metrics` (Prometheus) or point an external check at `/api/summary`.

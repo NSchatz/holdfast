@@ -1258,7 +1258,8 @@ The job store (`<state_dir>/jobs.db`) carries a schema version in SQLite's `PRAG
 migrated forward on startup, in a transaction per step, so the version and the shape move together or not
 at all. **A migration failure is a refusal to start**, never a silent downgrade to a partial schema - and
 a database written by a *newer* holdfast is likewise refused rather than opened and quietly written
-through a schema that cannot see all of its columns.
+through a schema that cannot see all of its columns. What to copy before an upgrade, and how to go
+back: [upgrading.md](upgrading.md).
 
 **Every step asserts its row counts.** Each step declares what it means to do to each table's row count,
 and the migration counts every table before and after the step, inside the same transaction that applies
