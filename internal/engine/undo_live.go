@@ -73,6 +73,17 @@ func swapLeft(rec *store.Retained, f, key string) bool {
 	return rec.SwappedPath == f && rec.SwappedFingerprint == key
 }
 
+// recordRetained writes the undo record of a swap that put a file at swapped, for the original of
+// f held at retained, or says that it could not. "" is a swap that retained nothing.
+func (e *Engine) recordRetained(ctx context.Context, f, swapped, retained string, sourceBytes int64) {
+	if retained == "" {
+		return
+	}
+	if err := e.undo().record(ctx, f, swapped, retained, sourceBytes); err != nil {
+		e.reportUnrecorded(ctx, f, retained, err)
+	}
+}
+
 // reportUnrecorded says a swap ended with no record of the original it retained, whose bytes stay
 // on disk where nothing restores or releases them. A record the ledger REFUSED, because a live
 // one already names the path, is told apart from one that could not be written, and interrupted

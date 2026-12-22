@@ -202,6 +202,10 @@ holdfast-slices:
       - TestAfterSwap_ACancelledJobStillRecordsItsSwap
       - TestAfterSwap_ACancelledJobStillRecordsAFailedSwap
       - TestAfterSwap_EachWriteHasTheWholeBound
+      - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone
+      - TestSwapRecord_ASwapNobodyCanVouchForKeepsItsOriginal
+      - TestSwapRecord_InPlaceItIsTheNextThingAfterTheRename
+      - TestSwapRecord_IntoAnotherContainerItPrecedesTheRemoval
       # storage.go: what a missing file means while its storage is away.
       - TestStorage_NothingIsConcludedWhileARootOrAMountIsAway
       - TestStorage_AMountThatVanishesBetweenTheScanAndThePruneKeepsItsRows

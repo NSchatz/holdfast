@@ -267,6 +267,18 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	return "", errRetentionExists
 }
 
+// RetainedLink is the link the undo window took of the file at source, whose fingerprint was key,
+// where one is on disk: under this build's name, or an earlier build's. For a swap that ended
+// without an undo record, the name is the only thing that leads to it.
+func RetainedLink(source, key string) (path string, ok bool) {
+	for _, p := range []string{retainedPathFor(source, key), legacyRetainedPathFor(source, key)} {
+		if _, err := os.Lstat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
+}
+
 // retainAttempts bounds how many times a retention creates its area and links into it,
 // when a sibling's prune removed the area in between (retain).
 const retainAttempts = 3

@@ -3028,8 +3028,28 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
 	if err := e.rename(tmp, final); err != nil {
-		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, abandon)
+		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil
+	}
+
+	// The swap has happened, so the retention becomes a promise this tool has to keep:
+	// record it, with the fingerprint of what the swap left behind so a restore can
+	// refuse to overwrite anything else. Never BEFORE the rename: the record would describe a
+	// swap that may never happen, and a ledger that claims a file was replaced when it was not
+	// is worse than one that is a moment behind. And ahead of everything else, because until it
+	// is written a process that is killed leaves an original nothing can restore or release:
+	//
+	//   - in place, the rename took the original's own name, so the record is the very next thing.
+	//     A power loss can still undo the rename and keep the record, which then names the file
+	//     at its path; that file is taken again (recordInTheWay);
+	//   - into another container, the original keeps its name until the removal below, so the
+	//     record comes right before that, once the rename is known to be durable.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
+	if final == f {
+		e.recordRetained(ctx, f, final, retained, fi.Size())
 	}
 
 	// Durability after the swap (TRANSCODE-17). fsync the parent directory so the
@@ -3054,6 +3074,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			abandon()
 			return fmt.Errorf("fsync parent dir after rename of %s: %w", final, dirErr)
 		}
+		e.recordRetained(ctx, f, final, retained, fi.Size())
 		// Test seam (TRANSCODE-16 fixture c): simulate a crash in the window between the
 		// rename and the delete. nil in production, so this is a no-op there.
 		if e.hookAfterRename != nil {
@@ -3092,24 +3113,6 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// (TRANSCODE-14) and what lets a UI show "before → after" instead of a bare delta.
 	newSize := probe.FileSize(final)
 	out.SourceBytes, out.OutputBytes = ptr(fi.Size()), ptr(newSize)
-
-	// The swap has happened, so the retention becomes a promise this tool has to keep:
-	// record it, with the fingerprint of what the swap left behind so a restore can
-	// refuse to overwrite anything else. Recorded AFTER the swap deliberately - before
-	// it the record would describe a swap that may never happen, and a ledger that
-	// claims a file was replaced when it was not is worse than one that is a moment
-	// behind. The window that opens here is covered without a record: the retained
-	// original carries this tool's own marker and the source's own fingerprint in its
-	// NAME, which is how the hardlink guard recognises it even if this write is lost.
-	//
-	// From here to the end every ledger write goes through afterSwap: the file on disk has
-	// changed, and a shutdown that dropped these writes would leave an original nothing can
-	// restore or release, and a swap no row reports.
-	if retained != "" {
-		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
-			e.reportUnrecorded(ctx, f, retained, err)
-		}
-	}
 
 	// The log line carries the comparison format, the scored stream and the chroma figure
 	// beside the score, because "recorded alongside the score" has to mean everywhere the
