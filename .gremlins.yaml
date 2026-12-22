@@ -223,6 +223,8 @@ holdfast-slices:
       - TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses
       - TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt
       - TestUndoLeftover_OneAnotherJobRemovedIsNoObstacle
+      - TestUndoLeftover_AnAreaThatIsALinkIsNotTidiedAway
+      - TestUndoTwoNames_DoubtAboutAnEarlierBuildsLinkCostsNoEncode
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestUndoLeftover_OneThatCannotBeRemovedCostsNoEncode

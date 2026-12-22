@@ -278,7 +278,7 @@ var errSourceReplaced = errors.New("the source is no longer the file the link ho
 
 // cannotRetain is why retain will fail for src, where that can be seen before an encode is spent on
 // it, or nil. It changes nothing, and it is not the answer: retain is, right before the swap.
-func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
+func (u *UndoWindow) cannotRetain(ctx context.Context, src, fingerprint string) error {
 	dst := retainedPathFor(src, fingerprint)
 	area := filepath.Dir(dst)
 	fi, err := os.Stat(area)
@@ -293,6 +293,9 @@ func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
 	}
 	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
 		return fmt.Errorf("%w (%s)", errRetentionExists, dst)
+	}
+	if earlier := legacyRetainedPathFor(src, fingerprint); earlier != dst && sameRegularFile(src, earlier) {
+		return u.earlierLinkStays(ctx, earlier)
 	}
 	return nil
 }
@@ -401,14 +404,8 @@ func (u *UndoWindow) carryEarlierLink(ctx context.Context, src, fingerprint, dst
 	if !sameRegularFile(src, earlier) {
 		return nil
 	}
-	recorded, err := u.recordNames(ctx, earlier)
-	if err != nil {
-		return fmt.Errorf("could not establish whether a retention record names %s, the link an earlier build "+
-			"took for this original, so it is left where it is: %w", earlier, err)
-	}
-	if recorded {
-		return fmt.Errorf("%w (%s): it is released at its recorded expiry, and this file is taken on the scan after that",
-			errEarlierRetentionRecorded, earlier)
+	if err := u.earlierLinkStays(ctx, earlier); err != nil {
+		return err
 	}
 	switch _, err := os.Lstat(dst); {
 	case errors.Is(err, os.ErrNotExist):
@@ -431,6 +428,20 @@ func (u *UndoWindow) carryEarlierLink(ctx context.Context, src, fingerprint, dst
 		// is, and the link below decides on what is there.
 		return nil
 	}
+}
+
+// earlierLinkStays is why earlier, the link an earlier build took, may not be moved, or nil.
+func (u *UndoWindow) earlierLinkStays(ctx context.Context, earlier string) error {
+	recorded, err := u.recordNames(ctx, earlier)
+	if err != nil {
+		return fmt.Errorf("could not establish whether a retention record names %s, the link an earlier build "+
+			"took for this original, so it is left where it is: %w", earlier, err)
+	}
+	if recorded {
+		return fmt.Errorf("%w (%s): it is released at its recorded expiry, and this file is taken on the scan after that",
+			errEarlierRetentionRecorded, earlier)
+	}
+	return nil
 }
 
 // sameRegularFile is sameFile for a path b that is itself a regular file: a hard link to
@@ -466,8 +477,8 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 
 // folderOutOfSight is why nobody can say which folder r's retained original is in, or nil. The path
 // may go through a link that has since been removed, to a folder that is still there under another
-// name. A record like that holds nothing back for ever: it is dropped once its window has closed,
-// or it follows a library that moved.
+// name. Such a record is dropped on the first scan after its window has closed, except under no
+// configured root: there it stays, and holds the file back, until `holdfast reroot` moves it.
 func folderOutOfSight(r store.Retained) error {
 	area := filepath.Dir(r.RetainedPath)
 	_, err := os.Stat(area)
@@ -477,7 +488,7 @@ func folderOutOfSight(r store.Retained) error {
 	}
 	if err != nil {
 		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record goes "+
-			"when its undo window closes at %s, or with `holdfast reroot` if the library moved", r.SourcePath, err, utc(r.ExpiresAt))
+			"on the first scan after its undo window closes at %s; if it is under no configured root, only `holdfast reroot` ends this", r.SourcePath, err, utc(r.ExpiresAt))
 	}
 	return nil
 }
@@ -544,8 +555,9 @@ func (u *UndoWindow) discard(ctx context.Context, src, path string) {
 	pruneUndoDir(filepath.Dir(path))
 }
 
-// pruneUndoDir removes the retention area when it is empty. os.Remove on a directory
-// fails unless it is empty, which is exactly the test wanted - so this needs no
+// pruneUndoDir removes the retention area when it is empty. rmdir(2) fails unless it is an empty
+// directory, which is exactly the test wanted: os.Remove would also take away a symbolic link an
+// operator put there, and with it the way to every original behind it. So this needs no
 // listing and cannot race a concurrent worker's retention into deletion. It CAN land
 // between a concurrent worker creating the area and linking into it, which is why retain
 // creates it again when its link finds the area gone.
@@ -553,7 +565,7 @@ func pruneUndoDir(dir string) {
 	if filepath.Base(dir) != UndoDirName {
 		return
 	}
-	_ = os.Remove(dir)
+	_ = syscall.Rmdir(dir)
 }
 
 // sameFile reports whether two paths name the same inode on the same device - the

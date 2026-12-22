@@ -149,6 +149,12 @@ one an interrupted run left for that very file, still linked to it: the swap fin
 the record up to date. With the window off that file waits as well, since no new record would be
 written.
 
+A record can also know the folder by a link that has been removed since. Where a leftover link of
+the file has the same name as that record's, nobody can tell whether it is the record's, so it is
+kept and the file is not swapped. This ends on the first scan after the record's window closes. A
+record under no configured library root has no such end: the file waits, and counts towards `--limit`
+on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
+
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
 (`applied-despite-error`) gets its record like any other. Five things still leave an original in
