@@ -3,7 +3,8 @@ name: PR
 # What a pull request waits for: only the checks and tests its change touches, in 2 minutes or
 # less (the owner's rule). scripts/pr-scope.sh decides the scope from the diff against the base
 # branch: the packages the change touches and every package that depends on them, and each
-# check or selftest whose inputs changed. internal/engine's real-encode suite never runs here.
+# check or selftest whose inputs changed. internal/engine's real-encode suite never runs here;
+# its fast tests do (the engine-fast job) whenever the change reaches the engine.
 # The full gate, `make check` with internal/engine and every selftest, runs nightly on main
 # (ci.yml), and by hand through its workflow_dispatch.
 on:
@@ -27,6 +28,7 @@ jobs:
     outputs:
       pkgs: ${{ steps.scope.outputs.pkgs }}
       vet: ${{ steps.scope.outputs.vet }}
+      engine_fast: ${{ steps.scope.outputs.engine_fast }}
       ui: ${{ steps.scope.outputs.ui }}
       check_pins_selftest: ${{ steps.scope.outputs.check_pins_selftest }}
       install_ffmpeg_selftest: ${{ steps.scope.outputs.install_ffmpeg_selftest }}
@@ -276,6 +278,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # internal/engine's fast tests, under -race: the ones its mutation slice names. .gremlins.yaml
+  # (holdfast-slices) is their only list. The command reds on a list it cannot read, an empty one,
+  # a name the package does not have, and a named test that did not run and pass.
+  engine-fast:
+    needs: plan
+    if: needs.plan.outputs.engine_fast == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
+
+      - name: install ffmpeg and the dynamic-HDR tools (the pins the image ships)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/ffmpeg /opt/dynhdr-tools
+          sudo chown "$USER" /opt/ffmpeg /opt/dynhdr-tools
+          ./scripts/install-ffmpeg.sh /opt/ffmpeg
+          ./scripts/install-dynhdr-tools.sh /opt/dynhdr-tools
+          echo "/opt/ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
+
+      - name: the engine's fast tests (the slice in .gremlins.yaml, -race)
+        run: go run ./scripts/mutation-gate slice --package internal/engine --race
+
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the
   # amd64 build and smoke, and the two were the PR's long pole when the image is in scope. Each
@@ -321,7 +351,7 @@ jobs:
 
   # The PR's wall time, first job start to last job end. Warns (never fails) past 2 minutes.
   elapsed:
-    needs: [plan, changed, script-selftests, mutation-selftest, test, package]
+    needs: [plan, changed, script-selftests, mutation-selftest, test, engine-fast, package]
     if: always()
     runs-on: ubuntu-latest
     permissions:
