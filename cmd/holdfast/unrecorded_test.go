@@ -571,7 +571,8 @@ func TestRestoreUnrecordedSteps_DoNothingWhenAPartIsMissing(t *testing.T) {
 					said, _ := cmd.CombinedOutput()
 					f.want(f.u.Path, "original")
 					f.want(f.u.Output, "encode")
-					if t.Failed() || strings.Contains(string(said), "WAS PUT BACK: what") || fileExists(filepath.Join(home, "x")) {
+					// Bash repeats what is typed, after a prompt. A message starts its line.
+					if t.Failed() || strings.Contains(string(said), "\nNOT") || fileExists(filepath.Join(home, "x")) {
 						t.Fatalf("pasted:\n%s\nit said:\n%s", p, said)
 					}
 				}
