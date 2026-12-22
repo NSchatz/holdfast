@@ -326,7 +326,10 @@ the same directory is still there, and draws no conclusion beneath a root or a m
 
 It also takes a missing file as deleted only while **the nearest folder that is still there above
 it holds something**. That one needs no memory of the start, so it covers a drive that was already
-away when holdfast started: its bare mountpoint is an empty folder.
+away when holdfast started, **as long as its mountpoint is still there and empty**. It does not cover
+a mountpoint that goes with the drive. Desktop automounters such as udisks remove the folder; the
+nearest one left is then the folder above it, and if that holds anything, the undo records of the
+originals on the drive are dropped once their window has closed.
 
 Every ledger row and every undo record beneath it is kept. This is asked again at the moment each
 row or record is decided, not only at the start of the pass. The rest of the library carries on:
@@ -363,18 +366,23 @@ What else to know:
   that finds something in that folder. A film downloaded again to a path a kept record names is
   itself that something, so the record goes on the first pass after its undo window has closed, and
   holds the film up no longer than any other record does.
+- **A folder that cannot be read** proves nothing either. That is a `warn`, once, until holdfast can
+  list it.
 - **What does not count as something**: holdfast's own `.holdfast-undo` and working files; names
   that begin with a dot, such as `.DS_Store` and `.keep`, unless they are a video holdfast would
-  read; and `lost+found`, `Thumbs.db`, `desktop.ini`, `$RECYCLE.BIN`, `System Volume Information`,
-  `@eaDir` and `#recycle`. Any of them can be in a bare mountpoint or on a drive that was just
-  formatted. Every other file or folder counts, an empty folder included.
+  read (a `._` file a Mac wrote beside one is not); and `lost+found`, `Thumbs.db`, `desktop.ini`,
+  `$RECYCLE.BIN`, `System Volume Information`, `@eaDir`, `@Recycle`, `#recycle`, `#snapshot`,
+  `aquota.user` and `aquota.group`. Any of them can be in a bare mountpoint or on a drive that was
+  just formatted. Every other file or folder counts, an empty folder included.
 - **A root or a mount you empty on purpose** is held in the same way, until it holds something
   again.
 - **A restart while the storage is away** keeps the rows and records only where the bare mountpoint
-  is empty. **One other file or folder in the mountpoint is enough** for the files missing from it
-  to be taken as deleted, and an app that writes to its library path while the drive is away leaves
-  exactly that. So mount the library before holdfast starts. A root that is missing refuses the
-  start; an empty one is reported and does not.
+  is there and empty. **One other file or folder in the mountpoint is enough** for the files missing
+  from it to be taken as deleted, and an app that writes to its library path while the drive is away
+  leaves exactly that. **A mountpoint that is removed with the drive** is not covered either: a
+  desktop automounter does that, so give a library drive a fixed mountpoint, in `/etc/fstab` for
+  example. Mount the library before holdfast starts. A root that is missing refuses the start; an
+  empty one is reported and does not.
 - **Folders holdfast does not read** are not looked at: excluded ones, and any the startup walk
   met and could not inspect, could not list or declined. That holds for a mount that was broken
   at the start, even once it is repaired, until a restart. The undo record of a missing original
