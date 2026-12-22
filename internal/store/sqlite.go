@@ -214,8 +214,34 @@ func New(db *sql.DB) (*SQLite, error) {
 	return s, nil
 }
 
-// Close releases the underlying database handle.
-func (s *SQLite) Close() error { return s.db.Close() }
+// closeWait bounds what Close waits for: the handle's one connection, if a call still holds
+// it, and a new one, if the pool has none.
+const closeWait = 5 * time.Second
+
+// Close releases the underlying database handle. Close the write handle last: then jobs.db
+// holds every committed row by itself, with no jobs.db-wal beside it.
+//
+// SQLite folds the write-ahead log into the database and removes it when the LAST connection
+// closes, and only if that connection can write. sql.DB.Close alone does not ensure that the
+// write handle has one to close, because of two things it does:
+//
+//   - A statement interrupted by its context costs the pool its connection: the driver
+//     reports an interrupted connection as unusable and the pool closes it. A shutdown
+//     cancels exactly such statements, and the write handle then has no connection left. The
+//     last one to close is the reporting door's, which is read-only.
+//   - It closes idle connections and does not wait for one in use, which closes whenever its
+//     call lets go of it (a cancelled transaction is rolled back on a goroutine of the pool's).
+//
+// One read first settles both: it waits for the single connection, and opens one if there is
+// none. It is best effort. Where it fails the log stays behind, which loses nothing: the next
+// open reads it.
+func (s *SQLite) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	var n int
+	_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n)
+	return s.db.Close()
+}
 
 // now is a seam for tests; production always uses time.Now - the no-Date rule
 // applies to workflow scripts, not normal Go program code.
