@@ -563,6 +563,9 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 		if cfg.UndoRetainEnabled() && r.ExpiresAt <= now {
 			left = heldPastWindow(r.RetainedAt, cfg, now)
 		}
+		if r.BeingReleased() {
+			left = "being released"
+		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
 			r.SourcePath, r.SourceBytes, left, r.RetainedPath)
 		if _, ok := cfg.RootFor(r.RetainedPath); !ok {

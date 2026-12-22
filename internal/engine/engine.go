@@ -2999,6 +2999,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				pruneUndoDir(filepath.Join(dir, UndoDirName))
 				return nil
 			}
+			if errors.Is(rerr, errSourceReplaced) {
+				e.Log.Warn("FAIL (source changed before the swap - refusing to overwrite the newer content)", "file", f, "err", rerr)
+				_ = os.Remove(tmp)
+				out.Reason = "source changed before the swap"
+				record(store.Failed, GateSwap, out)
+				return nil
+			}
 			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
 				"file", f, "err", rerr)
 			_ = os.Remove(tmp)
