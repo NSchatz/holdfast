@@ -31,6 +31,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/store"
 	"github.com/NSchatz/holdfast/internal/subtitle"
 	"github.com/NSchatz/holdfast/internal/vmaf"
@@ -2702,6 +2703,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if errors.As(err, &mem) {
 			e.Log.Warn("FAIL (encode aborted for memory, source untouched)", "file", f,
 				"rss_bytes", mem.RSS, "memory_limit_bytes", mem.Limit, "memory_threshold_bytes", mem.Threshold)
+			out.FailureClass = store.FailureTransient
+		} else if stall := (*procwatch.StallError)(nil); errors.As(err, &stall) {
+			// Transient for the same reason: a stuck ffmpeg says nothing about the file, and
+			// max_failures ends the retries of one that sticks every time.
+			e.Log.Warn("FAIL (encode stalled, source untouched)", "file", f, "nothing_moved_for", stall.Quiet.String())
 			out.FailureClass = store.FailureTransient
 		} else if e.nodeFailure(f, err) {
 			// A lease that ended without an output, or a node's output refused before the
