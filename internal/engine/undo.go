@@ -267,7 +267,7 @@ func (u *UndoWindow) retain(ctx context.Context, src, fingerprint string) (strin
 	if sameFile(src, dst) {
 		return dst, nil
 	}
-	return "", errRetentionExists
+	return "", fmt.Errorf("%w (%s)", errRetentionExists, dst)
 }
 
 // errNoLedgerAnswer is a leftover link the ledger could not speak for: no verdict on the file.
@@ -292,7 +292,7 @@ func (u *UndoWindow) cannotRetain(src, fingerprint string) error {
 		return err
 	}
 	if _, err := os.Lstat(dst); err == nil && !sameFile(src, dst) {
-		return errRetentionExists
+		return fmt.Errorf("%w (%s)", errRetentionExists, dst)
 	}
 	return nil
 }
@@ -335,6 +335,9 @@ func (u *UndoWindow) removeLeftover(ctx context.Context, src, fingerprint string
 			return fmt.Errorf("%w (%s)", errEarlierRetentionRecorded, p)
 		}
 		if !sameRegularFile(src, p) { // again: the ledger was asked in between
+			if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+				continue // another job removed it, which is all this one wanted
+			}
 			return fmt.Errorf("%w (%s)", errSourceReplaced, p)
 		}
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -439,7 +442,8 @@ func sameRegularFile(a, b string) bool {
 }
 
 // recordNames reports whether a live retention record names path as its retained file, under
-// whatever name the record knows its folder by.
+// whatever name the record knows its folder by. A record that may, and cannot be compared, is an
+// error, unless another one does.
 func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error) {
 	if u.Store == nil {
 		return false, errors.New("there is no ledger to ask")
@@ -448,12 +452,34 @@ func (u *UndoWindow) recordNames(ctx context.Context, path string) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	var doubt error
 	for _, r := range rows {
 		if sameEntry(r.RetainedPath, path) {
 			return true, nil
 		}
+		if doubt == nil && strings.EqualFold(filepath.Base(r.RetainedPath), filepath.Base(path)) {
+			doubt = folderOutOfSight(r)
+		}
 	}
-	return false, nil
+	return false, doubt
+}
+
+// folderOutOfSight is why nobody can say which folder r's retained original is in, or nil. The path
+// may go through a link that has since been removed, to a folder that is still there under another
+// name. A record like that holds nothing back for ever: it is dropped once its window has closed,
+// or it follows a library that moved.
+func folderOutOfSight(r store.Retained) error {
+	area := filepath.Dir(r.RetainedPath)
+	_, err := os.Stat(area)
+	if errors.Is(err, os.ErrNotExist) {
+		// Without its retention area the media folder says enough: nothing is retained there.
+		_, err = os.Stat(filepath.Dir(area))
+	}
+	if err != nil {
+		return fmt.Errorf("the undo record of %s may be this link's, and its folder cannot be looked at (%w): the record goes "+
+			"when its undo window closes at %s, or with `holdfast reroot` if the library moved", r.SourcePath, err, utc(r.ExpiresAt))
+	}
+	return nil
 }
 
 // sameEntry reports whether a and b are one name in one folder, however each path is spelled: a
@@ -497,7 +523,15 @@ func (u *UndoWindow) discard(ctx context.Context, src, path string) {
 	if recorded {
 		return
 	}
-	if _, err := os.Lstat(path); err == nil && !sameRegularFile(src, path) {
+	switch _, err := os.Lstat(path); {
+	case errors.Is(err, os.ErrNotExist): // gone already
+		pruneUndoDir(filepath.Dir(path))
+		return
+	case err != nil:
+		u.Log.Warn("this job's swap was given up, and its link to the original cannot be looked at, so it is left where it is",
+			"file", src, "retained", path, "err", err)
+		return
+	case !sameRegularFile(src, path):
 		u.Log.Warn("this job's swap was given up, and its source is no longer the file its link holds, so the link to that "+
 			"original is kept: it may be the last copy. If another job swapped the file, that job records the original. "+
 			"Otherwise nothing restores or releases it: move it back or remove it by hand", "file", src, "retained", path)

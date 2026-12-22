@@ -28,28 +28,28 @@ func twoNames(t *testing.T) (r *undoRig, linked, real string) {
 	return r, filepath.Join(r.root, "a", "film.mkv"), real
 }
 
-// Another process swaps the film under its other name while this job is between its link and its
-// swap. This job then finds another file at its source and gives up, and must not take the other's
-// original with it. No lock of this process is held by the other.
+// Another job swaps the film under its other name while this one is between its link and its swap,
+// and has not recorded the original yet. This one finds another file at its source and gives up. The
+// ledger names nothing, so only the file at the source says whose link that is.
 func TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal(t *testing.T) {
 	r, linked, real := twoNames(t)
 	sum, key := sha256f(t, real), probe.Fingerprint(real)
 	r.restart(t, nil)
-	r.eng.hookAfterRetain = func(string) error {
-		other := r.eng.undo()
-		link, err := other.retain(context.Background(), linked, key)
-		if err != nil {
-			return err
-		}
+	other, link := r.eng.undo(), ""
+	r.eng.hookAfterRetain = func(string) (err error) {
+		link, err = other.retain(context.Background(), linked, key)
 		r.replace(t, linked)
-		return other.record(context.Background(), linked, linked, link, 1)
+		return err
 	}
 	r.process(t, real)
-	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Status != store.Failed {
+	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Status != store.Failed || link == "" {
 		t.Fatalf("the fixture's job is %s (found %v), want it given up", row.Status, ok)
 	}
-	if rec := onlyRetained(t, r.ts); !exists(rec.RetainedPath) || sha256f(t, rec.RetainedPath) != sum {
-		t.Fatalf("the original is gone: %s", rec.RetainedPath)
+	if !exists(link) || sha256f(t, link) != sum {
+		t.Fatalf("the original is gone: %s", link)
+	}
+	if err := other.record(context.Background(), linked, linked, link, 1); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := r.eng.Restore(context.Background(), linked); err != nil || sha256f(t, real) != sum {
 		t.Errorf("the original did not come back: %v", err)
@@ -162,22 +162,92 @@ func TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile(t *testing.T) {
 	}
 }
 
-// The link is the window's whole promise. One that is gone right before the swap means no swap.
-func TestUndoTwoNames_NothingIsSwappedOnceTheLinkIsGone(t *testing.T) {
-	r, _, real := twoNames(t)
+// The link is the window's whole promise. Without it at the swap, nothing is swapped.
+func TestUndoTwoNames_NothingIsSwappedWithoutTheLink(t *testing.T) {
+	r, linked, real := twoNames(t)
 	sum := sha256f(t, real)
-	r.eng.hookAfterRetain = os.Remove
-	r.process(t, real)
-	if sha256f(t, real) != sum {
-		t.Fatal("the original was swapped away with nothing holding it")
+	for name, lose := range map[string]func(link string) error{
+		// Another process took the same link under the film's other name, and gave up its swap.
+		"given up under the other name": func(link string) error {
+			r.eng.undo().discard(context.Background(), linked, retainedPathFor(linked, probe.Fingerprint(real)))
+			if exists(link) {
+				t.Error("the fixture's link is still there")
+			}
+			return nil
+		},
+		"another file in its place": func(link string) error {
+			return errors.Join(os.Remove(link), os.WriteFile(link, []byte("another file"), 0o600))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.restart(t, nil)
+			r.forget()
+			link := ""
+			r.eng.hookAfterRetain = func(l string) error { link = l; return lose(l) }
+			r.process(t, real)
+			if link == "" || sha256f(t, real) != sum {
+				t.Fatalf("link %q: the original was swapped away with nothing holding it", link)
+			}
+			if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
+				t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
+			}
+			if !strings.Contains(r.logs.String(), link) {
+				t.Error("the log does not name the link")
+			}
+			_ = os.Remove(link)
+		})
 	}
-	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipUndoRetentionFailed {
-		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipUndoRetentionFailed)
-	}
-	r.eng.hookAfterRetain = nil
+	r.restart(t, nil)
+	r.forget()
 	r.process(t, real)
 	if codecOf(t, r.ffprobe, real) != "hevc" {
-		t.Error("the file was not taken on the next pass")
+		t.Error("the file was not taken once nothing was wrong")
+	}
+}
+
+// A record can know the folder by a link that was removed since. Nobody can say then that it does
+// not name this file's link, so the link stays and the film is not swapped, until the window closes.
+func TestUndoTwoNames_ARecordUnderARemovedLinkHoldsUntilItsWindowCloses(t *testing.T) {
+	r, linked, real := twoNames(t)
+	sum := sha256f(t, real)
+	key := probe.Fingerprint(real)
+	recorded, link := retainedPathFor(linked, key), retainedPathFor(real, key)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(real, link),
+		r.eng.undo().record(context.Background(), linked, linked, recorded, probe.FileSize(real)),
+		os.Remove(filepath.Dir(linked))); err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Unix(onlyRetained(t, r.ts).ExpiresAt, 0)
+	r.restart(t, windowOff)
+	r.process(t, real)
+	if !exists(link) || sha256f(t, real) != sum || encoded(r.rec, real) {
+		t.Fatalf("link there = %v; an original a record may promise was removed or swapped away", exists(link))
+	}
+	if logs := r.logs.String(); !strings.Contains(logs, linked) || !strings.Contains(logs, "when its undo window closes") {
+		t.Errorf("the log names neither the record nor what ends the wait:\n%s", logs)
+	}
+	r.eng.undoNow = func() time.Time { return expires }
+	r.eng.ReleaseExpired(context.Background())
+	if n := len(retainedRows(t, r.ts)); n != 0 {
+		t.Fatalf("%d record(s) after the window closed", n)
+	}
+	r.process(t, real)
+	if codecOf(t, r.ffprobe, real) != "hevc" {
+		t.Error("the film was held after its window closed")
+	}
+}
+
+// A record whose own folder is there, without a retention area, promises nothing about this link.
+func TestUndoTwoNames_ARecordOfAFolderInSightLeavesNoDoubt(t *testing.T) {
+	r := newUndoRig(t, windowOff, "tv", "films")
+	src, link := r.leftover(t, retainedPathFor)
+	other := filepath.Join(r.root, "films", "film.mkv")
+	if err := r.eng.undo().record(context.Background(), other, other, retainedPathFor(other, probe.Fingerprint(src)), 1); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, src)
+	if codecOf(t, r.ffprobe, src) != "hevc" || exists(link) {
+		t.Error("the record of another folder held the film back")
 	}
 }
 

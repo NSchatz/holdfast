@@ -3066,22 +3066,6 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
-	// The link is the window's whole promise, so it is looked for once more. A record of it whose
-	// window closed since, or another process that gave up its own swap of this file, may have
-	// removed it.
-	if retained != "" {
-		if _, err := os.Lstat(retained); err != nil {
-			if storageMoved(swapping, tmp) {
-				return nil
-			}
-			e.Log.Info("skip (the link to the original is no longer there, so the swap could not be undone - source untouched)",
-				"file", f, "err", err)
-			_ = os.Remove(tmp)
-			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
-			return nil
-		}
-	}
-
 	// Record BOTH files' rename-invariant attributes before attempting the rename, so
 	// a re-stat afterwards has two records to compare against. Rename-invariance is
 	// what makes the comparison mean anything: these attributes describe the content at
@@ -3092,8 +3076,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	srcRec, srcErr := probe.StatAttributes(f)
 	replRec, replErr := probe.StatAttributes(tmp)
 	if srcErr != nil || replErr != nil {
+		abandon()
 		if storageMoved(swapping, tmp) {
-			abandon()
 			return nil
 		}
 		e.Log.Warn("FAIL (could not record the pre-swap attributes, source untouched - refusing a swap whose outcome could not be established)",
@@ -3120,6 +3104,21 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// It is dropped only in the branch that ESTABLISHED the source untouched; under an
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
+	//
+	// Right before it, the link is looked at once more: it is the window's whole promise, and the
+	// rename takes the original's other name. Another process that reached this file by another name
+	// and gave up its own swap may have removed it, and so may a release.
+	if retained != "" && !stillTheOriginal(f, key, retained) {
+		abandon()
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		e.Log.Warn("skip (the link to the original is gone, or no longer holds the file at the source path, so the swap could not "+
+			"be undone - source untouched)", "file", f, "retained", retained)
+		_ = os.Remove(tmp)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+		return nil
+	}
 	if err := e.rename(tmp, final); err != nil {
 		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil
