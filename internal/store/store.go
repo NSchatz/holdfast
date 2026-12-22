@@ -1111,6 +1111,16 @@ type Store interface {
 	// they belong to this attempt exactly as the reason does.
 	RecordSkip(ctx context.Context, path, fingerprint, reason string, by Decision, profile string, src SourceFacts) (changed bool, err error)
 
+	// RecordRestored records that an operator put the original at path back: a skipped row
+	// carrying GuardRestoredOriginal, which no claim and no requeue re-opens. Unlike RecordSkip it
+	// REPLACES whatever row stands at that key. Every other row there is a verdict on the same
+	// bytes that some later scan may take back - a mutable guard's, a failure with attempts left,
+	// a decision whose settings moved - and the operator's own act outranks all of them.
+	//
+	// No library profile, encode profile or source fact is recorded: no profile judged the file
+	// and nothing read it, and naming one would attribute the row to a decision nothing made.
+	RecordRestored(ctx context.Context, path, fingerprint string) error
+
 	// ClearSkip deletes the row ONLY when it is a Skipped row whose reason matches: one
 	// mutable guard's parked file, released. The reason+status match is what keeps it from
 	// ever touching a real outcome, and it is a no-op when no such row exists.

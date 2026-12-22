@@ -479,7 +479,7 @@ func supersededBy(reason string, supersede []string) bool {
 // A `restored-original` row is refused FIRST and without reading anything else. It is a
 // file an operator deliberately put back through the undo window, and re-opening it would
 // feed their rescued bytes to the very gates that passed the encode they rejected. It is
-// written by RecordSkip, which records no inputs, so the inputs rule alone would re-open
+// written by RecordRestored, which records no inputs, so the inputs rule alone would re-open
 // it on the next scan - this is the check that stops that, and it is one of two (Reopen
 // refuses the same row, so requeue cannot reach it either).
 //
@@ -1483,6 +1483,34 @@ func (s *SQLite) RecordSkip(ctx context.Context, path, fingerprint, reason strin
 		return false, fmt.Errorf("store: record skip rows affected: %w", err)
 	}
 	return n > 0, nil
+}
+
+// RecordRestored is documented on the Store interface. The old row goes and the new one is
+// inserted in one transaction, so no claim can land between the two, and a done row's part of
+// the lifetime total is carried first, as it is wherever such a row goes.
+func (s *SQLite) RecordRestored(ctx context.Context, path, fingerprint string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: record restored begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // no-op if already committed
+	if err := carryReclaimed(ctx, tx, path, fingerprint); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM jobs WHERE path = ? AND fingerprint = ?`, path, fingerprint); err != nil {
+		return fmt.Errorf("store: record restored: replace the row: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO jobs (path, fingerprint, status, fail_count, updated_at, reason, schema_version)
+		 VALUES (?, ?, ?, 0, ?, ?, ?)`,
+		path, fingerprint, string(Skipped), now(), GuardRestoredOriginal, currentStamp()); err != nil {
+		return fmt.Errorf("store: record restored: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: record restored commit: %w", err)
+	}
+	return nil
 }
 
 // ClearSkip is documented on the Store interface. The status+reason match in the

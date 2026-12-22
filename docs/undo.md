@@ -315,6 +315,10 @@ just been undone, and the next scan does **not** re-encode the file - through th
 gates that passed the encode you rejected. Change the file and it is a new fingerprint,
 a new row, and an ordinary candidate again.
 
+That row is written before the original is moved back, and it replaces any other row for the same
+file. So a daemon that scans while you restore finds it in place. If the ledger cannot be written,
+the restore refuses with nothing moved: without the row, the next scan would encode the file again.
+
 ## Deliberately not offered
 
 - **No copy-based retention.** A copy doubles the disk cost of a tool whose purpose is

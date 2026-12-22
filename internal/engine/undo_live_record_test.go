@@ -398,13 +398,11 @@ func (g *gatedStore) LiveRetentionsAt(ctx context.Context, path string) ([]store
 	return g.Store.LiveRetentionsAt(ctx, path)
 }
 
-// Between one worker's rename and its record the ledger names nothing. A second worker with the
-// next file at that path must not get from its own check to its own record in that stretch: the
-// first record would then be the one the store refuses, after its swap.
-func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
-	r := newUndoRig(t, nil, "tv")
-	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
-	first := sha256f(t, src)
+// duringTheRecord runs first's job up to the write of its record, then second's until that one
+// waits for a path or is done, and lets both finish. It reports whether second's job was done
+// before first's record was written. makeSecond runs once first's rename has happened.
+func (r *undoRig) duringTheRecord(t *testing.T, first, second string, makeSecond func()) (early bool) {
+	t.Helper()
 	renamed, release := make(chan struct{}), make(chan struct{})
 	var held atomic.Bool
 	r.eng.Store = &gatedStore{Store: r.ts, retain: func(store.Retained) error {
@@ -418,11 +416,10 @@ func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
 	r.eng.hookTargetWait = func(string) { close(waiting) }
 
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
-	go func() { firstDone <- r.eng.ProcessFile(context.Background(), "w0", src) }()
+	go func() { firstDone <- r.eng.ProcessFile(context.Background(), "w0", first) }()
 	<-renamed
-	second := r.replace(t, src)
-	go func() { secondDone <- r.eng.ProcessFile(context.Background(), "w1", src) }()
-	var early bool
+	makeSecond()
+	go func() { secondDone <- r.eng.ProcessFile(context.Background(), "w1", second) }()
 	select {
 	case <-waiting:
 	case err := <-secondDone:
@@ -433,8 +430,18 @@ func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
 	if err := errors.Join(<-firstDone, <-secondDone); err != nil {
 		t.Fatal(err)
 	}
+	return early
+}
 
-	if early {
+// Between one worker's rename and its record the ledger names nothing. A second worker with the
+// next file at that path must not get from its own check to its own record in that stretch: the
+// first record would then be the one the store refuses, after its swap.
+func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	src := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	first := sha256f(t, src)
+	var second string
+	if r.duringTheRecord(t, src, src, func() { second = r.replace(t, src) }) {
 		t.Error("the second worker finished between the first one's rename and its record")
 	}
 	if got := onlyRetained(t, r.ts); sha256f(t, got.RetainedPath) != first {
@@ -444,6 +451,37 @@ func TestUndoLive_TwoWorkersAtOnePathNeverSwapAheadOfARecord(t *testing.T) {
 		t.Error("the second file was swapped while the first original was held")
 	}
 	r.skippedAsHeld(t, src)
+}
+
+// The same stretch, where the second job only PUBLISHES to the path the first one's original
+// left: film.mkv goes to film.mp4 while film.avi goes to film.mkv. Their targets differ, so it is
+// the lock on the first one's source that keeps the second out.
+func TestUndoLive_AWorkerNeverPublishesToAPathWhoseRecordIsBeingWritten(t *testing.T) {
+	mp4, mkv := "mp4", "mkv"
+	r := newUndoRig(t, func(c *config.Config) {
+		c.EncodeProfiles = []config.EncodeProfile{
+			{Name: "to-mp4", Match: "*.mkv", ContainerExt: &mp4},
+			{Name: "to-mkv", Match: "*.avi", ContainerExt: &mkv},
+		}
+	}, "tv")
+	dir := filepath.Join(r.root, "tv")
+	src := r.rec.source(t, filepath.Join(dir, "film.mkv"))
+	avi := r.rec.source(t, filepath.Join(dir, "film.avi"))
+	first, second := sha256f(t, src), sha256f(t, avi)
+
+	if r.duringTheRecord(t, src, avi, func() {}) {
+		t.Error("the second worker finished between the first one's rename and its record")
+	}
+	if got := onlyRetained(t, r.ts); got.SourcePath != src || got.SwappedPath != filepath.Join(dir, "film.mp4") {
+		t.Fatalf("the fixture's first swap is not the one meant: %+v", got)
+	}
+	if !exists(avi) || sha256f(t, avi) != second || exists(src) {
+		t.Errorf("the second file was swapped to a path the first original needs: %v", listDir(t, dir))
+	}
+	r.skippedAsHeld(t, avi)
+	if _, err := r.eng.Restore(context.Background(), src); err != nil || sha256f(t, src) != first {
+		t.Errorf("the first original can no longer be restored: %v", err)
+	}
 }
 
 // A ledger that cannot say whether a record exists licenses no swap, at either check.
@@ -474,6 +512,12 @@ func TestUndoLive_AnUnreadableLedgerSwapsNothing(t *testing.T) {
 			}
 			if !strings.Contains(r.logs.String(), "disk I/O error") {
 				t.Errorf("the log does not say why:\n%s", r.logs.String())
+			}
+
+			// Nothing was found out about the file, so nothing is said about it.
+			row, ok := ledgerRowFor(t, r.ts, src)
+			if ok != tc.encodes || (ok && (row.Status != store.Pending || row.Outcome.Reason != "")) {
+				t.Errorf("row = %s %q (found %v), want %v, and pending with no reason", row.Status, row.Outcome.Reason, ok, tc.encodes)
 			}
 
 			r.eng.Store = r.ts

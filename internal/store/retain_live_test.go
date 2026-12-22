@@ -101,3 +101,22 @@ func TestLiveRetentionsAt_NamesEveryLiveRecordOfAPath(t *testing.T) {
 		t.Errorf("a ledger that could not be read answered %+v and no error", rows)
 	}
 }
+
+// A restore's row takes the place of a done row too, whose savings stay in the lifetime total.
+func TestRecordRestored_KeepsTheReclaimedTotal(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	if ok, err := s.Claim(ctx, "/m/a.mkv", "9:1", "w0", 3, DecisionInputs{}); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	was, is := int64(100), int64(30)
+	if err := s.Finish(ctx, "/m/a.mkv", "9:1", Done, &Outcome{SourceBytes: &was, OutputBytes: &is}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRestored(ctx, "/m/a.mkv", "9:1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ReclaimedTotal(ctx); err != nil || got != was-is {
+		t.Errorf("reclaimed = %d, %v, want %d", got, err, was-is)
+	}
+}
