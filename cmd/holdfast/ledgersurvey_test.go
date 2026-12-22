@@ -63,10 +63,19 @@ func holdSurvey(t *testing.T) (entered, release chan struct{}) {
 	entered, release = make(chan struct{}, 8), make(chan struct{})
 	replaceLedgerInputs(t, func(cfg config.Config) store.InputsForPath {
 		entered <- struct{}{}
-		<-release
+		held(release)
 		return engine.DecisionInputsPerPath(cfg)
 	})
 	return entered, release
+}
+
+// held waits for release. Its bound is a hang guard, past every wait these cases make, so that
+// a survey nothing will release fails its test instead of stopping the run.
+func held(release <-chan struct{}) {
+	select {
+	case <-release:
+	case <-time.After(2 * waitHTTPFloor):
+	}
 }
 
 func replaceLedgerInputs(t *testing.T, with func(config.Config) store.InputsForPath) {
@@ -323,7 +332,7 @@ func TestLedgerSurvey_ACancelledSurveyStopsAtTheRowItIsOn(t *testing.T) {
 		return func(path string, height *int) (store.DecisionInputs, bool, bool) {
 			rows++
 			reading <- struct{}{}
-			<-release
+			held(release)
 			return inputs(path, height)
 		}
 	})
