@@ -698,103 +698,107 @@ func TestWorkerFixture_AServerRestartWithLiveLeasesAdoptsOrAbandonsBeforeAnyGran
 		return lease, temp, strayTemp
 	}
 
-	// The two cases run side by side: each has its own library, ledger, port and processes.
-	// Each builds its lab first, so no wrapper script is being written while the other case
-	// forks (a fork that inherits the open script makes running it fail as busy).
-	t.Run("a heartbeat inside the grace continues the lease", func(t *testing.T) {
-		// A TTL no start-up on a loaded host outlasts: this case is about the grace being
-		// honoured, not about it running out.
-		l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 3600\n")
-		t.Parallel()
-		before := readAll(t, l.movie)
-		lease, temp, strayTemp := crash(t, l)
+	// Grouped, so this test's own reported time (what the PR shards are dealt by) includes
+	// its parallel cases: a parent's time leaves out the parallel children it waits for.
+	t.Run("restarts", func(t *testing.T) {
+		// The two cases run side by side: each has its own library, ledger, port and processes.
+		// Each builds its lab first, so no wrapper script is being written while the other case
+		// forks (a fork that inherits the open script makes running it fail as busy).
+		t.Run("a heartbeat inside the grace continues the lease", func(t *testing.T) {
+			// A TTL no start-up on a loaded host outlasts: this case is about the grace being
+			// honoured, not about it running out.
+			l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 3600\n")
+			t.Parallel()
+			before := readAll(t, l.movie)
+			lease, temp, strayTemp := crash(t, l)
 
-		second := l.serve()
-		// THE HOLDS ARE RE-TAKEN BEFORE ANY GRANT: the job that takes the lease back has
-		// claimed its row, re-taken its free-space hold and its working file, and reached the
-		// seam before the listener exists - and no grant is possible without the listener.
-		log := second.log()
-		adopt := strings.Index(log, "worker=adopt0")
-		listening := strings.Index(log, "serve listening")
-		if adopt < 0 || listening < 0 || adopt > listening {
-			t.Fatalf("the recovered lease was not taken back before the listener accepted (adopt at %d, listening at %d)\n%s", adopt, listening, log)
-		}
-		second.waitLog("the adoption", "node lease adopted after a restart", "lease="+lease.LeaseID)
-		// The dead process's leavings are treated as a killed local encode's are: gone.
-		// Each is cleared when the job that owns the path comes back for it: the killed local
-		// encode's by the local worker, the lease's by the job that took the lease back.
-		if b, err := os.ReadFile(strayTemp); err == nil && string(b) == "half a local encode" {
-			t.Errorf("the killed local encode's working file survived the restart: %s", strayTemp)
-		}
-		if b, err := os.ReadFile(temp); err == nil && string(b) == "half an upload" {
-			t.Errorf("the partial upload the dead process left is still at %s", temp)
-		}
+			second := l.serve()
+			// THE HOLDS ARE RE-TAKEN BEFORE ANY GRANT: the job that takes the lease back has
+			// claimed its row, re-taken its free-space hold and its working file, and reached the
+			// seam before the listener exists - and no grant is possible without the listener.
+			log := second.log()
+			adopt := strings.Index(log, "worker=adopt0")
+			listening := strings.Index(log, "serve listening")
+			if adopt < 0 || listening < 0 || adopt > listening {
+				t.Fatalf("the recovered lease was not taken back before the listener accepted (adopt at %d, listening at %d)\n%s", adopt, listening, log)
+			}
+			second.waitLog("the adoption", "node lease adopted after a restart", "lease="+lease.LeaseID)
+			// The dead process's leavings are treated as a killed local encode's are: gone.
+			// Each is cleared when the job that owns the path comes back for it: the killed local
+			// encode's by the local worker, the lease's by the job that took the lease back.
+			if b, err := os.ReadFile(strayTemp); err == nil && string(b) == "half a local encode" {
+				t.Errorf("the killed local encode's working file survived the restart: %s", strayTemp)
+			}
+			if b, err := os.ReadFile(temp); err == nil && string(b) == "half an upload" {
+				t.Errorf("the partial upload the dead process left is still at %s", temp)
+			}
 
-		if r := l.postJSON(leaseAt(node.RouteHeartbeat, lease), node.HeartbeatRequest{Epoch: lease.Epoch}); r.status != http.StatusOK {
-			t.Fatalf("a heartbeat inside the grace answered %d %s, want 200", r.status, r.body)
-		}
-		// The node finishes the encode it was leased before the restart, and the upload lands.
-		out := l.encodeWith(lease.Path, append(append([]string(nil), lease.Pre...), lease.Body...)...)
-		l.deliver(lease, out)
-		second.waitLog("the swap", "DONE", "file="+l.movie)
-		l.waitRow(l.movie, "the done row", func(j store.Job) bool { return j.Status == store.Done })
-		if got := linesWith(t, l.serverFFLog, "-i "+l.movie, "-c:v libx265"); len(got) != 0 {
-			t.Errorf("the server encoded the leased file itself:\n%s", strings.Join(got, "\n"))
-		}
-		second.stop()
-		if j := l.row(l.movie); j.Status != store.Done {
-			t.Errorf("status = %s (%s), want done", j.Status, j.Outcome.Reason)
-		}
-		after := readAll(t, l.movie)
-		if !bytes.Equal(after, out) || bytes.Equal(after, before) {
-			t.Error("the file at the source's path is not the output uploaded after the restart")
-		}
-	})
+			if r := l.postJSON(leaseAt(node.RouteHeartbeat, lease), node.HeartbeatRequest{Epoch: lease.Epoch}); r.status != http.StatusOK {
+				t.Fatalf("a heartbeat inside the grace answered %d %s, want 200", r.status, r.body)
+			}
+			// The node finishes the encode it was leased before the restart, and the upload lands.
+			out := l.encodeWith(lease.Path, append(append([]string(nil), lease.Pre...), lease.Body...)...)
+			l.deliver(lease, out)
+			second.waitLog("the swap", "DONE", "file="+l.movie)
+			l.waitRow(l.movie, "the done row", func(j store.Job) bool { return j.Status == store.Done })
+			if got := linesWith(t, l.serverFFLog, "-i "+l.movie, "-c:v libx265"); len(got) != 0 {
+				t.Errorf("the server encoded the leased file itself:\n%s", strings.Join(got, "\n"))
+			}
+			second.stop()
+			if j := l.row(l.movie); j.Status != store.Done {
+				t.Errorf("status = %s (%s), want done", j.Status, j.Outcome.Reason)
+			}
+			after := readAll(t, l.movie)
+			if !bytes.Equal(after, out) || bytes.Equal(after, before) {
+				t.Error("the file at the source's path is not the output uploaded after the restart")
+			}
+		})
 
-	t.Run("heartbeats stop: the lease runs out and the file is offered again at a higher epoch", func(t *testing.T) {
-		l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 8\n")
-		t.Parallel()
-		before := readAll(t, l.movie)
-		lease, _, strayTemp := crash(t, l)
+		t.Run("heartbeats stop: the lease runs out and the file is offered again at a higher epoch", func(t *testing.T) {
+			l := newNodeLab(t, "vmaf_enable: false\nnode_lease_ttl_sec: 8\n")
+			t.Parallel()
+			before := readAll(t, l.movie)
+			lease, _, strayTemp := crash(t, l)
 
-		second := l.serve()
-		// The lease was TAKEN BACK first - this is "adopted, then ran out", not a lease that
-		// ran out before the engine came for it - and then, with no heartbeat, after the one
-		// TTL of grace Ready gave, it is gone and says so.
-		adopted := second.waitLog("the adoption", "node lease adopted after a restart", "lease="+lease.LeaseID)
-		expired := second.waitLog("the lease running out", "FAIL (node encode failed, source untouched)", "file="+l.movie, "expired")
-		if log := second.log(); strings.Index(log, adopted) > strings.Index(log, expired) {
-			t.Fatal("the lease ran out before it was taken back")
-		}
-		if strings.Contains(second.log(), "this job is encoded by the server") {
-			t.Fatalf("the lease was not adopted: the server encoded the job\n%s", second.log())
-		}
-		if r := l.postJSON(leaseAt(node.RouteHeartbeat, lease), node.HeartbeatRequest{Epoch: lease.Epoch}); r.status != http.StatusGone {
-			t.Fatalf("a heartbeat after the grace answered %d %s, want 410", r.status, r.body)
-		}
-		out := []byte("the stale node's output, sent anyway")
-		if r := l.call(http.MethodPut, leaseAt(node.RouteOutput, lease), map[string]string{
-			"Content-Digest": sha256Digest(out), node.EpochHeader: "1"}, out); r.status != http.StatusGone {
-			t.Errorf("the stale node's upload answered %d, want 410", r.status)
-		}
-		if b, err := os.ReadFile(strayTemp); err == nil && string(b) == "half a local encode" {
-			t.Errorf("the killed local encode's working file survived the restart: %s", strayTemp)
-		}
-		// The file is offered again: the next node to ask gets it, one epoch on.
-		again := l.acquire()
-		if again.Path != l.movie || again.Epoch != lease.Epoch+1 {
-			t.Fatalf("the retry leased %s at epoch %d, want %s at epoch %d", again.Path, again.Epoch, l.movie, lease.Epoch+1)
-		}
-		l.postJSON(leaseAt(node.RouteFail, again), node.FailRequest{Epoch: again.Epoch, Reason: "encode_failed"})
-		second.waitLog("the second attempt ending", "FAIL (node encode failed, source untouched)", "encode_failed")
-		l.waitRow(l.movie, "the second failure's row", func(j store.Job) bool { return j.Status == store.Failed && j.FailCount == 2 })
-		second.stop()
-		if !bytes.Equal(readAll(t, l.movie), before) {
-			t.Error("the source changed")
-		}
-		if j := l.row(l.movie); j.Status != store.Failed || j.FailCount != 2 {
-			t.Errorf("status = %s, fail_count = %d, want failed and 2 (one per ended lease)", j.Status, j.FailCount)
-		}
+			second := l.serve()
+			// The lease was TAKEN BACK first - this is "adopted, then ran out", not a lease that
+			// ran out before the engine came for it - and then, with no heartbeat, after the one
+			// TTL of grace Ready gave, it is gone and says so.
+			adopted := second.waitLog("the adoption", "node lease adopted after a restart", "lease="+lease.LeaseID)
+			expired := second.waitLog("the lease running out", "FAIL (node encode failed, source untouched)", "file="+l.movie, "expired")
+			if log := second.log(); strings.Index(log, adopted) > strings.Index(log, expired) {
+				t.Fatal("the lease ran out before it was taken back")
+			}
+			if strings.Contains(second.log(), "this job is encoded by the server") {
+				t.Fatalf("the lease was not adopted: the server encoded the job\n%s", second.log())
+			}
+			if r := l.postJSON(leaseAt(node.RouteHeartbeat, lease), node.HeartbeatRequest{Epoch: lease.Epoch}); r.status != http.StatusGone {
+				t.Fatalf("a heartbeat after the grace answered %d %s, want 410", r.status, r.body)
+			}
+			out := []byte("the stale node's output, sent anyway")
+			if r := l.call(http.MethodPut, leaseAt(node.RouteOutput, lease), map[string]string{
+				"Content-Digest": sha256Digest(out), node.EpochHeader: "1"}, out); r.status != http.StatusGone {
+				t.Errorf("the stale node's upload answered %d, want 410", r.status)
+			}
+			if b, err := os.ReadFile(strayTemp); err == nil && string(b) == "half a local encode" {
+				t.Errorf("the killed local encode's working file survived the restart: %s", strayTemp)
+			}
+			// The file is offered again: the next node to ask gets it, one epoch on.
+			again := l.acquire()
+			if again.Path != l.movie || again.Epoch != lease.Epoch+1 {
+				t.Fatalf("the retry leased %s at epoch %d, want %s at epoch %d", again.Path, again.Epoch, l.movie, lease.Epoch+1)
+			}
+			l.postJSON(leaseAt(node.RouteFail, again), node.FailRequest{Epoch: again.Epoch, Reason: "encode_failed"})
+			second.waitLog("the second attempt ending", "FAIL (node encode failed, source untouched)", "encode_failed")
+			l.waitRow(l.movie, "the second failure's row", func(j store.Job) bool { return j.Status == store.Failed && j.FailCount == 2 })
+			second.stop()
+			if !bytes.Equal(readAll(t, l.movie), before) {
+				t.Error("the source changed")
+			}
+			if j := l.row(l.movie); j.Status != store.Failed || j.FailCount != 2 {
+				t.Errorf("status = %s, fail_count = %d, want failed and 2 (one per ended lease)", j.Status, j.FailCount)
+			}
+		})
 	})
 }
 

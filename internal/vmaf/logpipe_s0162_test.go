@@ -455,33 +455,37 @@ func TestS0162_AC3_PooledValuesAreReturnedBitIdentical(t *testing.T) {
 	r := req("d.mkv", "r.mkv")
 	r.ReferenceFilter = "yadif=mode=send_frame:parity=auto:deint=all"
 	r.DistortedFilter = "scale=1920:1080"
-	for _, tc := range []struct {
-		name        string
-		frames      int
-		pooledFirst bool
-	}{
-		{"pooled after frames", 300, false},
-		{"pooled before frames", 300, true},
-		{"200,000 frames, pooled after", 200000, false},
-		{"200,000 frames, pooled before", 200000, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			payload := filepath.Join(t.TempDir(), "log.json")
-			writeSynthLog(t, payload, tc.frames, awkwardPooled, tc.pooledFirst)
-			stub := stubFfmpegCopyingLog(t, payload)
-			// Side by side only from here: every stub is written before any case forks, since a
-			// fork that inherits a script still open for writing makes running it fail as busy.
-			t.Parallel()
-			res, err := Score(context.Background(), stub, r)
-			if err != nil {
-				t.Fatalf("Score: %v", err)
-			}
-			wantPooled(t, res, awkwardPooled, r)
-			if res.Min < 90 {
-				t.Errorf("Min = %v: a per-frame value (every frame scores ~10) fed the result", res.Min)
-			}
-		})
-	}
+	// Grouped, so this test's own reported time (what the PR shards are dealt by) includes
+	// its parallel cases: a parent's time leaves out the parallel children it waits for.
+	t.Run("logs", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			frames      int
+			pooledFirst bool
+		}{
+			{"pooled after frames", 300, false},
+			{"pooled before frames", 300, true},
+			{"200,000 frames, pooled after", 200000, false},
+			{"200,000 frames, pooled before", 200000, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				payload := filepath.Join(t.TempDir(), "log.json")
+				writeSynthLog(t, payload, tc.frames, awkwardPooled, tc.pooledFirst)
+				stub := stubFfmpegCopyingLog(t, payload)
+				// Side by side only from here: every stub is written before any case forks, since a
+				// fork that inherits a script still open for writing makes running it fail as busy.
+				t.Parallel()
+				res, err := Score(context.Background(), stub, r)
+				if err != nil {
+					t.Fatalf("Score: %v", err)
+				}
+				wantPooled(t, res, awkwardPooled, r)
+				if res.Min < 90 {
+					t.Errorf("Min = %v: a per-frame value (every frame scores ~10) fed the result", res.Min)
+				}
+			})
+		}
+	})
 }
 
 // TestS0162_AC4_RealFfmpegPipeScoreMatchesAnIndependentFileLog is [AC-4]: against the

@@ -23,7 +23,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -91,40 +90,18 @@ func needTool(t *testing.T, name string) string {
 	return p
 }
 
-// built is the one holdfast binary this package's tests share: what they need is this tree's
-// binary, and nothing changes the tree between them.
-var built struct {
-	once sync.Once
-	dir  string
-	err  error
-	out  []byte
-}
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	if built.dir != "" {
-		_ = os.RemoveAll(built.dir)
-	}
-	os.Exit(code)
-}
-
-// buildHoldfast builds this tree's holdfast into a temporary directory, once.
+// buildHoldfast builds this tree's holdfast into a temporary directory.
 func buildHoldfast(t *testing.T, root string) string {
 	t.Helper()
 	gobin := needTool(t, "go")
-	built.once.Do(func() {
-		if built.dir, built.err = os.MkdirTemp("", "hwreport-bin-"); built.err != nil {
-			return
-		}
-		cmd := exec.Command(gobin, "build", "-o", filepath.Join(built.dir, "holdfast"), "./cmd/holdfast")
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		built.out, built.err = cmd.CombinedOutput()
-	})
-	if built.err != nil {
-		t.Fatalf("go build ./cmd/holdfast: %v\n%s", built.err, built.out)
+	bin := filepath.Join(t.TempDir(), "holdfast")
+	cmd := exec.Command(gobin, "build", "-o", bin, "./cmd/holdfast")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build ./cmd/holdfast: %v\n%s", err, out)
 	}
-	return filepath.Join(built.dir, "holdfast")
+	return bin
 }
 
 func writeExec(t *testing.T, path, body string) {
@@ -305,7 +282,6 @@ func TestHWReport_CPUReportCarriesTheFiguresAndNoHostIdentity(t *testing.T) {
 	p := newPlanted(t)
 	fakes := fakeTools(t, p)
 	out := filepath.Join(t.TempDir(), "cpu-report.json")
-	t.Parallel() // after the setup: no stand-in script is written while another test forks
 
 	_, stderr, code := runScript(t, root, scriptEnv(p, fakes), "--encoder", "cpu", "--holdfast", bin, "--out", out)
 	if code != 0 {
@@ -472,7 +448,6 @@ func TestHWReport_UnavailableEncoderWritesNoReport(t *testing.T) {
 		"for a in \"$@\"; do case \"$a\" in *vaapi*) echo 'No VA display found (stand-in: no render node)' >&2; exit 1;; esac; done\n"+
 		"PATH='"+os.Getenv("PATH")+"' exec '"+realFFmpeg+"' \"$@\"\n")
 	out := filepath.Join(t.TempDir(), "vaapi-report.json")
-	t.Parallel() // after the setup: no stand-in script is written while another test forks
 
 	_, stderr, code := runScript(t, root, scriptEnv(p, fakes), "--encoder", "vaapi", "--holdfast", bin, "--out", out)
 	if code == 0 {
@@ -525,7 +500,6 @@ func TestHWReport_HWDecodeAddsTheH264ClipAndRecordsEachDecode(t *testing.T) {
 	p := newPlanted(t)
 	fakes := fakeTools(t, p)
 	out := filepath.Join(t.TempDir(), "cpu-hw-decode-report.json")
-	t.Parallel() // after the setup: no stand-in script is written while another test forks
 
 	_, stderr, code := runScript(t, root, scriptEnv(p, fakes), "--encoder", "cpu", "--hw-decode", "--pixel-format", "yuv420p",
 		"--holdfast", bin, "--out", out)

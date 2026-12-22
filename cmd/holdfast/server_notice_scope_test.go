@@ -443,37 +443,41 @@ func TestS0175_AC7_AnEmptyVariableIsAnUnsetToken(t *testing.T) {
 // The library holds one real source and the run really transcodes it (preflightLibrary):
 // the whole of stderr is graded, which is the startup output and everything after it.
 func TestS0175_AC1_RunSaysNothingAboutAReadSurfaceItDoesNotOpen(t *testing.T) {
-	for _, token := range []string{"unset", "set"} {
-		for _, shape := range []string{"unbounded", "--limit", "--file"} {
-			t.Run(shape+", token "+token, func(t *testing.T) {
-				t.Parallel() // each is its own library and its own process
-				extra := "vmaf_enable: false\npreset: ultrafast\nserver_addr: \"" + noticeScopeBind + "\"\n"
-				if token == "set" {
-					ref, _ := readTokenRef(t)
-					extra += "server_read_token: " + ref + "\n"
-				}
-				cfgPath, _, _, src := preflightLibrary(t, extra)
-				args := []string{"run", "--config", cfgPath}
-				switch shape {
-				case "--limit":
-					args = append(args, "--limit", "1")
-				case "--file":
-					args = append(args, "--file", src)
-				}
-				code, out, errOut := cliProcessEnv(t, noticeScopeEnv(nil), args...)
-				if code != 0 {
-					t.Fatalf("AC-1: %v exited %d: %s", args, code, errOut)
-				}
-				assertNoLine(t, "AC-1", "run's output", out+errOut, "server_read_token", "without a credential")
-				undo := linesSaying(errOut, "undo_window_hours is 0")
-				if len(undo) != 1 {
-					t.Fatalf("AC-1: run logged %d undo-window line(s), want exactly 1 - the suppression is "+
-						"scoped to the read surface, not blanket. stderr:\n%s", len(undo), errOut)
-				}
-				assertLineSays(t, "AC-1", undo[0], "level=WARN")
-			})
+	// Grouped, so this test's own reported time (what the PR shards are dealt by) includes
+	// its parallel cases: a parent's time leaves out the parallel children it waits for.
+	t.Run("shapes", func(t *testing.T) {
+		for _, token := range []string{"unset", "set"} {
+			for _, shape := range []string{"unbounded", "--limit", "--file"} {
+				t.Run(shape+", token "+token, func(t *testing.T) {
+					t.Parallel() // each is its own library and its own process
+					extra := "vmaf_enable: false\npreset: ultrafast\nserver_addr: \"" + noticeScopeBind + "\"\n"
+					if token == "set" {
+						ref, _ := readTokenRef(t)
+						extra += "server_read_token: " + ref + "\n"
+					}
+					cfgPath, _, _, src := preflightLibrary(t, extra)
+					args := []string{"run", "--config", cfgPath}
+					switch shape {
+					case "--limit":
+						args = append(args, "--limit", "1")
+					case "--file":
+						args = append(args, "--file", src)
+					}
+					code, out, errOut := cliProcessEnv(t, noticeScopeEnv(nil), args...)
+					if code != 0 {
+						t.Fatalf("AC-1: %v exited %d: %s", args, code, errOut)
+					}
+					assertNoLine(t, "AC-1", "run's output", out+errOut, "server_read_token", "without a credential")
+					undo := linesSaying(errOut, "undo_window_hours is 0")
+					if len(undo) != 1 {
+						t.Fatalf("AC-1: run logged %d undo-window line(s), want exactly 1 - the suppression is "+
+							"scoped to the read surface, not blanket. stderr:\n%s", len(undo), errOut)
+					}
+					assertLineSays(t, "AC-1", undo[0], "level=WARN")
+				})
+			}
 		}
-	}
+	})
 }
 
 // TestS0175_AC8_AMalformedServerAddrStillRefusesRunAndValidate: `run` no longer DESCRIBES
