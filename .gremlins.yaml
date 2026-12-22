@@ -181,6 +181,7 @@ holdfast-slices:
       - TestStorage_AnOrdinaryDeletionIsStillADeletion
       - TestStorage_ARootEmptyFromTheStartIsNotNewlyEmpty
       - TestStorage_AMountThatAppearsAfterTheStart
+      - TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence
       - TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway
       - TestStorage_ARestoreKeepsTheRecordWhereTheSwappedFileIsMissingToo
       - TestStorage_AReplacedFileGivesUpItsOldRow

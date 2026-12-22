@@ -452,6 +452,23 @@ func TestStorage_AMountThatAppearsAfterTheStart(t *testing.T) {
 	}
 }
 
+// A directory whose storage cannot be read is not a directory known to be on the right one.
+func TestStorage_AFolderWhoseStorageCannotBeReadIsNotEvidence(t *testing.T) {
+	f := newStorageFixture(t, 3)
+	r := f.retain(t, f.dir, "film.dat")
+	moveOut(t, f.dir)
+	f.eng.storage.identify = func(p string) (string, error) {
+		if p == f.dir {
+			return "", errors.New("stale file handle")
+		}
+		return f.identify(p)
+	}
+	f.pass(t)
+	if got := f.rows(t, f.dir); got != 3 || !f.hasRecord(t, r) {
+		t.Errorf("%d of 3 rows left, undo record kept %v; want all of them and the record", got, f.hasRecord(t, r))
+	}
+}
+
 // The free-space floor releases early, through the same path, and holds the same record.
 func TestStorage_TheFreeSpaceFloorKeepsARecordWhoseStorageIsAway(t *testing.T) {
 	f := newStorageFixture(t, 1)
