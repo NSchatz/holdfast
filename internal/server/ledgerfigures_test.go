@@ -95,6 +95,7 @@ func TestSnapshot_WholeLedgerFiguresRefreshAtMostOncePerInterval(t *testing.T) {
 			t.Fatalf("buildSnapshot after the interval: %v", err)
 		}
 	}
+	settle(t, hub)
 	if cs.aggregates != 1 || cs.countRows != 2 {
 		t.Errorf("crossing the interval ran %d aggregate refreshes and %d row-total reads over 5 frames, want 1 and 2",
 			cs.aggregates, cs.countRows)
@@ -108,8 +109,8 @@ func TestSnapshot_WholeLedgerFiguresRefreshAtMostOncePerInterval_AcrossEveryPubl
 	ctx := context.Background()
 
 	for i := 0; i < 20; i++ {
-		aggregatesOf(hub.ledgerFigures(ctx, true))              // what /api/summary publishes
-		rowTotalOf(hub.ledgerFigures(ctx, true).QueueTotal, 1)  // what /api/queue publishes
+		aggregatesOf(hub.ledgerFigures(true))                   // what /api/summary publishes
+		rowTotalOf(hub.ledgerFigures(true).QueueTotal, 1)       // what /api/queue publishes
 		if _, err := hub.buildSnapshot(ctx, true); err != nil { // what a subscriber is sent
 			t.Fatalf("buildSnapshot: %v", err)
 		}
@@ -217,6 +218,11 @@ func TestSnapshot_FailedRefreshKeepsLastGoodValueOrReportsUnavailable(t *testing
 	data, err := hub.SnapshotJSON(ctx)
 	if err != nil {
 		t.Fatalf("SnapshotJSON over a failing ledger: %v", err)
+	}
+	settle(t, hub)
+	// The frame that follows the failure, not the one that went out while it was read.
+	if data, err = hub.SnapshotJSON(ctx); err != nil {
+		t.Fatalf("SnapshotJSON after the failed refresh: %v", err)
 	}
 	if cs.aggregates != 2 {
 		t.Fatalf("the failing refresh did not run: %d aggregate reads", cs.aggregates)

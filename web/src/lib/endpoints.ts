@@ -217,6 +217,8 @@ export interface Summary {
   /** null where the server answered without the per-root table. */
   roots: RootFigures[] | null;
   unattributed: RootFigures | null;
+  /** How old the candidate and projection figures of both were. null where it did not say. */
+  rootsAgeSeconds: number | null;
   aggregates: Aggregates | null;
 }
 
@@ -308,6 +310,7 @@ export function parseSummary(body: unknown): Summary | null {
     heldByUndoWindow: num(body["bytes_held_by_undo_window"]),
     roots: rootRows === null ? null : rootRows.map((r) => rootFigures(r, true)),
     unattributed: isDict(unattributed) ? rootFigures(unattributed, false) : null,
+    rootsAgeSeconds: num(body["roots_age_seconds"]),
     aggregates: aggregates(body["aggregates"]),
   };
 }

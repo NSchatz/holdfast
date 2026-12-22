@@ -79,6 +79,7 @@ func TestSnapshot_ProgressTickDoesNotRunTheAggregates_ATransitionStillRefreshes(
 	advance(ledgerFigureInterval)
 	hub.Observe(engine.Event{Path: "/lib/done.mkv", Status: store.Done})
 	frameFrom(t, sub, "the frame a transition published")
+	settle(t, hub)
 
 	if aggs, rows := cs.counts(); aggs != 1 || rows != 2 {
 		t.Errorf("a transition past the interval ran %d aggregate refreshes and %d row-total reads, want 1 and 2",

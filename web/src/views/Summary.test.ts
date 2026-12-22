@@ -253,6 +253,7 @@ describe("summary view", () => {
   it("summary view: states how old a whole-ledger figure is beside it, where the server says it is not current", async () => {
     const aged = {
       ...body,
+      roots_age_seconds: 42,
       aggregates: {
         ...body.aggregates,
         outcomes: { ...body.aggregates.outcomes, age_seconds: 30 },
@@ -263,6 +264,7 @@ describe("summary view", () => {
     const { container } = await shown(fetch);
     const captions = Array.from(container.querySelectorAll("caption")).map(textOf);
     expect(captions).toContain("Over every terminal row in the ledger: 21 counted, 0 left out, as of 30 s before this read.");
+    expect(captions).toContain("Candidate and projection figures as of 42 s before this read.");
     // The figure beside it is current, and nothing is said about its age.
     expect(captions).toContain("Over every skipped row in the ledger: 7 counted, 0 left out.");
     expect(cellsOf(container, "Output size as a share of the source")[5]).toBe(

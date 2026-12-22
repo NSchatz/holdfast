@@ -154,6 +154,9 @@
     {:else}
       <div class="scroll">
         <table aria-labelledby="roots-heading">
+          {#if ageNote(s.rootsAgeSeconds) !== ""}
+            <caption>Candidate and projection figures {ageNote(s.rootsAgeSeconds)}.</caption>
+          {/if}
           <thead>
             <tr>
               <th scope="col">Root</th>
