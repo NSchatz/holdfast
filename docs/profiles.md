@@ -1026,7 +1026,9 @@ metrics, and summarised in one notification per sweep that found a problem.
 The sweep starts no decode while the daemon is paused or the run window, `max_load` or the
 Tautulli pause says no (a decode already running finishes), runs its decodes at the lowest CPU
 priority, and resumes after a restart without decoding again a file it already checked unless
-the file changed. A decode still adds to the load average and reads every byte of a file, so on a
+the file changed. A sweep during which library storage was away
+[does not finish until it is back](design/health-sweep.md#storage-away), so the last full results
+stay. A decode still adds to the load average and reads every byte of a file, so on a
 host near its `max_load` keep `health_sweep_workers` at 1. Accepted values:
 `health_sweep_interval_hours` 0 to 87660 (ten years), `health_sweep_workers` 0 to 16; anything
 else refuses to start, naming the key. Neither is a library root knob or an encode setting, so
