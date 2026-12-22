@@ -876,7 +876,9 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"removed", p.Removed, "reclaimed_carried_bytes", p.ReclaimedCarried)
 		return
 	}
-	if p.Removed == 0 && p.Kept == 0 {
+	// Rows kept only because their absence proves nothing were reported once, where that was
+	// decided (storageGuard.confirmGone), and are not said again on every pass.
+	if p.Removed == 0 && p.Kept == storageAway {
 		return
 	}
 	e.Log.Info("ledger retention enforced (an irreversible delete of audit history)",
@@ -887,7 +889,7 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"the encoder, and deleting one would hand that file back to it on the next scan",
 			"kept_rows", p.Kept, "kept_file_still_in_the_library", stillInLibrary,
 			"kept_directory_this_run_did_not_list", notObserved,
-			"kept_storage_not_as_at_the_start", storageAway, "max_failures", e.Cfg.MaxFailures)
+			"kept_folder_empty_or_storage_changed", storageAway, "max_failures", e.Cfg.MaxFailures)
 	}
 }
 
@@ -907,7 +909,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //     failure is not an absence and is answered like an unlisted directory: keep.
 //   - On the same storage. A mount that is away leaves a directory that lists, empty, so both
 //     of the above hold for every file on it. The storage is checked at the moment of deciding,
-//     not only when the directory was listed (storageGuard.confirmGone).
+//     not only when the directory was listed (storageGuard.confirmGone), and so is whether the
+//     directory holds anything: a start made while the mount is away knows of no mount there.
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by

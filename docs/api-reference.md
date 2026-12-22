@@ -1183,8 +1183,8 @@ What a prune will never do, whatever you set:
   recorded verdict at all - which is a re-encode outright for a row parked at `max_failures` (the count was
   the only thing holding it) and for a `skipped / restored-original` row (see below). **So a row is only ever
   removed when the scan listed the directory that file should be in, the file was not there** (gone, or
-  replaced by different content) **and the storage it was on still is**
-  ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
+  replaced by different content), **the directory holds something else and the storage it was on is still
+  there** ([storage that goes away](filesystem.md#storage-that-goes-away)). Retention bounds what your library has *finished with*.
 
   A row whose recorded decision inputs have MOVED is re-opened by the scan whether it was pruned or not -
   that is the point of recording them - but re-opening runs the guards again rather than the encoder, and a
@@ -1204,17 +1204,20 @@ What a prune will never do, whatever you set:
 one of them is load-bearing, so **its ledger is bounded by the library and not by `history_retention_rows`,
 and a prune pass may remove nothing at all**. The ledger can therefore sit above the bound; the retention
 pass logs how many rows it kept, and splits them into the files that are still in the library, the
-directories this run could not list, and the storage that is not what it was at the start. If your `jobs.db` is large because your library is large, this key is
-not the tool for it: that is one row per file you own, and deleting it would cost you a second lossy
-generation of the file it describes.
+directories this run could not list, and the files whose absence proves nothing: their folder is empty
+or cannot be read, or their storage is not what it was at the start. Rows of that last kind are not
+reported on every pass where they are the only ones kept. If your `jobs.db` is large because your library
+is large, this key is not the tool for it: that is one row per file you own, and deleting it would cost
+you a second lossy generation of the file it describes.
 
 **Known limitations.** The bound is a **row count** only - there is no age-based or per-status policy. It
 does not shrink `jobs.db` on disk: pruning bounds the rows, and SQLite reuses the freed pages (there is no
 `VACUUM`). Non-terminal rows are never pruned - they are work, not history. Rows under a directory the run
 could not list are kept, deliberately and indefinitely: an unmounted subtree looks exactly like a library
-you emptied, and pruning on that absence would re-encode the lot when it came back. With retention enabled,
-each pass stats the files behind the terminal rows it examines, which is one extra stat per row on top of
-the scan that just ran. And with retention disabled (the default) the table's growth is visible through the
+you emptied, and pruning on that absence would re-encode the lot when it came back. Rows of files missing
+from an empty folder are kept until it holds something. With retention enabled, each pass stats the file
+behind each terminal row it examines, on top of the scan that just ran; for one that is missing it looks
+at the file once more and, before and after that, at its folder and its storage. And with retention disabled (the default) the table's growth is visible through the
 metrics that already exist: `holdfast_queue_depth{state}` is read from the store on every scrape, over every
 status including the terminal ones.
 
