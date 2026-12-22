@@ -1,0 +1,190 @@
+// Package procwatch ends a child process that has stopped doing anything, and bounds how long
+// what it leaves behind can hold its caller.
+//
+// A process is STUCK when nothing it does has moved for the whole limit: no progress its caller
+// saw, no change in its output's size, next to no CPU time and next to no I/O. How long it has
+// run is never asked, so a slow encode is not a stuck one (docs/encode-stall.md).
+package procwatch
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+const (
+	// DefaultLimit is how long nothing may move. docs/encode-stall.md says what it rests on.
+	DefaultLimit = 30 * time.Minute
+	// PipeDelay is how long after a process has ended a pipe something else still holds open is
+	// waited for.
+	PipeDelay = 5 * time.Second
+
+	defaultEvery = 5 * time.Second
+	defaultGrace = 5 * time.Second
+
+	// idleCPUShare is the part of the limit a process must spend on a CPU to count as moving: one
+	// hundredth of one core. A stuck ffmpeg still wakes to write its progress reports.
+	idleCPUShare = 100
+	// idleIO is the bytes read and written that count as moving. Half an hour of ffmpeg's own
+	// progress reports is under 2 MiB.
+	idleIO = 16 << 20
+)
+
+// StallError is the error of a process that was ended because it was stuck. It is always a
+// failure, whatever the process's exit status was.
+type StallError struct {
+	// Quiet is how long nothing had moved.
+	Quiet time.Duration
+}
+
+func (e *StallError) Error() string {
+	return fmt.Sprintf("stalled: for %s it reported no progress, its output did not change size, and it used "+
+		"next to no CPU time and did next to no I/O, so it was ended", e.Quiet.Round(time.Second))
+}
+
+// Options are one watch's settings. The zero value of each but Output is its default.
+type Options struct {
+	// Output is the file the process writes, "" where there is none.
+	Output string
+	Limit  time.Duration
+	// Every is how often the process is looked at, and Grace how long it has to end after SIGTERM.
+	Every, Grace time.Duration
+	// ProcRoot replaces /proc.
+	ProcRoot string
+}
+
+// Contain makes a cancelled cmd take its descendants with it, and stops one that outlives cmd
+// from holding Wait open through an inherited pipe. cmd is one of exec.CommandContext, not started yet.
+//
+// The descendants are found by their parent and are not put in a process group of their own: a
+// signal to holdfast's group would then no longer reach its encoder.
+func Contain(cmd *exec.Cmd) {
+	cmd.WaitDelay = PipeDelay
+	cmd.Cancel = func() error {
+		below := descendants("/proc", cmd.Process.Pid)
+		err := cmd.Process.Kill()
+		signalAll("/proc", below, syscall.SIGKILL)
+		return err
+	}
+}
+
+// Watch is one process being watched.
+type Watch struct {
+	o      Options
+	p      *os.Process
+	moved  atomic.Bool
+	exited chan struct{}
+	done   chan struct{}
+	// stall is written before done is closed, and read only after.
+	stall *StallError
+}
+
+// Start watches p until Stop.
+func Start(p *os.Process, o Options) *Watch {
+	if o.Limit <= 0 {
+		o.Limit = DefaultLimit
+	}
+	if o.Every <= 0 {
+		o.Every = defaultEvery
+	}
+	if o.Grace <= 0 {
+		o.Grace = defaultGrace
+	}
+	if o.ProcRoot == "" {
+		o.ProcRoot = "/proc"
+	}
+	w := &Watch{o: o, p: p, exited: make(chan struct{}), done: make(chan struct{})}
+	go w.run()
+	return w
+}
+
+// Moved says the caller saw the process make progress.
+func (w *Watch) Moved() { w.moved.Store(true) }
+
+// Stop ends the watch once the process has been waited for, and returns the stall the watch
+// ended it for, or nil.
+func (w *Watch) Stop() *StallError {
+	close(w.exited)
+	<-w.done
+	return w.stall
+}
+
+func (w *Watch) run() {
+	defer close(w.done)
+	tick := time.NewTicker(w.o.Every)
+	defer tick.Stop()
+	j := judge{limit: w.o.Limit, most: 2 * w.o.Every}
+	last := time.Now()
+	for {
+		select {
+		case <-w.exited:
+			return
+		case <-tick.C:
+		}
+		now := time.Now()
+		s, ok := read(w.o.ProcRoot, w.p.Pid, w.o.Output)
+		stuck := j.step(s, ok, w.moved.Swap(false), now.Sub(last))
+		last = now
+		if stuck {
+			w.stall = &StallError{Quiet: j.quiet}
+			w.end()
+			return
+		}
+	}
+}
+
+// end asks the process and its descendants to stop, then kills what is left of them.
+func (w *Watch) end() {
+	below := descendants(w.o.ProcRoot, w.p.Pid)
+	_ = w.p.Signal(syscall.SIGTERM)
+	signalAll(w.o.ProcRoot, below, syscall.SIGTERM)
+	select {
+	case <-w.exited:
+	case <-time.After(w.o.Grace):
+		below = append(below, descendants(w.o.ProcRoot, w.p.Pid)...)
+		_ = w.p.Kill()
+	}
+	signalAll(w.o.ProcRoot, below, syscall.SIGKILL)
+}
+
+// sample is what a process and its descendants have done so far.
+type sample struct {
+	cpu     time.Duration
+	io      int64
+	size    int64
+	stopped bool
+}
+
+// judge decides from successive samples whether a process is stuck.
+type judge struct {
+	limit time.Duration
+	// most is the longest one step may count for: the time since the last step can hold a pause
+	// of this process too, in which the watched one could not move either.
+	most time.Duration
+
+	have  bool
+	mark  sample
+	quiet time.Duration
+}
+
+// step takes the sample made elapsed after the last one and reports whether the process is stuck.
+// A sample that could not be read (ok false) decides nothing, so it never ends a process.
+func (j *judge) step(s sample, ok, moved bool, elapsed time.Duration) bool {
+	switch {
+	case !ok:
+		j.have, j.quiet = false, 0
+		return false
+	case !j.have || moved || s.size != j.mark.size ||
+		s.cpu < j.mark.cpu || s.cpu-j.mark.cpu >= j.limit/idleCPUShare ||
+		s.io < j.mark.io || s.io-j.mark.io >= idleIO:
+		j.have, j.mark, j.quiet = true, s, 0
+		return false
+	case s.stopped:
+		return false
+	}
+	j.quiet += min(elapsed, j.most)
+	return j.quiet >= j.limit
+}
