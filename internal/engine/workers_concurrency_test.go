@@ -1008,7 +1008,7 @@ func TestS0163_AC13_ConcurrentSwapsInOneDirectoryKeepTheUndoAccountingWhole(t *t
 				t.Errorf("staging the sibling's retention: %v", err)
 				return
 			}
-			eng.undo().discard(context.Background(), sibling)
+			eng.undo().discard(context.Background(), sibling, sibling)
 			if _, err := os.Stat(area); !os.IsNotExist(err) {
 				t.Errorf("the sibling's discard did not prune the area (%v), so the case proves nothing", err)
 			}

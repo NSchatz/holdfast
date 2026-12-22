@@ -207,7 +207,11 @@ holdfast-slices:
       - TestUndoLeftover_IsRemovedBeforeASwapThatRecordsNothing
       - TestUndoLeftover_NothingIsSwappedWhereItCannotBeRemoved
       - TestUndoLeftover_ADryRunLeavesIt
-      - TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames
+      - TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy
+      - TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink
+      - TestUndoTwoNames_AJobThatGivesUpKeepsTheOtherJobsOriginal
+      - TestUndoTwoNames_ALinkRecordedUnderTheOtherNameIsNoLeftover
+      - TestUndoTwoNames_ACopysRecordIsNotThisLinks
       - TestUndoLeftover_ASlowSweepDropsNoNewerRecord
       - TestUndoLeftover_AJobSentBackSpendsTheBound
       - TestSwapRecord_ASwapThatReportedAnErrorCanBeUndone

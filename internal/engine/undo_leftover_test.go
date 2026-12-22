@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,18 +102,23 @@ func TestUndoLeftover_ADryRunLeavesIt(t *testing.T) {
 	}
 }
 
-// A job that gives up its swap drops the link it took. Where it reused one a live record names,
-// and the source changed under it, that link is the last copy of an original still promised.
-func TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames(t *testing.T) {
+// A job that gives up its swap drops the link it took, while its source is still that very file.
+// Where the source was replaced the link may be the last copy, and the log then names it, unless a
+// live record already does.
+func TestUndoLeftover_AnAbandonedSwapKeepsWhatMayBeTheLastCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
+		replaced bool
 		recorded bool
 		unlisted bool
 		kept     bool
+		said     string
 	}{
-		{"recorded", true, false, true},
-		{"not recorded", false, false, false},
-		{"nobody can say", true, true, true},
+		{"source in place", false, false, false, false, ""},
+		{"source in place, recorded", false, true, false, true, ""},
+		{"source replaced", true, false, false, true, "the link to that original is kept"},
+		{"source replaced, recorded", true, true, false, true, ""},
+		{"nobody can say", true, true, true, true, "could not establish whether an undo record names this link"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newUndoRig(t, nil, "tv")
@@ -124,11 +130,14 @@ func TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames(t *testing.T) {
 				}
 			}
 			r.eng.hookAfterRetain = func(string) error {
-				r.replace(t, src)
 				if tc.unlisted {
 					r.eng.Store = unlistedStore{r.ts}
 				}
-				return nil
+				if tc.replaced {
+					r.replace(t, src)
+					return nil
+				}
+				return errors.New("given up")
 			}
 			r.process(t, src)
 			if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Failed {
@@ -137,8 +146,64 @@ func TestUndoLeftover_AnAbandonedSwapKeepsALinkARecordNames(t *testing.T) {
 			if exists(link) != tc.kept || (tc.kept && sha256f(t, link) != sum) {
 				t.Errorf("link there = %v, want %v with the original's bytes", exists(link), tc.kept)
 			}
+			named := false
+			for _, l := range strings.Split(r.logs.String(), "\n") {
+				if strings.Contains(l, `"level":"WARN"`) && strings.Contains(l, link) {
+					named = true
+					if tc.said == "" || !strings.Contains(l, tc.said) {
+						t.Errorf("logged %s, want %q", l, tc.said)
+					}
+				}
+			}
+			if named != (tc.said != "") {
+				t.Errorf("a warning named the link = %v, want %v:\n%s", named, tc.said != "", r.logs)
+			}
 		})
 	}
+}
+
+// The question to the ledger takes time, and the source can be replaced meanwhile. So the source is
+// looked at after it, right before the link would go.
+func TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*config.Config)
+	}{{"an abandoned swap", nil}, {"a leftover, with the window off", windowOff}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src, link := r.leftover(t, retainedPathFor)
+			sum := sha256f(t, src)
+			r.restart(t, tc.change)
+			r.eng.hookAfterRetain = func(string) error { return errors.New("given up") }
+			next := ""
+			r.eng.Store = &askedStore{r.ts, func() {
+				if next == "" && encoded(r.rec, src) {
+					next = r.replace(t, src)
+				}
+			}}
+			r.process(t, src)
+			if next == "" {
+				t.Fatal("the ledger was not asked after the encode")
+			}
+			if !exists(link) || sha256f(t, link) != sum {
+				t.Errorf("link there = %v; the last copy of the original is gone", exists(link))
+			}
+			if sha256f(t, src) != next {
+				t.Error("the new file was overwritten")
+			}
+		})
+	}
+}
+
+// askedStore calls asked each time the undo records are listed.
+type askedStore struct {
+	store.Store
+	asked func()
+}
+
+func (s *askedStore) ListRetained(ctx context.Context) ([]store.Retained, error) {
+	s.asked()
+	return s.Store.ListRetained(ctx)
 }
 
 // Two processes sweep the same ledger. The slow one has listed the expired records when the other

@@ -2938,7 +2938,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		retained = r
 		if e.hookAfterRetain != nil {
 			if herr := e.hookAfterRetain(retained); herr != nil {
-				u.discard(ctx, retained)
+				u.discard(ctx, f, retained)
 				_ = os.Remove(tmp)
 				out.Reason = "aborted after retaining the original: " + herr.Error()
 				record(store.Failed, GateSwap, out)
@@ -2965,7 +2965,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// link count for nothing and orphan a name in the retention area.
 	abandon := func() {
 		if retained != "" {
-			e.undo().discard(ctx, retained)
+			e.undo().discard(ctx, f, retained)
 		}
 	}
 
