@@ -1,14 +1,17 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -45,13 +48,16 @@ func stallHelper(s s0157Script, out string) {
 	}
 }
 
-// stallSetup is s0157Setup with a stall limit of a second and a half.
+// quickStall is a stall watch for a test to wait out.
+var quickStall = procwatch.Options{Limit: 1500 * time.Millisecond, Every: 50 * time.Millisecond,
+	Grace: 500 * time.Millisecond}
+
+// stallSetup is s0157Setup under quickStall.
 func stallSetup(t *testing.T, script *s0157Script, mutate func(*config.Config)) *s0157Rig {
 	t.Helper()
 	r := s0157Setup(t, script, MemoryBound{}, mutate)
 	enc := r.eng.Enc.(FFmpegEncoder)
-	enc.stall = procwatch.Options{Limit: 1500 * time.Millisecond, Every: 50 * time.Millisecond,
-		Grace: 500 * time.Millisecond}
+	enc.stall = quickStall
 	r.eng.Enc = enc
 	return r
 }
@@ -102,5 +108,37 @@ func TestEncodeStall_ALiveEncodeIsNotEnded(t *testing.T) {
 	}
 	if n := len(r.records(t, stallMsg)); n != 0 {
 		t.Errorf("%d stall records for a live encode", n)
+	}
+}
+
+// TestEncodeStall_AStuckHardwareEncodeFallsBackToSoftware: under hw_fallback software a stall is a
+// failed hardware encode like any other, and the job is encoded again with cpu.
+func TestEncodeStall_AStuckHardwareEncodeFallsBackToSoftware(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	d, bin := t.TempDir(), t.TempDir()
+	src := filepath.Join(d, "movie.mkv")
+	mkH264(t, ffmpeg, src, "8M")
+	stub, log := filepath.Join(bin, "ffmpeg"), filepath.Join(bin, "hardware.log")
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = hevc_vaapi ] && { echo x >> " + log +
+		"; exec sleep 300; }; done\nexec " + ffmpeg + " \"$@\"\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	eng := buildEngine(t, ffmpeg, ffprobe, d, nil, func(c *config.Config) {
+		c.Encoder, c.HWFallback = "vaapi", config.HWFallbackSoftware
+		cfg = *c
+	})
+	eng.Enc = FFmpegEncoder{FFmpeg: stub, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), stall: quickStall}
+	eng.Hardware = Hardware{"vaapi": usable(true, true)}
+	if err := eng.RunOneshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	o, status, ok := outcomeFor(t, eng.Store.(*testStore), src)
+	if !ok || status != store.Done || o.Encoder != "cpu" {
+		t.Fatalf("%v %q encoder %q reason %q, want done with cpu", ok, status, o.Encoder, o.Reason)
+	}
+	if n := len(readLines(t, log)); n != 1 {
+		t.Errorf("the hardware encode ran %d times, want 1", n)
 	}
 }

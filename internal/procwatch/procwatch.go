@@ -7,7 +7,10 @@
 package procwatch
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync/atomic"
@@ -31,6 +34,12 @@ const (
 	// idleIO is the bytes read and written that count as moving. Half an hour of ffmpeg's own
 	// progress reports is under 2 MiB.
 	idleIO = 16 << 20
+
+	// blindLooks is how many looks in a row fail before that is said. One can fail because the
+	// process has just ended.
+	blindLooks = 3
+	// defaultPatience is how long one look waits for the output's size.
+	defaultPatience = time.Second
 )
 
 // StallError is the error of a process that was ended because it was stuck. It is always a
@@ -54,6 +63,12 @@ type Options struct {
 	Every, Grace time.Duration
 	// ProcRoot replaces /proc.
 	ProcRoot string
+	// Log takes the one record of a watch that cannot see its process. nil is slog.Default().
+	Log *slog.Logger
+
+	// stat replaces the look at Output, and patience how long its answer is waited for.
+	stat     func(string) (os.FileInfo, error)
+	patience time.Duration
 }
 
 // Contain makes a cancelled cmd take its descendants with it, and stops one that outlives cmd
@@ -64,9 +79,7 @@ type Options struct {
 func Contain(cmd *exec.Cmd) {
 	cmd.WaitDelay = PipeDelay
 	cmd.Cancel = func() error {
-		below := descendants("/proc", cmd.Process.Pid)
-		err := cmd.Process.Kill()
-		signalAll("/proc", below, syscall.SIGKILL)
+		_, err := signalTree("/proc", cmd.Process, syscall.SIGKILL)
 		return err
 	}
 }
@@ -96,6 +109,15 @@ func Start(p *os.Process, o Options) *Watch {
 	if o.ProcRoot == "" {
 		o.ProcRoot = "/proc"
 	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.stat == nil {
+		o.stat = os.Stat
+	}
+	if o.patience <= 0 {
+		o.patience = defaultPatience
+	}
 	w := &Watch{o: o, p: p, exited: make(chan struct{}), done: make(chan struct{})}
 	go w.run()
 	return w
@@ -117,7 +139,8 @@ func (w *Watch) run() {
 	tick := time.NewTicker(w.o.Every)
 	defer tick.Stop()
 	j := judge{limit: w.o.Limit, most: 2 * w.o.Every}
-	last := time.Now()
+	size := sizer{path: w.o.Output, stat: w.o.stat, patience: w.o.patience}
+	last, blind := time.Now(), 0
 	for {
 		select {
 		case <-w.exited:
@@ -125,8 +148,16 @@ func (w *Watch) run() {
 		case <-tick.C:
 		}
 		now := time.Now()
-		s, ok := read(w.o.ProcRoot, w.p.Pid, w.o.Output)
-		stuck := j.step(s, ok, w.moved.Swap(false), now.Sub(last))
+		s, err := read(w.o.ProcRoot, w.p.Pid)
+		if err == nil {
+			blind = 0
+		} else if blind++; blind == blindLooks {
+			w.o.Log.Warn("a child process cannot be watched for a stall: its /proc entry cannot be read",
+				"pid", w.p.Pid, "err", err.Error())
+		}
+		seen := false
+		s.size, seen = size.look()
+		stuck := j.step(s, err == nil && seen, w.moved.Swap(false), now.Sub(last))
 		last = now
 		if stuck {
 			w.stall = &StallError{Quiet: j.quiet}
@@ -138,16 +169,69 @@ func (w *Watch) run() {
 
 // end asks the process and its descendants to stop, then kills what is left of them.
 func (w *Watch) end() {
-	below := descendants(w.o.ProcRoot, w.p.Pid)
-	_ = w.p.Signal(syscall.SIGTERM)
-	signalAll(w.o.ProcRoot, below, syscall.SIGTERM)
+	below, _ := signalTree(w.o.ProcRoot, w.p, syscall.SIGTERM)
 	select {
 	case <-w.exited:
 	case <-time.After(w.o.Grace):
-		below = append(below, descendants(w.o.ProcRoot, w.p.Pid)...)
-		_ = w.p.Kill()
+		_, _ = signalTree(w.o.ProcRoot, w.p, syscall.SIGKILL)
 	}
+	// Those that outlived their parent are nobody's descendants now.
 	signalAll(w.o.ProcRoot, below, syscall.SIGKILL)
+}
+
+// signalTree signals p and its descendants, and returns those. A process that has been waited for has
+// none: its pid may be another's by now. p.Signal tells, and the pid was still p's before a signal
+// that reached p.
+func signalTree(root string, p *os.Process, sig syscall.Signal) ([]stat, error) {
+	below := descendants(root, p.Pid)
+	if err := p.Signal(sig); err != nil {
+		return nil, err
+	}
+	signalAll(root, below, sig)
+	return below, nil
+}
+
+// sizer looks at a file's size without waiting on its filesystem: a mount that does not answer
+// blocks a stat for as long as it is away. At most one look is outstanding.
+type sizer struct {
+	path     string
+	stat     func(string) (os.FileInfo, error)
+	patience time.Duration
+	answer   chan sizeAnswer
+}
+
+type sizeAnswer struct {
+	size int64
+	ok   bool
+}
+
+// look returns the size, 0 for a file that is not there. ok is false where no answer came within
+// patience.
+func (z *sizer) look() (size int64, ok bool) {
+	if z.path == "" {
+		return 0, true
+	}
+	if z.answer == nil {
+		answer := make(chan sizeAnswer, 1)
+		z.answer = answer
+		go func() {
+			fi, err := z.stat(z.path)
+			if err == nil {
+				answer <- sizeAnswer{fi.Size(), true}
+				return
+			}
+			answer <- sizeAnswer{0, errors.Is(err, fs.ErrNotExist)}
+		}()
+	}
+	late := time.NewTimer(z.patience)
+	defer late.Stop()
+	select {
+	case a := <-z.answer:
+		z.answer = nil
+		return a.size, a.ok
+	case <-late.C:
+		return 0, false
+	}
 }
 
 // sample is what a process and its descendants have done so far.

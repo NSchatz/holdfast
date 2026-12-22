@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -43,6 +45,18 @@ func TestJudge_OnlyAProcessNothingMovesInIsStuck(t *testing.T) {
 		{name: "a stuck ffmpeg's own progress reports are not I/O", sample: func(i int) sample {
 			return sample{io: int64(i) * 60 << 10, cpu: time.Duration(i) * 100 * time.Millisecond}
 		}, stuckAt: 30},
+		{name: "the CPU time goes back at minute 20, as when a child ends", sample: func(i int) sample {
+			if i < 20 {
+				return sample{cpu: time.Hour}
+			}
+			return sample{cpu: time.Minute}
+		}, stuckAt: 50},
+		{name: "the I/O count goes back at minute 20", sample: func(i int) sample {
+			if i < 20 {
+				return sample{io: 1 << 40}
+			}
+			return sample{io: 1 << 30}
+		}, stuckAt: 50},
 		{name: "a stopped process", sample: func(int) sample { return sample{stopped: true} }},
 		{name: "stopped from minute 10 to 40", sample: func(i int) sample {
 			return sample{stopped: i > 10 && i <= 40}
@@ -214,4 +228,166 @@ func TestContain_CancelTakesTheDescendants(t *testing.T) {
 		t.Errorf("a cancelled process was called stalled: %v", stall)
 	}
 	assertGone(t, pid)
+}
+
+// TestStart_TheDefaultsProductionRunsWith: 30 minutes is what docs/encode-stall.md argues for.
+func TestStart_TheDefaultsProductionRunsWith(t *testing.T) {
+	cmd := sleeper(t)
+	w := Start(cmd.Process, Options{})
+	defer w.Stop()
+	if o := w.o; o.Limit != 30*time.Minute || o.Every != 5*time.Second || o.Grace != 5*time.Second || o.ProcRoot != "/proc" ||
+		o.patience != time.Second {
+		t.Errorf("limit %v, every %v, grace %v, proc %q, patience %v", o.Limit, o.Every, o.Grace, o.ProcRoot, o.patience)
+	}
+}
+
+// sleeper is a process that does nothing until the test ends.
+func sleeper(t *testing.T) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command("sleep", "300")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd
+}
+
+func alive(pid int) bool {
+	s, ok := readStat("/proc", pid)
+	return ok && s.state != "Z"
+}
+
+// procEntry writes the /proc entry of one process: ticks of CPU time in each of the four counters,
+// and io bytes in each of the two, or no io file for a negative io.
+func procEntry(t *testing.T, root string, pid, parent int, state, start string, ticks, io int) {
+	t.Helper()
+	dir := filepath.Join(root, strconv.Itoa(pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := strconv.Itoa(ticks)
+	line := strconv.Itoa(pid) + " (a) b) " + state + " " + strconv.Itoa(parent) + strings.Repeat(" 7", 9) +
+		strings.Repeat(" "+c, 4) + " 7 7 7 7 " + start + " 7\n"
+	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if io < 0 {
+		return
+	}
+	n := strconv.Itoa(io)
+	if err := os.WriteFile(filepath.Join(dir, "io"), []byte("rchar: "+n+"\nwchar: "+n+"\nsyscr: 9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRead_CountsTheWholeTreeAndNothingElse(t *testing.T) {
+	root := t.TempDir()
+	procEntry(t, root, 100, 1, "S", "5", 1, 10)
+	procEntry(t, root, 101, 100, "S", "5", 100, 1000)
+	procEntry(t, root, 102, 101, "T", "5", 10000, 100000)
+	procEntry(t, root, 200, 1, "S", "5", 1000000, 10000000)
+	got, err := read(root, 100)
+	want := sample{cpu: 4 * 10101 * clockTick, io: 2 * 101010, stopped: true}
+	if err != nil || got != want {
+		t.Errorf("read %+v (%v), want %+v", got, err, want)
+	}
+}
+
+// TestWatch_ABlindWatchEndsNothingAndSaysSoOnce: a process whose io file cannot be read has not been
+// seen doing nothing.
+func TestWatch_ABlindWatchEndsNothingAndSaysSoOnce(t *testing.T) {
+	cmd, root := sleeper(t), t.TempDir()
+	procEntry(t, root, cmd.Process.Pid, 1, "S", "5", 1, -1)
+	var logs bytes.Buffer
+	o := fast()
+	o.ProcRoot, o.Log = root, slog.New(slog.NewTextHandler(&logs, nil))
+	w := Start(cmd.Process, o)
+	time.Sleep(2 * time.Second)
+	if stall := w.Stop(); stall != nil || !alive(cmd.Process.Pid) {
+		t.Errorf("the process was ended unseen: %v", stall)
+	}
+	if n := strings.Count(logs.String(), "cannot be watched"); n != 1 {
+		t.Errorf("%d records, want 1: %s", n, logs.String())
+	}
+}
+
+// deadMount is a stat that does not answer until it is released, and counts its callers.
+type deadMount struct {
+	back  chan struct{}
+	calls atomic.Int32
+}
+
+func (d *deadMount) stat(path string) (os.FileInfo, error) {
+	d.calls.Add(1)
+	<-d.back
+	return os.Stat(path)
+}
+
+// TestWatch_AnOutputOnAMountThatDoesNotAnswer: the look at the output blocks neither the watch nor
+// Stop, looks do not pile up, and nothing is ended while there is no answer. Once the mount is back
+// a process that is still stuck is ended.
+func TestWatch_AnOutputOnAMountThatDoesNotAnswer(t *testing.T) {
+	watch := func(t *testing.T) (*exec.Cmd, *deadMount, *Watch) {
+		cmd, d := sleeper(t), &deadMount{back: make(chan struct{})}
+		o := fast()
+		o.Output, o.stat, o.patience = filepath.Join(t.TempDir(), "out"), d.stat, 20*time.Millisecond
+		return cmd, d, Start(cmd.Process, o)
+	}
+	t.Run("then it is back", func(t *testing.T) {
+		cmd, d, w := watch(t)
+		time.Sleep(3 * time.Second)
+		if !alive(cmd.Process.Pid) {
+			t.Error("the process was ended while its output could not be looked at")
+		}
+		if n := d.calls.Load(); n != 1 {
+			t.Errorf("%d looks outstanding, want 1", n)
+		}
+		close(d.back)
+		assertGone(t, cmd.Process.Pid)
+		if stall := w.Stop(); stall == nil {
+			t.Error("no stall after the mount came back")
+		}
+	})
+	t.Run("Stop does not wait for it", func(t *testing.T) {
+		_, d, w := watch(t)
+		defer close(d.back)
+		time.Sleep(300 * time.Millisecond)
+		stopped := make(chan *StallError, 1)
+		go func() { stopped <- w.Stop() }()
+		select {
+		case stall := <-stopped:
+			if stall != nil {
+				t.Errorf("stall %v", stall)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Stop waits for the mount")
+		}
+	})
+}
+
+// A pid is reused: only the process that was seen is signalled.
+func TestSignals_DoNotReachAStranger(t *testing.T) {
+	stranger := sleeper(t).Process.Pid
+	s, ok := readStat("/proc", stranger)
+	if !ok {
+		t.Fatal("no stat of a live process")
+	}
+	s.start += "1"
+	signalAll("/proc", []stat{s}, syscall.SIGKILL)
+
+	// ended has been waited for, and its pid now has the stranger as its child.
+	ended := exec.Command("true")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	procEntry(t, root, ended.Process.Pid, 1, "S", "5", 1, 1)
+	procEntry(t, root, stranger, ended.Process.Pid, "S", "5", 1, 1)
+	if below, err := signalTree(root, ended.Process, syscall.SIGKILL); err == nil || below != nil {
+		t.Errorf("an ended process was signalled: %v, %v", below, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !alive(stranger) {
+		t.Error("a process that only shares a pid was killed")
+	}
 }

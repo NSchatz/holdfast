@@ -896,8 +896,9 @@ needs none. A worker has no port to probe: watch its log and its exit status.
 - **Resumable transfers.** An upload that fails is sent again from its first byte, inside the
   same lease, and so is an http-mode source download.
 - **mTLS**, and any per-node credential or login.
-- **A maximum lease lifetime.** A worker that keeps heartbeating keeps its job, as a hung local
-  encode keeps its worker ([docs/design/nodes.md](design/nodes.md#gate-slots)).
+- **A maximum lease lifetime.** A worker that keeps heartbeating keeps its job
+  ([docs/design/nodes.md](design/nodes.md#gate-slots)). Each worker ends an encode of its own that has
+  stopped doing anything ([docs/encode-stall.md](encode-stall.md)).
 
 ## GPU passthrough
 
