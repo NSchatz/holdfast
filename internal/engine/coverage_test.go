@@ -231,7 +231,7 @@ type countingPlatform struct {
 	c *listingCounter
 }
 
-func (p countingPlatform) ReadDir(dir string) ([]startup.Entry, error) {
+func (p countingPlatform) ReadDir(dir string) (startup.Info, []startup.Entry, error) {
 	p.c.count(dir)
 	return p.Platform.ReadDir(dir)
 }
