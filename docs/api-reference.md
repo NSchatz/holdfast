@@ -1127,7 +1127,8 @@ alone by every later run, whether or not a record of them survived.
 
 With the [undo window](undo.md) open, the report also names the link it holds to the original. If the
 swap was applied, that link may be the only copy left, so holdfast neither restores nor releases it:
-move it over the source path to go back, or remove it by hand once you are sure.
+move it over the source path to go back, or remove it by hand once you are sure. Put back, it is a file
+like any other: a later run encodes it again unless `exclude_paths` keeps it out.
 
 Moving a replacement to that name is itself a write into the media directory, and the failure that
 strands a replacement is often the same failure that denies the write - a library that has gone

@@ -682,7 +682,7 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 	case store.AppliedDespiteError:
 		// First, for the reason ProcessFile records it first. The replacement was observed at the
 		// source's own path, whatever path the swap was meant to publish to.
-		e.recordRetained(ctx, f, f, retained, srcRec.SizeBytes)
+		_ = e.recordRetained(ctx, f, f, retained, srcRec.SizeBytes)
 		e.Log.Warn("APPLIED DESPITE ERROR ("+report+")", "file", f,
 			"cause", causeOrNone(cause), "storage", cls.String(),
 			"observed", dec.Observed, "replacement_record", replRec.String())

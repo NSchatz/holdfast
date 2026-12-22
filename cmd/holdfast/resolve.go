@@ -223,6 +223,7 @@ func resolveOne(ctx context.Context, st store.Store, id int64, determination, re
 		fmt.Fprintln(stdout, "    the undo window's link to the original. If the swap was applied it may be the only copy left.")
 		fmt.Fprintln(stdout, "    holdfast has no undo record for it: `holdfast restore` cannot put it back and nothing removes it.")
 		fmt.Fprintln(stdout, "    This command leaves it alone too. Move it over the source path to go back, or remove it by hand.")
+		fmt.Fprintln(stdout, "    Put back, it is a file like any other: a later run encodes it again unless exclude_paths keeps it out.")
 	}
 
 	if determination == "" {

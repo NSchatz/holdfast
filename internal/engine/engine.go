@@ -3065,7 +3065,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// changed, and a shutdown that dropped these writes would leave an original nothing can
 	// restore or release, and a swap no row reports.
 	if final == f {
-		e.recordRetained(ctx, f, final, retained, fi.Size())
+		// The original's name is gone either way, so there is nothing to hold back where the
+		// record cannot be written: recordRetained has said so.
+		_ = e.recordRetained(ctx, f, final, retained, fi.Size())
 	}
 
 	// Durability after the swap (TRANSCODE-17). fsync the parent directory so the
@@ -3090,7 +3092,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			abandon()
 			return fmt.Errorf("fsync parent dir after rename of %s: %w", final, dirErr)
 		}
-		e.recordRetained(ctx, f, final, retained, fi.Size())
+		if err := e.recordRetained(ctx, f, final, retained, fi.Size()); err != nil {
+			// The original still has its own name, and is not removed for a promise nobody wrote
+			// down: both files stay, as above, and the next scan's collision guard says so. The
+			// link is then only a second name for the original, so it goes. The job FAILED, which
+			// an operator can read on its row and which spends a bounded run's count: a ledger
+			// that refuses this record refuses the next file's too.
+			abandon()
+			out.Reason = "the undo record of the original could not be written (" + err.Error() + "), so the original was not " +
+				"removed: it and its replacement, " + final + ", are both on disk"
+			afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
+			return fmt.Errorf("record the original of %s before removing it: %w", f, err)
+		}
 		// Test seam (TRANSCODE-16 fixture c): simulate a crash in the window between the
 		// rename and the delete. nil in production, so this is a no-op there.
 		if e.hookAfterRename != nil {
@@ -3102,7 +3115,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				return err
 			}
 		}
-		if err := os.Remove(f); err != nil {
+		// Looked at again, right before: the flush and the ledger write above can each take
+		// seconds, and what is at the path by now may be a newer file that nothing retained.
+		if !stillTheOriginal(f, key, retained) {
+			e.Log.Warn("transcoded ok, but the file at the source path is no longer the one that was encoded, so it is not removed",
+				"file", f, "replacement", final, "entry", key, "now", probe.Fingerprint(f))
+		} else if err := os.Remove(f); err != nil {
 			e.Log.Warn("transcoded ok but could not remove original", "file", f, "err", err)
 		}
 		// Persist the removal too. Unlike the rename this is best-effort: a lost removal
@@ -3121,6 +3139,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// The swap has committed, so the gated sidecars may now appear under their own names.
 	if sidecars != nil {
 		out.SubtitleSidecars = store.RecordSidecars(e.publishSidecars(f, dir, sidecars, fi.Mode().Perm()&^0o111))
+	}
+	if undoneAlready(f, key, final) {
+		// A done row would report a file that is not there, and count its source as space won.
+		e.Log.Info("what the swap published is not there any more (restored or removed), so no done row is written", "file", f, "replacement", final)
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
+		return nil
 	}
 	// The sizes either side of the swap. fi was stat'd at entry (the pre-encode
 	// source), so SourceBytes is accurate even though f may already be gone (a
