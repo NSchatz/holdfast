@@ -245,7 +245,7 @@ func TestRetentionUndo_APruneRemovesNoRetentionRecordAndNoRetainedByte(t *testin
 // TestRetentionUndo_TheParkRowARestoreWritesSurvivesEveryPruneAndIsNotReEncoded is the
 // sharp case, and it is criterion 6 read through UNDO-6's own reconciliation.
 //
-// A restore does not merely move bytes. `recordRestoreInJobs` deletes the done row of the
+// A restore does not merely move bytes. It deletes the done row of the
 // encode it removed and writes a `skipped` / `restored-original` row for the original -
 // and that row is the ONLY thing standing between the restored file and the encoder. The
 // gates that passed the encode the operator has just rejected will pass it again, and

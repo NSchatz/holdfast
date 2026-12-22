@@ -1,0 +1,122 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func liveRecord(source, swapped, retained string) Retained {
+	return Retained{SourcePath: source, SwappedPath: swapped, RetainedPath: retained, SourceBytes: 9,
+		SwappedFingerprint: "4:100", RetainedAt: 100, ExpiresAt: 200}
+}
+
+// TestRetain_NeverReplacesALiveRecord is the last line in front of an earlier original, whatever
+// the caller did: a live record is the only thing that can restore or release what it names.
+func TestRetain_NeverReplacesALiveRecord(t *testing.T) {
+	const film = "/lib/film.mkv"
+	earlier := liveRecord(film, film, "/lib/.holdfast-undo/first")
+	later := liveRecord(film, "/lib/film.mp4", "/lib/.holdfast-undo/second")
+	later.SourceBytes, later.SwappedFingerprint, later.RetainedAt, later.ExpiresAt = 7, "3:150", 150, 250
+	again := later
+	again.RetainedPath = earlier.RetainedPath
+
+	for _, tc := range []struct {
+		name    string
+		arrange func(ctx context.Context, s *SQLite) error
+		write   Retained
+		refused bool
+	}{
+		{"no record", func(context.Context, *SQLite) error { return nil }, later, false},
+		{"a live record of another original", func(ctx context.Context, s *SQLite) error { return s.Retain(ctx, earlier) }, later, true},
+		{"a live record of the same retained file", func(ctx context.Context, s *SQLite) error { return s.Retain(ctx, earlier) }, again, false},
+		{"a restored record", func(ctx context.Context, s *SQLite) error {
+			return errors.Join(s.Retain(ctx, earlier), s.MarkRestored(ctx, film, 120))
+		}, later, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ctx := openTest(t), context.Background()
+			if err := tc.arrange(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+			err := s.Retain(ctx, tc.write)
+			if errors.Is(err, ErrRetentionLive) != tc.refused || (err != nil) != tc.refused {
+				t.Fatalf("Retain = %v, want refused = %v", err, tc.refused)
+			}
+			want := tc.write
+			if tc.refused {
+				want = earlier
+			}
+			got, err := s.ListRetained(ctx)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("ListRetained = %+v, %v; want one live record", got, err)
+			}
+			want.Stamp = got[0].Stamp
+			if got[0] != want {
+				t.Errorf("the ledger holds %+v, want %+v", got[0], want)
+			}
+		})
+	}
+}
+
+// TestLiveRetentionsAt_NamesEveryLiveRecordOfAPath covers what GetRetained cannot answer: a
+// restored record at the path itself does not hide a live one that swapped a file to it.
+func TestLiveRetentionsAt_NamesEveryLiveRecordOfAPath(t *testing.T) {
+	s, ctx := openTest(t), context.Background()
+	for _, r := range []Retained{
+		liveRecord("/lib/a.mkv", "/lib/a.mkv", "/r/1"),
+		liveRecord("/lib/a.mp4", "/lib/a.mkv", "/r/2"),
+		liveRecord("/lib/b.mkv", "/lib/b.mkv", "/r/3"),
+	} {
+		if err := s.Retain(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(path string) string {
+		t.Helper()
+		rows, err := s.LiveRetentionsAt(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.RetainedPath)
+		}
+		return strings.Join(out, " ")
+	}
+	for path, want := range map[string]string{"/lib/a.mkv": "/r/1 /r/2", "/lib/a.mp4": "/r/2", "/lib/c.mkv": ""} {
+		if got := at(path); got != want {
+			t.Errorf("LiveRetentionsAt(%s) = %q, want %q", path, got, want)
+		}
+	}
+	if err := s.MarkRestored(ctx, "/lib/a.mkv", 150); err != nil {
+		t.Fatal(err)
+	}
+	if got := at("/lib/a.mkv"); got != "/r/2" {
+		t.Errorf("with the record at the path itself restored: %q, want the live /r/2", got)
+	}
+	_ = s.Close()
+	if rows, err := s.LiveRetentionsAt(ctx, "/lib/a.mkv"); err == nil {
+		t.Errorf("a ledger that could not be read answered %+v and no error", rows)
+	}
+}
+
+// A restore's row takes the place of a done row too, whose savings stay in the lifetime total.
+func TestRecordRestored_KeepsTheReclaimedTotal(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	if ok, err := s.Claim(ctx, "/m/a.mkv", "9:1", "w0", 3, DecisionInputs{}); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	was, is := int64(100), int64(30)
+	if err := s.Finish(ctx, "/m/a.mkv", "9:1", Done, &Outcome{SourceBytes: &was, OutputBytes: &is}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRestored(ctx, "/m/a.mkv", "9:1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ReclaimedTotal(ctx); err != nil || got != was-is {
+		t.Errorf("reclaimed = %d, %v, want %d", got, err, was-is)
+	}
+}

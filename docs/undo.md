@@ -108,9 +108,7 @@ a pass releases it on its own schedule, and the hardlink guard counts it as hold
 Two leftovers are handled when a new retention of the same original is taken. A second link
 an interrupted earlier run left at that name, with no record behind it, is moved to the new
 name, so the original ends with one retained name. One a live record still names is an
-earlier retention in its own right: it is left alone, the new retention is not taken - the
-file is skipped as `undo-retention-failed` - and the file is swapped on the first scan after
-that record's window has closed.
+earlier retention in its own right, and [the file waits for it](#an-earlier-original-is-still-held).
 
 **A retained original is never a source.** The scan does not enumerate the retention
 area, and a retained original is excluded by name whatever extension it carries - the
@@ -124,6 +122,35 @@ a second link. A run interrupted between taking the link and completing the swap
 otherwise park the very file the window was protecting - so a link this tool can PROVE
 is its own (the same inode, and either a live retention record or the retained name it
 would itself have chosen) is discounted. A foreign extra link still skips, unchanged.
+
+<a id="an-earlier-original-is-still-held"></a>
+
+**A file waits while an earlier original is held at its path.** A record is the only thing that
+can restore or release the original it names, and there is one per path. So while a live record
+names a file's path, holdfast does not process that file: a film you download over a swapped one,
+a file found there while the first storage is away, or holdfast's own output after you change
+`encoder`. The record counts whether the path is the one its original came from or the one its
+swap produced, and it counts for the path a container-changing swap would publish to. It holds
+with the window turned off too, because the originals already held can still be restored.
+
+The file is left as it is and recorded as skipped, `earlier-original-held`, with no failure
+counted. The log line names the record, where its original is, and when its window closes. A file
+that already has a row, such as the done row of the swap itself, keeps that row. There is nothing
+to do: the first scan after that original is restored or released takes the file. With
+`undo_retain_until_played` set that can be later than the window, up to the ceiling. To get the
+earlier original back after its replacement was itself replaced, copy it by hand from the path the
+log names: `holdfast restore` refuses to overwrite the newer file.
+
+This is checked before the job starts, again before its encode, and once more just before the
+swap. A ledger that cannot answer means no swap. The one record that does not hold a file back is
+one an interrupted run left for that very file, still linked to it: the swap finishes and brings
+the record up to date. With the window off that file waits as well, since no new record would be
+written.
+
+What this does not cover is an original with no record: a run that stops between the swap and the
+write of its record leaves the original in `.holdfast-undo`, and no command lists, restores or
+releases it. The log line `swapped, but could not record the retained original` names it where
+holdfast was still able to log.
 
 ## When the window closes
 
@@ -286,6 +313,10 @@ things: a ledger read for that path reports the restore rather than the swap tha
 just been undone, and the next scan does **not** re-encode the file - through the very
 gates that passed the encode you rejected. Change the file and it is a new fingerprint,
 a new row, and an ordinary candidate again.
+
+That row is written before the original is moved back, and it replaces any other row for the same
+file. So a daemon that scans while you restore finds it in place. If the ledger cannot be written,
+the restore refuses with nothing moved: without the row, the next scan would encode the file again.
 
 ## Deliberately not offered
 
