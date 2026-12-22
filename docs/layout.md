@@ -12,6 +12,9 @@ Where each part of the repository lives and what it owns.
   rename, after checking the new root holds the files recorded; LOCAL for the same reason),
   `export`, `validate`, `version`.
 - `internal/engine` - the orchestrator. `ProcessFile` runs the skip guards, the encode, the gates and the swap.
+- `internal/event` - what the engine tells its observers: the `Event` and `Progress` types and the closed skip and gate
+  vocabularies. A leaf, so the packages that only observe do not import the engine; `internal/engine` re-exports it, and
+  a new token is declared here.
 - `internal/startup` - the whole-run start-or-refuse decision over the storage every path sits on, taken before anything else runs.
 - `internal/probe` - ffprobe/ffmpeg inspection: codec, bitrate, duration, packets.
 - `internal/hdr` - colour, HDR and pixel-format fidelity.

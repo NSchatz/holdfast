@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -25,7 +25,7 @@ func TestMetrics_ADryRunsDecisionsAreCountedUnderTheirOwnOutcome(t *testing.T) {
 
 	src := int64(4_000_000)
 	for i := 0; i < 3; i++ {
-		m.Observe(engine.Event{
+		m.Observe(event.Event{
 			Status:  store.WouldTranscode,
 			Outcome: &store.Outcome{SourceCodec: "h264", SourceBytes: &src},
 		})
@@ -131,7 +131,7 @@ func TestMetrics_NoNewMetricNameIsPublished(t *testing.T) {
 	seedFinishedHealthSweep(t, st) // so the health sweep gauges, absent until then, are published
 	m := New(st, nil)
 	src := int64(1024)
-	m.Observe(engine.Event{
+	m.Observe(event.Event{
 		Status:  store.WouldTranscode,
 		Outcome: &store.Outcome{SourceCodec: "h264", SourceBytes: &src},
 	})

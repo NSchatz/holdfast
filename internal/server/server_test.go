@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/metrics"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -250,7 +250,7 @@ func TestHub_BroadcastsSnapshotOnEvent(t *testing.T) {
 	defer unsub()
 	drainFrames(sub) // the subscription's own first frame; the broadcast is the subject here
 
-	h.hub.Observe(engine.Event{Path: "/lib/x.mkv", Status: store.Encoding})
+	h.hub.Observe(event.Event{Path: "/lib/x.mkv", Status: store.Encoding})
 
 	select {
 	case data := <-sub:
@@ -270,9 +270,9 @@ func TestHub_BroadcastsSnapshotOnEvent(t *testing.T) {
 // doneEvent builds the Done event the engine emits for a swap that reclaimed n bytes.
 // Since TRANSCODE-13 the reclaimed figure is DERIVED from the two sizes the Outcome
 // records rather than carried as its own field, so a test states both.
-func doneEvent(reclaimed int64) engine.Event {
+func doneEvent(reclaimed int64) event.Event {
 	src, out := reclaimed+1000, int64(1000)
-	return engine.Event{
+	return event.Event{
 		Status:  store.Done,
 		Outcome: &store.Outcome{SourceBytes: &src, OutputBytes: &out},
 	}
@@ -282,7 +282,7 @@ func TestHub_BytesReclaimedAccumulates(t *testing.T) {
 	h := newHarness(t, "")
 	h.hub.Observe(doneEvent(100))
 	h.hub.Observe(doneEvent(250))
-	h.hub.Observe(engine.Event{Status: store.Skipped}) // 0 - must not change the total
+	h.hub.Observe(event.Event{Status: store.Skipped}) // 0 - must not change the total
 	if got := h.hub.BytesReclaimed(); got != 350 {
 		t.Fatalf("bytes reclaimed = %d, want 350", got)
 	}
@@ -455,7 +455,7 @@ func TestHistoryEndpoint_ReturnsAReasonForFailedAndSkipped(t *testing.T) {
 	}
 	mustClaim(t, st, "/lib/thin.mkv", "4:4")
 	if err := st.Finish(ctx, "/lib/thin.mkv", "4:4", store.Skipped,
-		&store.Outcome{Reason: engine.SkipLowBitrate}, 3); err != nil {
+		&store.Outcome{Reason: event.SkipLowBitrate}, 3); err != nil {
 		t.Fatal(err)
 	}
 
@@ -487,9 +487,9 @@ func TestHistoryEndpoint_ReturnsAReasonForFailedAndSkipped(t *testing.T) {
 	if !ok {
 		t.Fatalf("skipped job absent from history: %+v", got.History)
 	}
-	if skipped.Reason != engine.SkipLowBitrate {
+	if skipped.Reason != event.SkipLowBitrate {
 		t.Errorf("skipped job reason = %q, want the guard token %q - an operator must not have to read the logs to learn WHICH guard fired",
-			skipped.Reason, engine.SkipLowBitrate)
+			skipped.Reason, event.SkipLowBitrate)
 	}
 }
 
@@ -825,7 +825,7 @@ func seedOverCap(t *testing.T, st *store.SQLite) (done, skipped, queued int) {
 	for i := 0; i < skipped; i++ {
 		p := "/lib/over/skip" + strconv.Itoa(i) + ".mkv"
 		mustClaim(t, st, p, "s:s")
-		if err := st.Finish(ctx, p, "s:s", store.Skipped, &store.Outcome{Reason: engine.SkipLowBitrate}, 3); err != nil {
+		if err := st.Finish(ctx, p, "s:s", store.Skipped, &store.Outcome{Reason: event.SkipLowBitrate}, 3); err != nil {
 			t.Fatalf("seed skipped: %v", err)
 		}
 	}
@@ -856,11 +856,11 @@ func snapshotOf(t *testing.T, hub *Hub) snapshot {
 
 // progressEvent builds the live progress report the engine emits for a running encode.
 // dur is the source duration the position is measured against; nil is UNKNOWN.
-func progressEvent(path string, positionSec float64, dur *float64) engine.Event {
-	return engine.Event{
+func progressEvent(path string, positionSec float64, dur *float64) event.Event {
+	return event.Event{
 		Path:     path,
 		Status:   store.Encoding,
-		Progress: &engine.Progress{PositionSec: positionSec, DurationSec: dur},
+		Progress: &event.Progress{PositionSec: positionSec, DurationSec: dur},
 	}
 }
 
@@ -1038,7 +1038,7 @@ func TestSnapshot_TerminalJobStopsReportingProgress(t *testing.T) {
 	if err := h.st.Finish(context.Background(), "/lib/active.mkv", "1:1", store.Done, nil, 3); err != nil {
 		t.Fatal(err)
 	}
-	h.hub.Observe(engine.Event{Path: "/lib/active.mkv", Status: store.Done})
+	h.hub.Observe(event.Event{Path: "/lib/active.mkv", Status: store.Done})
 
 	if got := h.hub.liveProgressCount(); got != 0 {
 		t.Errorf("live progress entries = %d after the job went terminal, want 0", got)
@@ -1183,7 +1183,7 @@ func TestSnapshot_LiveProgressIsDroppedOnAnyExitFromEncoding(t *testing.T) {
 				t.Fatalf("Advance to %s: %v", tc.status, err)
 			}
 			if tc.announced {
-				h.hub.Observe(engine.Event{Path: "/lib/active.mkv", Status: tc.status, Worker: "w0"})
+				h.hub.Observe(event.Event{Path: "/lib/active.mkv", Status: tc.status, Worker: "w0"})
 			}
 
 			row := queueRowFor(t, snapshotOf(t, h.hub), "/lib/active.mkv")
@@ -1238,8 +1238,8 @@ func TestSnapshot_AggregatesAreWholeLedgerWhileRowsStayCapped(t *testing.T) {
 		t.Errorf("outcome counts = %v, want done=%d skipped=%d - the whole table, not the %d rows shipped",
 			counts, done, skipped, len(snap.History))
 	}
-	if got := snap.Aggregates.SkipsByGuard.Buckets; len(got) != 1 || got[0].Key != engine.SkipLowBitrate || got[0].Count != int64(skipped) {
-		t.Errorf("skip breakdown = %+v, want %d rows under %q", got, skipped, engine.SkipLowBitrate)
+	if got := snap.Aggregates.SkipsByGuard.Buckets; len(got) != 1 || got[0].Key != event.SkipLowBitrate || got[0].Count != int64(skipped) {
+		t.Errorf("skip breakdown = %+v, want %d rows under %q", got, skipped, event.SkipLowBitrate)
 	}
 	if snap.Aggregates.SizeRatio.Counted != int64(done-1) {
 		t.Errorf("size ratio counted %d rows, want the %d done rows that recorded sizes",
@@ -1389,7 +1389,7 @@ func TestSnapshot_OneUnreadableAggregateStillShipsEverythingElse(t *testing.T) {
 	sub, unsub := hub.Subscribe(ctx)
 	defer unsub()
 	drainFrames(sub) // the subscription's own first frame; the broadcast is the subject here
-	hub.Observe(engine.Event{Path: "/lib/x.mkv", Status: store.Encoding})
+	hub.Observe(event.Event{Path: "/lib/x.mkv", Status: store.Encoding})
 	select {
 	case data := <-sub:
 		var got snapshot

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
-	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/event"
 	"github.com/NSchatz/holdfast/internal/secret"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -259,7 +259,7 @@ func assertNoCredential(t *testing.T, h *recorder) {
 // run drives a hook over events the way the engine does and waits for every request to
 // finish: it starts the hook, observes each event, and drains with a bound far longer than
 // the work.
-func run(t *testing.T, targets []Target, log *slog.Logger, events ...engine.Event) {
+func run(t *testing.T, targets []Target, log *slog.Logger, events ...event.Event) {
 	t.Helper()
 	h := NewHook(targets, log)
 	h.Start()
@@ -271,8 +271,8 @@ func run(t *testing.T, targets []Target, log *slog.Logger, events ...engine.Even
 	}
 }
 
-func swapped(path string) engine.Event {
-	return engine.Event{Path: path, Status: store.Done, Outcome: &store.Outcome{}}
+func swapped(path string) event.Event {
+	return event.Event{Path: path, Status: store.Done, Outcome: &store.Outcome{}}
 }
 
 // shortTimeout shortens the per-request timeout for one test.
