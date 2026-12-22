@@ -284,7 +284,8 @@ jobs:
 
   # internal/engine's fast tests, under -race: the ones its mutation slice names. .gremlins.yaml
   # (holdfast-slices) is their only list. The command reds on a list it cannot read, an empty one,
-  # a name the package does not have, and a named test that did not run and pass.
+  # a name the package does not have, and a named test that did not run and pass. Four go test
+  # processes share the list, one per core: the tests mostly wait for ffmpeg.
   engine-fast:
     needs: plan
     if: needs.plan.outputs.engine_fast == 'true'
@@ -308,7 +309,7 @@ jobs:
           echo "/opt/dynhdr-tools/bin" >> "$GITHUB_PATH"
 
       - name: the engine's fast tests (the slice in .gremlins.yaml, -race)
-        run: go run ./scripts/mutation-gate slice --package internal/engine --race
+        run: go run ./scripts/mutation-gate slice --package internal/engine --race --lanes 4
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the
