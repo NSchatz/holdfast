@@ -189,6 +189,8 @@ holdfast-slices:
       - TestStorage_StorageThatReturnsDuringTheLookIsStillItself
       - TestStorage_StorageThatCannotBeOpenedOverABareStartIsRemembered
       - TestStorage_AMountWithoutARecordOfItsOwnIsNoOrdinaryFolder
+      - TestStorage_ALinkThatLeadsNowhereIsNoDeletedFolder
+      - TestStorage_AMountThatLeavesBeforeTheTableIsReadIsNotAnOrdinaryFolder
       - TestStorage_APathWhereStorageChangedProvesNothingAgain
       - TestStorage_AMountOnlyASwapHasSeenIsRemembered
       - TestStorage_AMountLostBetweenTheWalkAndTheEngineIsAway

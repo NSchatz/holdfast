@@ -25,6 +25,7 @@ package engine
 // a root and a mount carry the emptiness rule.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,8 +45,13 @@ const (
 	storageEmptied      = "it is empty and was not before"
 	storageUnidentified = "its storage could not be identified: "
 	storageUnlisted     = "it could not be listed: "
-	storageUncovered    = "holdfast does not read it: it is excluded, or the startup walk could not read it or declined it"
+	storageDangling     = "it is a link that leads nowhere: the storage it led to is away, or the folder was deleted"
+	storageUncovered    = "it is excluded, or the startup walk could not read it or declined it"
+	storageUnchecked    = "this run was started for one file, and did not check this library root"
 )
+
+// errStorageMoved is a directory that changed while it was being looked at.
+var errStorageMoved = errors.New("it changed while it was being looked at")
 
 // storagePoint is a library root, a mount beneath one, or where a mount appeared later.
 type storagePoint struct {
@@ -65,7 +71,7 @@ type storageGuard struct {
 	// Set once, before the first question.
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
-	declined map[string]bool // what the walk met and did not cover
+	declined map[string]string // what the walk did not cover, and why
 
 	mu     sync.Mutex
 	points map[string]storagePoint // by cleaned path
@@ -88,17 +94,20 @@ func (e *Engine) recordStorage(res startup.Result) {
 	e.storageOnce.Do(func() {
 		g := &e.storage
 		g.walk, g.excluded = res.Storage, e.Cfg.DirectoryExcluded()
-		g.declined, g.points = map[string]bool{}, map[string]storagePoint{}
+		g.declined, g.points = map[string]string{}, map[string]storagePoint{}
 		for _, dir := range res.Uncovered {
-			g.declined[dir] = true
+			g.declined[dir] = storageUncovered
 		}
 		for _, dir := range slices.Concat(e.Cfg.LibraryRoots, res.Mounts) {
 			dir = filepath.Clean(dir)
 			if was, covered := res.Storage.Directory(dir); covered {
 				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
 			} else {
-				g.declined[dir] = true
+				g.declined[dir] = storageUncovered
 			}
+		}
+		for _, root := range res.Unclassified {
+			g.declined[filepath.Clean(root)] = storageUnchecked
 		}
 	})
 }
@@ -176,7 +185,10 @@ func (g *storageGuard) check(dir string) (at, why string) {
 	dir = filepath.Clean(dir)
 	var chain []string // the points at or above dir, nearest first
 	for d := dir; ; d = filepath.Dir(d) {
-		if g.declined[d] || g.excluded(d) {
+		if why, ok := g.declined[d]; ok {
+			return d, why
+		}
+		if g.excluded(d) {
 			return d, storageUncovered
 		}
 		if _, ok := g.point(d); ok {
@@ -208,6 +220,10 @@ func (g *storageGuard) check(dir string) (at, why string) {
 		}
 		switch {
 		case notThere(err):
+			// A link that is still there says that what it led to was not deleted through it.
+			if _, err := os.Lstat(d); err == nil {
+				unknownAt, unknown = d, storageDangling
+			}
 		case err != nil:
 			unknownAt, unknown = d, storageUnidentified+err.Error()
 		case other:
@@ -224,7 +240,8 @@ func (g *storageGuard) check(dir string) (at, why string) {
 // isOther reports whether dir, beneath a point that was above, is on a mount of its own. A
 // mount of the SAME filesystem shows only as another inode, and so does a folder deleted and
 // made again; the mount table tells those two apart, and is asked once for each such folder.
-// Where it cannot be read there is no answer, which is an error.
+// Where it cannot be read there is no answer, which is an error; nor is there where dir changed
+// before the table was read, since the answer is then about something else.
 func (g *storageGuard) isOther(host startup.Platform, dir string, live, above startup.Info) (bool, error) {
 	if live.DevID != above.DevID || live.Region.FS != above.Region.FS {
 		return true, nil
@@ -244,6 +261,9 @@ func (g *storageGuard) isOther(host startup.Platform, dir string, live, above st
 	mounted, err := host.MountPoint(dir)
 	if err != nil || mounted {
 		return mounted, err
+	}
+	if again, err := host.Inspect(dir); err != nil || again != live {
+		return false, errStorageMoved
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -312,8 +332,8 @@ func (g *storageGuard) report(log *slog.Logger, at, why string) {
 	g.mu.Unlock()
 	switch {
 	case known:
-	case why == storageUncovered:
-		log.Info("the undo record of a missing original is kept: holdfast does not read the folder it was in, "+
+	case why == storageUncovered || why == storageUnchecked:
+		log.Info("the undo record of a missing original is kept: this run does not read the folder it was in, "+
 			"so it cannot tell a deleted file from missing storage", "path", at, "why", why)
 	default:
 		log.Warn("library storage is not what it was at the start, so a file missing there is not taken as deleted: "+

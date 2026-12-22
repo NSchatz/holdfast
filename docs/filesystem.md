@@ -295,22 +295,29 @@ What else to know:
 - **The three numbers can repeat.** FUSE and network filesystems choose their own, and a disk
   attached under a device number that was in use before can answer with all three the same (XFS
   does). Another library put in place of the first is then not noticed, and files missing from it
-  are taken as deleted. Restart holdfast when you change what is mounted at a path.
+  are taken as deleted.
+- **A restart accepts what is mounted now.** Put another library at a path and restart, and files
+  of the first that are missing from it count as deleted. The rows and undo records of the first
+  library are safe only if it is mounted there again before holdfast next runs.
 - **An automount** that was idle when holdfast started may have been recorded by its trigger
   rather than by what it mounts. It is then held until a restart that finds it mounted, so open
-  it before holdfast starts. One that goes idle later is not affected.
+  it before holdfast starts. One that goes idle later is mounted again by the look itself, and
+  is held only if it comes back under another device number or inode.
 - **Some mounts come back as another device**, or with another inode at their root: network and
   FUSE mounts, and a disk that is given another device number. They stay held until a restart.
   That keeps rows and records for longer than needed and loses nothing. The same goes for a
   filesystem whose inode numbers change while it stays mounted.
 - **Every root and mount is looked at first**, at the start of each pass, so one that has stopped
-  answering holds up the pass. `holdfast run --file` looks only at the root its file is under and
-  the mounts beneath that root.
+  answering holds up the pass. `holdfast run --file` checks only the root its file is under and
+  the mounts beneath that root, but it does still look for expired originals under every root.
 - **A mount that comes and goes between two passes**, with no swap on it, is never seen.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.
 - **A file that is a symbolic link** is judged by the folder the link is in. If the link leads to
   other storage and that goes away, its ledger row can be removed, and the file is looked at
   again when it returns.
+- **A link to a folder** that leads nowhere is not a deleted folder: what was behind it is kept
+  until the link leads somewhere again or is deleted too. A link into a mount that went away is
+  not noticed if the bare mountpoint holds a folder of the same name.
 - **Storage that goes away and comes back within one decision**, between two checks a moment
   apart, is not noticed.

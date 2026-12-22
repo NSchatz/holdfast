@@ -633,6 +633,57 @@ func TestStorage_AMountWithoutARecordOfItsOwnIsNoOrdinaryFolder(t *testing.T) {
 	}
 }
 
+// A link into a mount dangles when that mount goes away, and the mount is not above it to be
+// asked about. While the link is there the folder it led to is not taken as deleted.
+func TestStorage_ALinkThatLeadsNowhereIsNoDeletedFolder(t *testing.T) {
+	var first, link string
+	f := newStorageFixture(t, 1, func(f *storageFixture, c *config.Config) {
+		first = filepath.Join(filepath.Dir(f.root), "first")
+		link = filepath.Join(first, "link")
+		show := filepath.Join(f.nas, "show")
+		mustWrite(t, filepath.Join(show, "a.dat"))
+		mustWrite(t, filepath.Join(first, "b.dat"))
+		if err := os.Symlink(show, link); err != nil {
+			t.Fatal(err)
+		}
+		// A bind mount of the library's own filesystem, so the link shows no other device.
+		f.disks[first], f.disks[f.nas], f.inodes[f.nas] = diskRoot, diskRoot, "-bound"
+		c.LibraryRoots = []string{first, f.root}
+	})
+	r := f.retain(t, link, "film.dat")
+	moveOut(t, f.nas)
+	f.inodes[f.nas], f.mounted[f.nas] = "", false
+	f.pass(t)
+	if !f.hasRecord(t, r) {
+		t.Errorf("the undo record of an original behind a link into a mount that is away was dropped:\n%s", f.logs)
+	}
+	mustRemove(t, link)
+	f.pass(t)
+	if f.hasRecord(t, r) {
+		t.Errorf("the record was kept once the link itself had been deleted:\n%s", f.logs)
+	}
+}
+
+// A mount that goes away between the look at a folder and the read of the mount table is not
+// remembered as an ordinary folder: the table's answer was about what lay beneath it.
+func TestStorage_AMountThatLeavesBeforeTheTableIsReadIsNotAnOrdinaryFolder(t *testing.T) {
+	f := newStorageFixture(t, 1)
+	f.inodes[f.dir], f.mounted[f.dir] = "-mounted", true
+	f.after = func(path string) {
+		if path == f.dir {
+			f.after = nil
+			f.inodes[f.dir], f.mounted[f.dir] = "", false
+		}
+	}
+	if _, why := f.eng.storage.check(f.dir); !strings.HasPrefix(why, storageUnidentified) {
+		t.Errorf("a folder that changed under the look is judged %q, want no answer", why)
+	}
+	f.inodes[f.dir], f.mounted[f.dir] = "-mounted", true
+	if _, why := f.eng.storage.check(f.dir); why != storageOther {
+		t.Errorf("the same mount, back again, is judged %q, want %q", why, storageOther)
+	}
+}
+
 // Two storages at one path in one process: which of them a missing file was on is unknown, so
 // nothing is concluded there again, whatever is there now.
 func TestStorage_APathWhereStorageChangedProvesNothingAgain(t *testing.T) {
@@ -786,7 +837,7 @@ func TestStorage_AnExcludedMountIsLeftAlone(t *testing.T) {
 	if strings.Contains(f.logs.String(), awayText) {
 		t.Errorf("the owner was warned about storage they excluded:\n%s", f.logs)
 	}
-	if got := f.logged("INFO", "holdfast does not read the folder"); got != 1 {
+	if got := f.logged("INFO", "this run does not read the folder", storageUncovered); got != 1 {
 		t.Errorf("%d lines say why the record is kept, want 1:\n%s", got, f.logs)
 	}
 }
@@ -806,7 +857,15 @@ func TestStorage_ARunNarrowedToOneRootLeavesTheOthersAlone(t *testing.T) {
 		}
 		return nil
 	}
+	r := f.retain(t, other, "gone.dat")
+	mustRemove(t, r.RetainedPath)
 	f.pass(t)
+	if !f.hasRecord(t, r) {
+		t.Error("the undo record of a missing original under a root this run did not check was dropped")
+	}
+	if got := f.logged("INFO", "this run does not read the folder", storageUnchecked); got != 1 {
+		t.Errorf("%d lines say that this run did not check the root, want 1:\n%s", got, f.logs)
+	}
 }
 
 // A mount the walk declined for another reason, here a second view of a folder it had already
