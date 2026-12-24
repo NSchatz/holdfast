@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/NSchatz/holdfast/internal/language"
 )
 
 // Settings are the audio keys one job's profile resolved to. The zero value is every key
@@ -235,7 +237,7 @@ func Derive(set Settings, carried []Source, container string, measure MeasureFun
 				skip.Reason = ReasonContainer
 			case stereoCarried(carried, src.Language):
 				skip.Reason = ReasonStereoCarried
-			case added[src.Language]:
+			case added[language.Key(src.Language)]:
 				skip.Reason = ReasonDownmixAdded
 			default:
 				enc, reason := set.encodeAs(src, true)
@@ -244,7 +246,7 @@ func Derive(set Settings, carried []Source, container string, measure MeasureFun
 					break
 				}
 				enc.Action = ActionDownmix
-				added[src.Language] = true
+				added[language.Key(src.Language)] = true
 				appended = append(appended, enc)
 				continue
 			}
@@ -326,7 +328,7 @@ func (s Settings) encodeAs(src Source, downmix bool) (Op, string) {
 // among the carried tracks.
 func stereoCarried(carried []Source, lang string) bool {
 	for _, s := range carried {
-		if !s.Commentary && s.Channels == 2 && s.Language == lang {
+		if !s.Commentary && s.Channels == 2 && language.Same(s.Language, lang) {
 			return true
 		}
 	}

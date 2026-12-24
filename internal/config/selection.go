@@ -69,6 +69,10 @@ const noLanguages = "none"
 // jpn]`, `[jpn, eng]` and `[eng, jpn, eng]` decide every file identically - and two
 // profiles that behave identically must digest identically, which is only true if one
 // function produces the text both readings use.
+//
+// The one exception is a language written with its other code: `[ger]` and `[deu]` decide
+// every file identically (language.Key, read where a tag is compared) and digest apart. This
+// text keeps the code as written, so that no digest a row already carries is moved.
 func canonicalLanguages(list []string) []string {
 	seen := make(map[string]struct{}, len(list))
 	out := make([]string, 0, len(list))
@@ -133,6 +137,12 @@ type LanguageCodeError struct {
 func (e *LanguageCodeError) Error() string {
 	return fmt.Sprintf("%s %q is not a language code: it must be three alphabetic characters (an ISO "+
 		"639-2 code, e.g. eng, jpn, fre), compared case-insensitively", e.Key, e.Value)
+}
+
+// SelectsStreams reports whether this profile can leave an audio or subtitle track out of a
+// replacement at all: it lists languages for one of the two, or drops commentary.
+func (p Profile) SelectsStreams() bool {
+	return len(p.AudioLanguageCodes()) > 0 || len(p.SubtitleLanguageCodes()) > 0 || !p.CommentaryKept()
 }
 
 // CommentaryKept reports whether container-marked commentary streams are carried forward

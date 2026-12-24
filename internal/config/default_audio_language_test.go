@@ -35,6 +35,49 @@ func TestDefaultAudioLanguage_MovesTheDigestOnlyWhereSet(t *testing.T) {
 	}
 }
 
+// A language's two codes decide every file alike, and the digest still tells them apart: it is
+// taken over the code as written, so a digest a row carries stays the one its configuration has.
+func TestLanguageKeys_ADigestKeepsTheCodeAsWritten(t *testing.T) {
+	base := Profile{Encoder: "cpu", CRF: 22, Preset: "slow", PixelFormat: "auto", ContainerExt: "mkv"}
+	ger, deu := base, base
+	ger.AudioLanguages, ger.SubtitleLanguages, ger.DefaultAudioLanguage = []string{"ger", "ENG"}, []string{"ger"}, "ger"
+	deu.AudioLanguages, deu.SubtitleLanguages, deu.DefaultAudioLanguage = []string{"deu", "ENG"}, []string{"deu"}, "deu"
+	for name, c := range map[string]struct {
+		p    Profile
+		want string
+	}{"ger": {ger, "eng,ger|ger|ger"}, "deu": {deu, "deu,eng|deu|deu"}} {
+		got := strings.Join([]string{renderLanguages(c.p.AudioLanguages), renderLanguages(c.p.SubtitleLanguages),
+			renderDefaultAudioLanguage(c.p.DefaultAudioLanguage)}, "|")
+		if got != c.want {
+			t.Errorf("%s: the digest reads %q, want %q", name, got, c.want)
+		}
+	}
+	if ger.Digest() == deu.Digest() {
+		t.Error("two texts digest alike")
+	}
+}
+
+// Only a list or dropped commentary can leave a track out, which is what `plan` asks before it
+// reads a file's streams.
+func TestSelectsStreams_OnlyWhereATrackCanBeLeftOut(t *testing.T) {
+	no := false
+	yes := true
+	for name, c := range map[string]struct {
+		p    Profile
+		want bool
+	}{
+		"nothing set":        {Profile{}, false},
+		"commentary kept":    {Profile{KeepCommentary: &yes, DefaultAudioLanguage: "eng", RemuxOnly: &yes}, false},
+		"audio_languages":    {Profile{AudioLanguages: []string{"eng"}}, true},
+		"subtitle_languages": {Profile{SubtitleLanguages: []string{"eng"}}, true},
+		"commentary dropped": {Profile{KeepCommentary: &no}, true},
+	} {
+		if got := c.p.SelectsStreams(); got != c.want {
+			t.Errorf("%s: SelectsStreams() = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // default_audio_language lives where audio_languages lives: a top-level default a root
 // inherits, and a root's own value replacing it.
 func TestDefaultAudioLanguage_IsARootKnobWithATopLevelDefault(t *testing.T) {

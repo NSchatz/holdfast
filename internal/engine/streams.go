@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/language"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -82,9 +83,10 @@ const VmafSkippedRemuxOnly = "remux-only-video-identical"
 //   - VIDEO and ATTACHMENT streams are always carried, attached pictures included. The
 //     language keys are about audio and subtitles; a cover picture is neither, and the
 //     multi-video parity the gate already holds is kept by carrying every one of them.
-//   - An AUDIO or SUBTITLE stream is carried when its language matches its list
-//     (case-insensitively) or the list is empty, and dropped when the container marks it
-//     as commentary and commentary is not kept.
+//   - An AUDIO or SUBTITLE stream is carried when its language is in its list or the list
+//     is empty, and dropped when the container marks it as commentary and commentary is
+//     not kept. The list names languages, so it finds one whichever of that language's
+//     codes the source wrote (language.Key): `deu` keeps a track tagged `ger`.
 //   - A stream with NO language tag, an empty one, or the undefined code `und` is carried
 //     whatever a language list says.
 //   - If applying the audio selection would leave the output with NO audio at all, every
@@ -161,7 +163,7 @@ func carriedStream(s probe.Stream, audio, subs map[string]struct{}, keepCommenta
 	if untaggedLanguage(s.Language) {
 		return true
 	}
-	_, ok := want[s.Language]
+	_, ok := want[language.Key(s.Language)]
 	return ok
 }
 
@@ -174,15 +176,15 @@ func untaggedLanguage(lang string) bool {
 	return l == "" || l == "und"
 }
 
-// languageSet turns a canonical code list into a lookup. An EMPTY set means "carry every
-// stream of that type", which is what an absent key resolves to.
+// languageSet turns a canonical code list into a lookup by language. An EMPTY set means
+// "carry every stream of that type", which is what an absent key resolves to.
 func languageSet(codes []string) map[string]struct{} {
 	if len(codes) == 0 {
 		return nil
 	}
 	set := make(map[string]struct{}, len(codes))
 	for _, c := range codes {
-		set[c] = struct{}{}
+		set[language.Key(c)] = struct{}{}
 	}
 	return set
 }
@@ -252,6 +254,26 @@ func (p *StreamPlan) Dropped() []probe.Stream {
 	return append([]probe.Stream(nil), p.dropped...)
 }
 
+// droppedText lists the dropped streams for a log line, each by its type, its language tag as
+// the source wrote it and its source index; "" where nothing is dropped.
+func (p *StreamPlan) droppedText() string {
+	if p == nil {
+		return ""
+	}
+	tracks := make([]string, 0, len(p.dropped))
+	for _, s := range p.dropped {
+		tag := s.SourceLanguageTag
+		if tag == "" {
+			tag = "with no language tag"
+		}
+		if s.Commentary {
+			tag += " commentary"
+		}
+		tracks = append(tracks, fmt.Sprintf("%s %s (stream %d)", s.Type, tag, s.Index))
+	}
+	return strings.Join(tracks, ", ")
+}
+
 // MapArgs is the ffmpeg stream-selection argv this plan produces.
 //
 // When nothing was selected away it is BYTE-IDENTICAL to the argv this repository has
@@ -318,7 +340,7 @@ func (p *StreamPlan) languageDefaultArgs(transformedInPlace map[int]bool) []stri
 		if s.Type != probe.TypeAudio {
 			continue
 		}
-		if pick < 0 && s.Language == p.defaultAudioLanguage && !s.Commentary && !transformedInPlace[s.Index] {
+		if pick < 0 && language.Same(s.Language, p.defaultAudioLanguage) && !s.Commentary && !transformedInPlace[s.Index] {
 			pick = len(kept)
 		}
 		kept = append(kept, s)
@@ -582,7 +604,9 @@ type tallyKey struct {
 //
 // It counts LANGUAGE as well as type because a per-type count cannot tell "kept the
 // English track" from "kept the Japanese one" - and a selection that carried the wrong
-// track has lost exactly as much as one that carried none.
+// track has lost exactly as much as one that carried none. It counts the tag as the file
+// wrote it and never by language.Key: a selection reads `ger` and `deu` as one language, and
+// an output that turned one into the other has still changed what the source said.
 //
 // It counts the two DISPOSITIONS for the same reason one step further in. They are the
 // other facts the plan decided on, and the source carries both on every stream on both

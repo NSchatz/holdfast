@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -69,6 +70,10 @@ type PlanFile struct {
 	Unreadable bool
 	// Detail says why, for a file the pass could not read or probe at all.
 	Detail string
+
+	// Dropped are the audio and subtitle tracks the stream selection would leave out of this
+	// file's replacement, in container order. It is empty for a file a run would not transcode.
+	Dropped []probe.Stream
 }
 
 // Eligible reports whether a run would transcode this file: every guard passed and the
@@ -294,7 +299,7 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 		}
 	}
 
-	_, v := e.guardSource(ctx, f, root, prof, ts, targetCodecFor(ts.Encoder), reuse(pre, counted))
+	props, v := e.guardSource(ctx, f, root, prof, ts, targetCodecFor(ts.Encoder), reuse(pre, counted))
 	switch {
 	case v.failed:
 		// The probe answered nothing about this file. The daemon records a failure; a plan
@@ -316,5 +321,22 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 			pf.Guard = SkipUndoRetentionFailed
 		}
 	}
+	pf.readSelection(props, prof)
 	return pf
+}
+
+// readSelection adds the tracks prof's stream selection would leave out of a file a run would
+// transcode. That takes the stream list a run reads before its encode, one more ffprobe, so it
+// is read only where the settings can leave a track out. A list ffprobe cannot give stops a
+// run on this file, and so it does here.
+func (f *PlanFile) readSelection(props *probe.VideoProps, prof config.Profile) {
+	if !f.Eligible() || !prof.SelectsStreams() {
+		return
+	}
+	streams, enumerated := props.AllStreams()
+	if !enumerated {
+		f.Guard = SkipUnreadableStreamList
+		return
+	}
+	f.Dropped = DeriveStreamPlan(streams, prof, props.Codec()).Dropped()
 }

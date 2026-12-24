@@ -1,13 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/language"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -152,8 +157,26 @@ type planGroup struct {
 	Unaccounted    planUnaccounted `json:"unaccounted"`
 	Projection     planProjection  `json:"projection"`
 
+	// DroppedTracks is what the stream selection would leave out of the eligible files'
+	// replacements, counted by type and language, the most tracks first. It is empty where
+	// nothing would be left out.
+	DroppedTracks []*droppedTracks `json:"dropped_tracks"`
+
 	// guards accumulates while the pass is folded in.
 	guards map[string]int64
+}
+
+// droppedTracks is one language of one type of track, and how many of them a selection leaves
+// out.
+type droppedTracks struct {
+	Type string `json:"type"`
+	// Tags are the language tags the files carry for this one language, as they spell them:
+	// `ger` and `deu` are counted together. "" is a track with no tag, which only a selection
+	// that drops commentary leaves out.
+	Tags []string `json:"tags"`
+	// Commentary marks the tracks the container marks as commentary, counted apart.
+	Commentary bool  `json:"commentary"`
+	Tracks     int64 `json:"tracks"`
 }
 
 // planUnaccounted is every covered file this plan could not read or probe, with the reason
@@ -225,7 +248,8 @@ func newPlanGroup(digest string) *planGroup {
 			"guards then concluded about it"},
 		Eligible: figure{Set: "the files a run under this profile would transcode: every covered " +
 			"file that passed every skip guard"},
-		guards: map[string]int64{},
+		guards:        map[string]int64{},
+		DroppedTracks: []*droppedTracks{},
 		Unaccounted: planUnaccounted{Note: "covered files this plan could not read or probe. They are " +
 			"in NO figure above: a file whose size or codec could not be established is one this " +
 			"report cannot say anything about, and counting it either way would be a guess."},
@@ -247,7 +271,46 @@ func (g *planGroup) add(f engine.PlanFile) {
 	default:
 		g.Eligible.Files++
 		g.Eligible.Bytes += f.Bytes
+		for _, s := range f.Dropped {
+			g.addDropped(s)
+		}
 	}
+}
+
+// addDropped counts one track the selection would leave out.
+func (g *planGroup) addDropped(s probe.Stream) {
+	i := slices.IndexFunc(g.DroppedTracks, func(d *droppedTracks) bool {
+		return d.Type == s.Type && d.Commentary == s.Commentary && language.Same(d.Tags[0], s.Language)
+	})
+	if i < 0 {
+		i = len(g.DroppedTracks)
+		g.DroppedTracks = append(g.DroppedTracks, &droppedTracks{Type: s.Type, Tags: []string{s.Language},
+			Commentary: s.Commentary})
+	}
+	d := g.DroppedTracks[i]
+	d.Tracks++
+	if !slices.Contains(d.Tags, s.Language) {
+		d.Tags = append(d.Tags, s.Language)
+	}
+}
+
+// droppedText is one type's dropped tracks on one line, "" where it has none.
+func (g *planGroup) droppedText(typ string) string {
+	var langs []string
+	for _, d := range g.DroppedTracks {
+		if d.Type != typ {
+			continue
+		}
+		text := strings.Join(d.Tags, "/")
+		if text == "" {
+			text = "no language tag"
+		}
+		if d.Commentary {
+			text += " commentary"
+		}
+		langs = append(langs, fmt.Sprintf("%s %d", text, d.Tracks))
+	}
+	return strings.Join(langs, ", ")
 }
 
 // finish publishes this group's guard breakdown and decides its projection.
@@ -273,6 +336,7 @@ func (g *planGroup) finish(sample store.Spread, noHistory string) {
 	for _, token := range extra {
 		g.SkippedByGuard = append(g.SkippedByGuard, bucket{Key: token, Count: g.guards[token]})
 	}
+	slices.SortStableFunc(g.DroppedTracks, func(a, b *droppedTracks) int { return cmp.Compare(b.Tracks, a.Tracks) })
 	g.Projection = projectReclaim(g.Eligible.Bytes, sample, noHistory)
 }
 
@@ -425,6 +489,14 @@ func (g *planGroup) writeReport(w io.Writer, heading string) {
 	fmt.Fprintf(w, "            set: %s\n", g.Covered.Set)
 	fmt.Fprintf(w, "  eligible  %8d file(s)  %16d byte(s)\n", g.Eligible.Files, g.Eligible.Bytes)
 	fmt.Fprintf(w, "            set: %s\n", g.Eligible.Set)
+	if len(g.DroppedTracks) > 0 {
+		fmt.Fprintf(w, "  dropped   tracks the stream selection leaves out of those files' replacements:\n")
+		for _, typ := range []string{probe.TypeAudio, probe.TypeSubtitle} {
+			if text := g.droppedText(typ); text != "" {
+				fmt.Fprintf(w, "            %-8s %s\n", typ, wrapAt(text, 79, "                     "))
+			}
+		}
+	}
 	fmt.Fprintf(w, "  skipped   %8d file(s), by these guards and no others:\n", g.Skipped)
 	for _, b := range g.SkippedByGuard {
 		fmt.Fprintf(w, "    %-26s %6d file(s)\n", b.Key, b.Count)

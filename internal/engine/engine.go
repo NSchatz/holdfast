@@ -2533,6 +2533,10 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	e.Log.Info("transcode", "file", f, "codec", codec, "-> ", targetCodec, "worker", worker,
 		"library_root", root.Clean, "crf", ts.CRF, "encoder", ts.Encoder,
 		"encode_profile", ts.Profile, "working_file", work)
+	if dropped := plan.droppedText(); dropped != "" {
+		e.Log.Info("the stream selection leaves tracks out of the replacement: a swap removes them with the original",
+			"file", f, "dropped", dropped)
+	}
 	// THE DECISION FACTS, on the row from the moment it is encoding: how big the running job
 	// is, what it is and which root it is under, which is what an operator needs when a
 	// drive is filling or an encode has to be stopped. Every one of them is a value this

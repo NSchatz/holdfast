@@ -163,6 +163,26 @@ func TestAudioPlan_DownmixIsAddedPerLanguageWithoutAStereoTrack(t *testing.T) {
 	}
 }
 
+// One language in two spellings is one language: its stereo track stands in for a downmix, and
+// its two surround tracks get one between them.
+func TestAudioPlan_TwoCodesOfOneLanguageGetNoSecondStereoTrack(t *testing.T) {
+	carried := []Source{
+		src(1, "ac3", 6, "5.1", 48000, "ger"), src(2, "aac", 2, "stereo", 48000, "deu"),
+		src(3, "ac3", 6, "5.1", 48000, "fre"), src(4, "ac3", 6, "5.1", 48000, "fra"),
+	}
+	p, err := Derive(Settings{Downmix: true, Codec: "aac"}, carried, "mkv", noMeasure(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range p.Ops[len(carried):] {
+		got = append(got, itoa(o.Source.Index)+":"+string(o.Action)+":"+o.Reason)
+	}
+	if want := "3:downmix: 1:downmix-skipped:stereo-track-carried 4:downmix-skipped:downmix-already-added"; strings.Join(got, " ") != want {
+		t.Errorf("downmix ops = %v, want %s", got, want)
+	}
+}
+
 func TestAudioPlan_DownmixAloneAndAnUnsupportedContainer(t *testing.T) {
 	carried := []Source{src(1, "eac3", 6, "5.1", 48000, "")}
 	p, err := Derive(Settings{Downmix: true, Codec: "aac"}, carried, "mkv", noMeasure(t))

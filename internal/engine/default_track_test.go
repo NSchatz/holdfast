@@ -288,6 +288,8 @@ func TestStreamPlan_DefaultDispositionArgs(t *testing.T) {
 		{"language: with the subtitle hand-on", []probe.Stream{v, a(1, "jpn", true, false), a(2, "eng", false, false), s(3, "jpn", true), s(4, "eng", false)},
 			"    subtitle_languages: [eng]\n    default_audio_language: eng\n", nil,
 			[]string{"-disposition:a:0", "-default", "-disposition:a:1", "+default", "-disposition:s:0", "+default"}},
+		{"language: the file's other code for it", []probe.Stream{v, a(1, "jpn", true, false), a(2, "ger", false, false)},
+			"    default_audio_language: deu\n", nil, []string{"-disposition:a:0", "-default", "-disposition:a:1", "+default"}},
 		{"language: an untagged track is not in it", []probe.Stream{v, a(1, "", true, false), a(2, "eng", false, false)},
 			"    default_audio_language: eng\n", nil, []string{"-disposition:a:0", "-default", "-disposition:a:1", "+default"}},
 	}
