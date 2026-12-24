@@ -352,8 +352,8 @@ func TestMountInfo_ReadsEachFormTheKernelWrites(t *testing.T) {
 			if err != nil {
 				t.Fatalf("readMountInfo: %v", err)
 			}
-			if want := []mountEntry{{"/", "ext4"}, {c.point, c.fsType}, {"/home", "xfs"}}; !slices.Equal(tbl.points, want) {
-				t.Errorf("read %q, want %q", tbl.points, want)
+			if want := []mountEntry{{29, 1, "/", "ext4"}, {31, 29, c.point, c.fsType}, {33, 29, "/home", "xfs"}}; !slices.Equal(tbl.points, want) {
+				t.Errorf("read %+v, want %+v", tbl.points, want)
 			}
 		})
 	}
@@ -370,6 +370,8 @@ func TestMountInfo_RefusesATableWithADamagedLine(t *testing.T) {
 		"a field lost":                        `31 29 0:25 /srv/media rw - nfs4 nas:/films rw`,
 		"a field lost, an optional one there": `31 29 0:25 /srv/media rw shared:7 - nfs4 nas:/films rw`,
 		"an empty mount point":                `31 29 0:25 /  rw - nfs4 nas:/films rw`,
+		"an id that is no number":             `3l 29 0:25 / /srv/media rw - nfs4 nas:/films rw`,
+		"a parent that is no number":          `31 2g 0:25 / /srv/media rw - nfs4 nas:/films rw`,
 		"no mount options":                    `31 29 0:25 / /srv/media - nfs4 nas:/films rw`,
 		"cut after the separator":             `31 29 0:25 / /srv/media rw - `,
 		"cut in the type":                     `31 29 0:25 / /srv/media rw - nf`,

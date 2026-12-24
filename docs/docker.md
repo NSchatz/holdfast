@@ -12,14 +12,14 @@ the ffmpeg that was actually proven, not one that resembles it.
 
 ## Quick start
 
-```bash
-mkdir -p state && sudo chown 1000:1000 state    # must be writable by the `user:` you run as
-cp config.example.yaml config.yaml              # edit it - see below
-docker compose config -q                        # validate before you run
-docker compose up -d
-```
+The [README](../README.md#quick-start) has it: where to get
+[`docker-compose.yml`](../docker-compose.yml), a small complete `config.yaml`, and the safe order of the first
+commands. `docker compose up -d` comes last there, because it starts `serve`, and `serve` begins on the whole
+library at once. `docker compose config -q` checks your edits to the compose file and prints nothing when they
+are valid.
 
-A container config differs from a bare-metal one in exactly three places:
+To start from every key instead, copy [`config.example.yaml`](../config.example.yaml) to `config.yaml`. A
+container config differs from a bare-metal one in exactly three places:
 
 ```yaml
 library_roots:
@@ -42,9 +42,9 @@ server_addr: 0.0.0.0:8080   # see "The control surface" below before you change 
 
 **How the pins stay current.** Every base image is pinned by tag and digest on its own `FROM`
 line, and `.github/dependabot.yml` has GitHub's Dependabot open a pull request when one moves
-upstream - weekly, together with the workflow actions and the Go modules. Nothing merges on
-its own: each such pull request runs the full gate and the image smoke, and waits for a human
-review. The bundled ffmpeg, `dovi_tool` and `hdr10plus_tool` are watched separately, by
+upstream - weekly, together with the workflow actions, the Go modules and the web UI's packages.
+Nothing merges on its own: each such pull request runs the checks its change touches, for a base
+image a real encode inside the built image among them, and waits for a human review. The bundled ffmpeg, `dovi_tool` and `hdr10plus_tool` are watched separately, by
 `.github/workflows/pin-health.yml`, which asks upstream every week whether each pinned release
 asset is still served.
 
@@ -71,7 +71,8 @@ question green. Watch `/metrics` (Prometheus) or point an external check at `/ap
 `user:` **must be the uid:gid that owns the media**. holdfast encodes to a temp file *next to
 the source* and replaces it with an atomic same-directory rename, so it needs write access to
 the library **directories**, not just the files. Getting this wrong is safe but useless: every
-encode fails at the write step, and every source is left byte-for-byte intact.
+encode fails at the write step, and every source is left byte-for-byte intact. Once you have corrected
+it, files that used up their attempts wait for [`holdfast requeue --failed`](requeue.md).
 
 <a id="ledger-permissions"></a>
 
@@ -306,14 +307,14 @@ the read surface has. `server_read_token`, below, is how you give it one of its 
 **Reverse-proxy posture.** Read this before you give holdfast a hostname.
 
 With `server_read_token` unset - the shipped default - the read API (`/api/summary`,
-`/api/queue`, `/api/history`, `/api/events`, `/api/health`, `/api/nodes`) is **unauthenticated**. Nothing in this daemon
-checks a credential for it; it is protected by the loopback bind and by nothing else. Put a
+`/api/queue`, `/api/history`, `/api/events`, `/api/health`, `/api/playback`, `/api/nodes`) is
+**unauthenticated**. Nothing in this daemon checks a credential for it; it is protected by the loopback bind and by nothing else. Put a
 proxy in front and that bind protects nothing, so the proxy's own authentication becomes
 **the only barrier** in front of every media path in your library. Configure forward auth
 (Authelia, oauth2-proxy, whatever your proxy calls it) on the route before the hostname
 resolves, not after.
 
-Point `server_read_token` at a secret and those six endpoints require an
+Point `server_read_token` at a secret and those endpoints require an
 `Authorization: Bearer` credential of their own, so the proxy in front of them becomes
 **defence in depth** rather than the only barrier: a proxy misconfiguration stops being
 total exposure of every path in your library. It is a second, independent key - it buys
@@ -1042,21 +1043,27 @@ it checks that the image *works*: it encodes a real file with the bundled ffmpeg
 the source was replaced by a smaller HEVC file that passed every gate, with no temp left
 behind. Run it against any image you are about to trust.
 
+<a id="source-offer"></a>
+
 ### Building a modified holdfast: the source offer
 
-`holdfast serve` offers its Corresponding Source on the root path (AGPL-3.0 section 13). An
-image built from this repository unchanged offers this tree; an image you build from a
-**modified** tree must offer yours, and one build argument does it:
+`holdfast serve` offers its Corresponding Source: every response the root path serves carries the
+source URL, the licence name and the build identity `holdfast version` prints. AGPL-3.0 section 13
+binds whoever runs a **modified** holdfast over a network to offer that source. A build of this
+repository unchanged offers this tree. If you change it, point the offer at **your** tree. It is a
+build-time value, on every path that builds the binary:
 
 ```bash
 docker buildx build --build-arg SOURCE_URL=https://git.example.org/me/holdfast -t my/holdfast .
 make image SOURCE_URL=https://git.example.org/me/holdfast    # the same thing through the Makefile
+make build SOURCE_URL=https://git.example.org/me/holdfast    # the binary, without an image
 ```
 
 `SOURCE_URL` rides the same `-ldflags` invocation as `VERSION`/`COMMIT`/`DATE`, so the link and
 the build identity the page shows always name the same tree. It must be an absolute `http://` or
-`https://` URL: the container **exits non-zero at startup** on anything else, naming the value it
-rejected, rather than serving an offer nobody can follow.
+`https://` URL: `serve` **refuses to start** on anything else and names the value it rejected. It
+neither serves an offer nobody can follow nor falls back to this repository, which would tell your
+users that upstream is the source of a binary it is not.
 
 ## Known limitations
 

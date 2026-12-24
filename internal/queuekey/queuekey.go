@@ -8,7 +8,7 @@
 // candidate and hand them here.
 //
 // THE KEY ORDERS AND IT IS NEVER PUBLISHED. Nothing here is a prediction an operator is
-// shown: README.md states there is deliberately no per-file estimated saving, and an
+// shown: docs/commands.md states there is deliberately no estimated saving per file, and an
 // ordering key that leaked into a report would become one. What matters about the figure is
 // how it RANKS two sources, and the model below is built so that ranking follows the
 // operator's case (S0164, the operator's report quoted in the umbrella spec): bytes saved

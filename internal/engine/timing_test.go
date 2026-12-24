@@ -153,7 +153,7 @@ func timingRun(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate f
 	st := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	eng := New(cfg, prober, enc, st, discardLogger())
 	var (
@@ -251,7 +251,7 @@ func TestTiming_TheGateRefusesAnEncodeThatCollapsedTheTimestamps(t *testing.T) {
 			prober := probe.New(old, ffprobe)
 			cfg := baseCfg(root)
 			tc.configure(&cfg)
-			st, events := timingRun(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: old, Cfg: cfg, Probe: prober}, tc.configure)
+			st, events := timingRun(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: old, Cfg: cfg, Probe: prober, X265: oneFrameThread}, tc.configure)
 
 			if b, err := os.ReadFile(removed); err != nil || strings.Count(string(b), "removed") != 1 {
 				t.Fatalf("the encode's command line did not carry -enc_time_base:v once (%q, %v) - this case "+
@@ -329,7 +329,7 @@ func TestTiming_AContainerThatStoresNoPresentationTimeIsReadByItsDecodeTimes(t *
 				mutate := func(c *config.Config) { c.ContainerExt, c.Encoder = tc.to, tc.encoder }
 				cfg := baseCfg(root)
 				mutate(&cfg)
-				st, events := timingRun(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: bin, Cfg: cfg, Probe: probe.New(bin, ffprobe)}, mutate)
+				st, events := timingRun(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: bin, Cfg: cfg, Probe: probe.New(bin, ffprobe), X265: oneFrameThread}, mutate)
 				row := onlyRow(t, st)
 				if before {
 					// Retimed onto 24 fps, the AVI also comes out longer than the source, which the
@@ -504,7 +504,7 @@ func timingRunEngine(t *testing.T, ffmpeg, ffprobe, root string, mutate func(*co
 	mutate(&cfg)
 	st := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, st, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, st, discardLogger())
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)
 	}

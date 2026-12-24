@@ -102,6 +102,10 @@ tries again and repeats it, so stop it while you look.
 - **Each file's storage is checked, not only at the start.** holdfast looks before a file's job
   begins and again before the swap. A file on storage the start did not accept is left alone, with
   a `warn` in the log: [after the start](filesystem.md#after-the-start).
+- **A start can ask for an `allow_non_local` entry it did not ask for before.** If a share is
+  mounted over the folder your disk is mounted in, the path leads to the share, although the disk
+  is still listed. holdfast used to name the disk and start. It now names the share and refuses:
+  [how to tell, and what to do](filesystem.md#hidden-mount).
 - **A drive that goes away no longer looks like deleted files.** holdfast keeps the ledger rows
   and the undo records there, logs a `warn`, and carries on with the rest of the library. Some
   cases stay held until a restart:
@@ -119,6 +123,13 @@ tries again and repeats it, so stop it while you look.
 - **The default audio or subtitle track of a new encode can differ.** If a language selection
   drops the default track, another kept track takes its place, and a source with no default track
   no longer gains one: [stream selection](profiles.md#stream-selection).
+- **A path pattern with a final `/` or a leading `./` now works.** `Extras/`, `./Extras` and `Extras`
+  name one directory. The first two used to match nothing, so an `exclude_paths` entry written like
+  that starts to protect its directory, an `include_paths` entry starts to offer it, and an encode
+  profile with `match: "**/4K/"` starts to apply. An older build reads them as nothing again: write
+  them without the slash before you go back.
+- **A pattern that matches nothing in the library is named**, with a `warn` at each start and in
+  `holdfast plan`: [the list](profiles.md#unmatched-patterns).
 - **A new ledger is readable by holdfast's own account only** (mode `0600`). **Yours keeps the
   mode it has.** After a new install, or if you start again with an empty ledger, a backup or an
   `export` that runs as another account needs access of its own:

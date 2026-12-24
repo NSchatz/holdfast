@@ -29,7 +29,7 @@ Put "data loss" in the title.
 
 For anything larger than a small fix, open an issue before you write it. Much has been decided
 already, with the reasons written down: [the design rules](docs/design/README.md) and the
-[non-goals](README.md#non-goals). Two things are nearly always declined: a check before the swap that
+[non-goals](docs/features.md#what-it-will-not-do). Two things are nearly always declined: a check before the swap that
 gets weaker or optional, and a new default that changes what an existing setup does.
 
 ## Setting up

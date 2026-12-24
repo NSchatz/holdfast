@@ -728,7 +728,13 @@ func TestCoverArt_AC10_NoPictureArgvIsTheBaseCommits(t *testing.T) {
 			mkReportMatroska(t, ffmpeg, ffprobe, src, reportShape{})
 			wrapper, log := argvLoggingFFmpeg(t, t.TempDir(), ffmpeg)
 
-			ts := run(t, wrapper, ffprobe, d, nil, arm.mutate)
+			// The recorded lines are the shipped default's, so this encoder is told no parallelism.
+			cfg := baseCfg(d)
+			if arm.mutate != nil {
+				arm.mutate(&cfg)
+			}
+			enc := FFmpegEncoder{FFmpeg: wrapper, Cfg: cfg, Probe: probe.New(wrapper, ffprobe)}
+			ts := run(t, wrapper, ffprobe, d, enc, arm.mutate)
 
 			if row := onlyRow(t, ts); row.Status != store.Done {
 				t.Fatalf("status = %q, want %q: %s", row.Status, store.Done, row.Outcome.Reason)

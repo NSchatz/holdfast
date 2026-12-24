@@ -237,7 +237,7 @@ func TestDeinterlace_PreservesFrameCountAndRate(t *testing.T) {
 	cfg.Deinterlace = "yadif"
 	var argv []string
 	enc := FFmpegEncoder{
-		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe),
+		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread,
 		argvObserver: func(args []string) { argv = append([]string(nil), args...) },
 	}
 	led := run(t, ffmpeg, ffprobe, d, enc, deinterlacing("yadif"))

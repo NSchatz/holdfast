@@ -391,3 +391,21 @@ func TestSignals_DoNotReachAStranger(t *testing.T) {
 		t.Error("a process that only shares a pid was killed")
 	}
 }
+
+// TestLimitForTests_IsTheDefaultOfATestBinaryOnly: a watch that names no limit takes it, and a
+// program that is not a test cannot set it.
+func TestLimitForTests_IsTheDefaultOfATestBinaryOnly(t *testing.T) {
+	defer LimitForTests(limit)
+	LimitForTests(fast().Limit)
+	o := fast()
+	o.Limit = 0
+	if stall, _, err := child(t, "exec sleep 300", o); stall == nil {
+		t.Errorf("no stall (Wait: %v), want the limit set for tests to end it", err)
+	}
+	defer func() {
+		if recover() == nil || limit != fast().Limit {
+			t.Errorf("a program that is not a test set the limit to %v", limit)
+		}
+	}()
+	limitForTests(time.Nanosecond, false)
+}
