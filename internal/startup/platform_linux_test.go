@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -290,6 +291,16 @@ func TestSystem_ReadDirSaysWhatItOpened(t *testing.T) {
 	}
 }
 
+// mountTableOf reads a mount table of these lines.
+func mountTableOf(t *testing.T, lines ...string) (*mountTable, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return readMountInfo(path)
+}
+
 // The kernel writes a space, tab, newline and backslash in a name as octal, and every other
 // byte as it is. So the only thing between two fields is an ASCII space: a name holding
 // another kind of space is one field, whether it is the mount point or the directory of the
@@ -300,13 +311,8 @@ func TestMountInfo_ANameHoldingAnotherKindOfSpaceIsOneField(t *testing.T) {
 		"vertical tab": "\v", "form feed": "\f", "carriage return": "\r",
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "mountinfo")
-			lines := "29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n" +
-				"31 29 0:25 /ex" + space + "port /srv/my" + space + "media rw,relatime - nfs4 nas:/ex" + space + "port rw\n"
-			if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			tbl, err := readMountInfo(path)
+			tbl, err := mountTableOf(t, "29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+				"31 29 0:25 /ex"+space+"port /srv/my"+space+"media rw,relatime - nfs4 nas:/ex"+space+"port rw")
 			if err != nil {
 				t.Fatalf("readMountInfo: %v", err)
 			}
@@ -319,6 +325,61 @@ func TestMountInfo_ANameHoldingAnotherKindOfSpaceIsOneField(t *testing.T) {
 			}
 			if tbl.isMountPoint("/srv/my") {
 				t.Error("the start of the name was taken as a mount point")
+			}
+		})
+	}
+}
+
+// Every form a line of the kernel's takes is read, so that no table it writes is refused. It
+// writes a hash as octal in a type and a source only; one in a mount point is read as well.
+func TestMountInfo_ReadsEachFormTheKernelWrites(t *testing.T) {
+	for name, c := range map[string]struct{ line, point, fsType string }{
+		"no optional field":             {`31 29 0:25 / /srv/media rw,relatime - nfs4 nas:/films rw`, "/srv/media", "nfs4"},
+		"optional fields":               {`31 29 0:25 / /srv/media rw shared:7 master:3 propagate_from:2 unbindable - nfs4 nas:/films rw`, "/srv/media", "nfs4"},
+		"escapes":                       {`31 29 0:25 / /srv/a\040b\011c\012d\134e rw - nfs4 nas:/a\040b rw`, "/srv/a b\tc\nd\\e", "nfs4"},
+		"a name that looks escaped":     {`31 29 0:25 / /srv/\134040 rw - nfs4 nas:/films rw`, `/srv/\040`, "nfs4"},
+		"a hash":                        {`31 29 0:25 / /srv/#1 rw - nfs4 \0431 rw`, "/srv/#1", "nfs4"},
+		"a hash as octal":               {`31 29 0:25 / /srv/\0431 rw - nfs4 \0431 rw`, "/srv/#1", "nfs4"},
+		"an empty source":               {`31 29 0:25 / /srv/media rw - tmpfs  rw`, "/srv/media", "tmpfs"},
+		"a hyphen as source":            {`31 29 0:25 / /srv/- rw - tmpfs - rw`, "/srv/-", "tmpfs"},
+		"the root of a deleted folder":  {`31 29 8:1 /films//deleted /srv/media rw - ext4 /dev/sda1 rw`, "/srv/media", "ext4"},
+		"the root of an overlay folder": {`31 29 0:31 /my\040films /srv/media rw - overlay overlay rw,lowerdir=/a:/b\040c`, "/srv/media", "overlay"},
+		"the root of a namespace":       {`31 29 0:4 net:[4026532281] /run/netns/a rw - nsfs nsfs rw`, "/run/netns/a", "nsfs"},
+		"a long line":                   {`31 29 0:31 / /srv/media rw - overlay overlay rw,lowerdir=` + strings.Repeat("/l:", 40_000), "/srv/media", "overlay"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tbl, err := mountTableOf(t, "29 1 8:1 / / rw - ext4 /dev/sda1 rw", c.line, "33 29 8:2 / /home rw - xfs /dev/sda2 rw")
+			if err != nil {
+				t.Fatalf("readMountInfo: %v", err)
+			}
+			if want := []mountEntry{{"/", "ext4"}, {c.point, c.fsType}, {"/home", "xfs"}}; !slices.Equal(tbl.points, want) {
+				t.Errorf("read %q, want %q", tbl.points, want)
+			}
+		})
+	}
+	if _, err := readMountInfo("/proc/self/mountinfo"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("this host's own table: %v", err)
+	}
+}
+
+// The kernel writes six fields before the separator, three after it and an absolute mount
+// point. Any other line is damage. Reading on would lose the mount without a word, and a
+// folder on it would have the type of the mount above.
+func TestMountInfo_RefusesATableWithADamagedLine(t *testing.T) {
+	for name, line := range map[string]string{
+		"a field lost":                        `31 29 0:25 /srv/media rw - nfs4 nas:/films rw`,
+		"a field lost, an optional one there": `31 29 0:25 /srv/media rw shared:7 - nfs4 nas:/films rw`,
+		"an empty mount point":                `31 29 0:25 /  rw - nfs4 nas:/films rw`,
+		"no mount options":                    `31 29 0:25 / /srv/media - nfs4 nas:/films rw`,
+		"cut after the separator":             `31 29 0:25 / /srv/media rw - `,
+		"cut in the type":                     `31 29 0:25 / /srv/media rw - nf`,
+		"cut in the source":                   `31 29 0:25 / /srv/media rw - nfs4 nas:`,
+		"too long to read":                    `31 29 0:25 / /srv/media rw - nfs4 nas:/films rw,` + strings.Repeat("x", 1<<20),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tbl, err := mountTableOf(t, "29 1 8:1 / / rw - ext4 /dev/sda1 rw", line, "33 29 8:2 / /home rw - xfs /dev/sda2 rw")
+			if err == nil {
+				t.Errorf("read as a whole table: %+v", tbl.points)
 			}
 		})
 	}

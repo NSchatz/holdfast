@@ -285,10 +285,11 @@ type mountEntry struct {
 // optional fields, a "-" separator, FILESYSTEM TYPE, source, super options. One
 // ASCII space stands between two of them, and the kernel escapes no other kind of
 // space than that one, a tab and a newline: any other, a no-break space say, is
-// part of a name, which strings.Fields would split. An
-// unparseable file is an error rather than a short list, because a half-read
-// mount table would silently answer "not a mount point" for everything after the
-// damage.
+// part of a name, which strings.Fields would split. An empty source is an empty
+// field. An unparseable file is an error rather than a short list, because a
+// half-read mount table would silently answer "not a mount point" for everything
+// after the damage. A line that lacks a field, or whose mount point is no absolute
+// path, is such damage: the kernel writes neither.
 func readMountInfo(path string) (*mountTable, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -312,7 +313,7 @@ func readMountInfo(path string) (*mountTable, error) {
 				break
 			}
 		}
-		if sep < 5 || sep+1 >= len(fields) {
+		if sep < 6 || len(fields) < sep+4 || !strings.HasPrefix(fields[4], "/") {
 			return nil, fmt.Errorf("mount table %s: unparseable line %q", path, line)
 		}
 		point := unescapeMountField(fields[4])
