@@ -789,8 +789,9 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
 
-	e.heldPaths.Store(&heldPaths{})
-	defer e.heldPaths.Store(nil)
+	held := &heldPaths{}
+	e.heldPaths.Store(held)
+	defer func() { e.heldPaths.Store(nil); held.report(e.Log) }()
 	if e.Cfg.DryRun && e.Store != nil {
 		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
 		defer e.dryRecords.Store(nil)
@@ -1888,7 +1889,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 	if slices.Contains(unsureNames, withheldAs) {
-		e.leaveForName(f, withheldAs, heldWithheld)
+		e.leaveForName(ctx, f, withheldAs, heldWithheld)
 		return nil
 	}
 	if withheldAs != "" {
@@ -2032,9 +2033,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		e.Log.Warn("cannot read what is recorded for this file under its other names (skipping this pass, will retry)", "file", f, "err", err)
 		return nil
 	} else if slices.Contains(unsureNames, name) {
-		e.leaveForName(f, name, "decided or in progress")
+		e.leaveForName(ctx, f, name, "decided or in progress")
 		return nil
 	} else if name != "" {
+		if as := heldAsOf(ctx); as != nil {
+			*as = name
+		}
 		e.Log.Debug("skip (this file is already decided or in progress under another name of its folder)", "file", f, "recorded_as", name)
 		return nil
 	}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -41,7 +42,9 @@ import (
 //
 // WHAT IT COSTS. One indexed read per candidate, and - only for a candidate that already has
 // a row a refusal could come from - one attribute read to confirm the file is still the one
-// that row describes. The pass stays linear in the number of candidates (performance PB4):
+// that row describes. A candidate no row under its own name settles is asked about once more for each
+// other name the walk met its folder by, which is none in a library without links and bind mounts.
+// The pass stays linear in the number of candidates (performance PB4):
 // there is no nesting, and the per-path profile resolution is memoized on what it
 // actually depends on rather than recomputed per file.
 type feedHoldOut struct {
@@ -72,7 +75,25 @@ func (f *feedHoldOut) declines(ctx context.Context, path string) bool {
 	if f == nil || f.inputs == nil {
 		return false
 	}
-	held, err := f.eng.Store.TerminalHolds(ctx, path, f.inputs, mutableGuardSkips...)
+	if f.settled(ctx, path, path) {
+		return true
+	}
+	// A row under another name the walk met refuses the claim as one under this name does.
+	c := f.eng.coverage.Load()
+	if c == nil || c.storage == nil {
+		return false
+	}
+	names, _ := c.storage.OtherNames(path)
+	return slices.ContainsFunc(names, func(name string) bool {
+		return sameFile(path, name) && f.settled(ctx, path, name)
+	})
+}
+
+// settled reports whether a row written under name would refuse the claim of the file at path as it is
+// now, under the settings of path.
+func (f *feedHoldOut) settled(ctx context.Context, path, name string) bool {
+	inputs := func(_ string, height *int) (store.DecisionInputs, bool, bool) { return f.inputs(path, height) }
+	held, err := f.eng.Store.TerminalHolds(ctx, name, inputs, mutableGuardSkips...)
 	if err != nil {
 		// The store is the authority and it did not answer, so nothing is concluded from
 		// the silence: the file goes to a worker and the claim asks the same question where
@@ -81,7 +102,7 @@ func (f *feedHoldOut) declines(ctx context.Context, path string) bool {
 			"holds, so the file is offered and the claim decides it as it always has",
 			"dependency", "store", "attempted", "read the terminal rows recorded for this path",
 			"next", "offer the file to a worker; nothing about it is decided here",
-			"file", path, "err", err)
+			"file", path, "recorded_as", name, "err", err)
 		return false
 	}
 	if len(held) == 0 {
@@ -110,7 +131,7 @@ func (f *feedHoldOut) declines(ctx context.Context, path string) bool {
 			// touched, and the wrong volume for the steady state this exists for, which is
 			// a pass over a hundred thousand files that are all already decided.
 			f.eng.Log.Debug("not offering (its recorded outcome still holds under the configuration "+
-				"in force, so a worker would be turned away at the claim)", "file", path)
+				"in force, so a worker would be turned away at the claim)", "file", path, "recorded_as", name)
 			f.passed++
 			return true
 		}

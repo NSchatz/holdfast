@@ -11,6 +11,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -466,6 +467,70 @@ func TestDecided_AStoredHeightIsUsedOnlyWhereItProvesTheRowStillHolds(t *testing
 			}
 			if got := spent.spent(); !slices.Equal(got, want) {
 				t.Errorf("a worker was spent on %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestDecided_ARowUnderAnotherNameCountsToo is a folder with two names: the scan covers it by the
+// link, and its film was decided under the folder's real name, as a submission decides it. The root
+// bands on the source height, so a film that is offered is probed on every pass.
+//
+// MUTATION, by case: ask about the path's own rows only ("decided"); hold on any fingerprint
+// ("changed on disk"); do not compare the two files ("the name leads to another film"); resolve the
+// inputs by the row's own path ("the row's name has other settings").
+func TestDecided_ARowUnderAnotherNameCountsToo(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		offered        bool
+		change         func(t *testing.T, link, folder string)
+	}{
+		{name: "decided"},
+		{name: "changed on disk", offered: true,
+			change: func(t *testing.T, _, folder string) { replaceBytes(t, filepath.Join(folder, "film.mkv")) }},
+		{name: "the name leads to another film", offered: true, change: func(t *testing.T, link, folder string) {
+			if err := errors.Join(os.Rename(folder, folder+"-moved"), os.Remove(link), os.Symlink(folder+"-moved", link)); err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, filepath.Join(folder, "film.mkv"))
+		}},
+		{name: "the row's name has other settings", offered: true,
+			settings: "encode_profiles:\n  - name: tv\n    match: \"**/tv/**\"\n    crf: 30\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			link, folder := filepath.Join(root, "a"), filepath.Join(root, "tv")
+			real := filepath.Join(folder, "film.mkv")
+			mustWrite(t, real)
+			if err := os.Symlink(folder, link); err != nil {
+				t.Fatal(err)
+			}
+			cfg := profileCfg(t, "library_roots:"+edgeRoot(root, 576, 26, 22, "")+
+				"\nmin_bitrate_kbps: 0\nvmaf_enable: false\n"+tc.settings)
+			st := newTestStore(t, root)
+			seedRowForRealFile(t, st, real, store.Done,
+				&store.Outcome{DecisionInputs: inputsAt(t, cfg, real, 480), SourceHeight: ptr(480)})
+			spent := &spentAWorker{Store: st}
+			eng := toollessEngine(t, cfg, spent, discardLogger())
+			startOver(t, eng, root, newMountable())
+			if tc.change != nil {
+				tc.change(t, link, folder)
+			}
+			if declined := eng.newFeedHoldOut().declines(context.Background(), filepath.Join(link, "film.mkv")); declined == tc.offered {
+				t.Errorf("the feed passes the film over = %v, want %v", declined, !tc.offered)
+			}
+			if tc.change != nil || tc.offered {
+				return
+			}
+			eng.EnsureHoldBacks(context.Background())
+			if _, err := eng.scanOnce(context.Background(), eng.passListings(), nil); err != nil {
+				t.Fatalf("scanOnce: %v", err)
+			}
+			if got := spent.spent(); len(got) != 0 {
+				t.Errorf("a worker was spent on %v, want none", got)
 			}
 		})
 	}

@@ -60,6 +60,9 @@ type RequeueSelector struct {
 	// row per fingerprint and an operator naming the path means the file, not a
 	// fingerprint they have no way of knowing. A row of the file as it is now, written
 	// under another name of its folder, is re-opened too: it would hold the file as well.
+	//
+	// A row that is never re-opened holds the file under every name too, so where one is
+	// about the file as it is now, nothing is re-opened: it would change nothing.
 	Path string
 	// Guard is a skip token. Every `skipped` row carrying it is re-opened.
 	Guard string
@@ -111,9 +114,11 @@ type ProtectedRow struct {
 type RequeueResult struct {
 	// Reopened is the paths whose rows were re-opened, sorted.
 	Reopened []string
-	// Unsure is every row that may be of the named file under another name, which cannot be
-	// looked at now. It is left as it was, and holds the file if it is.
+	// Unsure is every row that may be of the named file under another name, where one of the
+	// two paths cannot be looked at now. It is left as it was, and holds the file if it is.
 	Unsure []string
+	// Unseen reports that it is the named path that cannot be looked at.
+	Unseen bool
 	// Protected is every matched row that was left exactly as it was.
 	Protected []ProtectedRow
 	// AttemptsCleared is how many of the re-opened rows were failed rows whose attempt
@@ -163,9 +168,16 @@ func (e ErrUnknownGuard) Error() string {
 type ErrNothingReopened struct {
 	Looked    string
 	Protected int
+	// Left is how many rows could have been re-opened, and were not because a protected one
+	// holds the file whatever they say.
+	Left int
 }
 
 func (e ErrNothingReopened) Error() string {
+	if e.Left > 0 {
+		return fmt.Sprintf("nothing was re-opened: a row holdfast never re-opens (named above) still holds this file, "+
+			"so re-opening its other rows (%d) would change nothing", e.Left)
+	}
 	if e.Protected > 0 {
 		return fmt.Sprintf("nothing was re-opened: every row matching %s is one holdfast never re-opens "+
 			"(%d of them, named above)", e.Looked, e.Protected)
@@ -195,19 +207,29 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 	if err != nil {
 		return res, fmt.Errorf("reading the ledger: %w", err)
 	}
-	var matched []reopening
-	key := ""
+	// is holds the size and time of the named file: as it is now, or, where nobody can look at
+	// it, as the rows at its path have it.
+	is := map[string]bool{}
 	if sel.Path != "" {
 		if fi, err := os.Stat(sel.Path); err == nil {
-			key = probe.AttributesOf(fi).String()
+			is[probe.AttributesOf(fi).String()] = true
+		} else {
+			res.Unseen = true
+			for _, j := range rows {
+				if j.Path == sel.Path {
+					is[j.Fingerprint] = true
+				}
+			}
 		}
 	}
+	var matched []reopening
+	held := false // by a row that is never re-opened
 	for _, j := range rows {
 		if !selects(sel, j, maxFailures) {
-			if key == "" || j.Fingerprint != key || !strings.EqualFold(filepath.Base(j.Path), filepath.Base(sel.Path)) {
+			if !is[j.Fingerprint] || !strings.EqualFold(filepath.Base(j.Path), filepath.Base(sel.Path)) {
 				continue
 			}
-			if _, err := os.Stat(j.Path); err != nil {
+			if _, err := os.Stat(j.Path); err != nil || res.Unseen {
 				res.Unsure = append(res.Unsure, j.Path)
 				continue
 			}
@@ -217,6 +239,7 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 		}
 		if why := protects(j); why != "" {
 			res.Protected = append(res.Protected, ProtectedRow{Path: j.Path, Why: why})
+			held = held || is[j.Fingerprint] && !res.Unseen
 			continue
 		}
 		matched = append(matched, reopening{
@@ -233,6 +256,10 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 		})
 	}
 
+	left := 0
+	if held {
+		left, matched = len(matched), nil
+	}
 	for _, m := range matched {
 		changed, err := st.Reopen(ctx, m.path, m.fingerprint, m.clearFailures)
 		if err != nil {
@@ -250,7 +277,7 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 	sort.Slice(res.Protected, func(i, j int) bool { return res.Protected[i].Path < res.Protected[j].Path })
 
 	if len(res.Reopened) == 0 {
-		return res, ErrNothingReopened{Looked: sel.describe(), Protected: len(res.Protected)}
+		return res, ErrNothingReopened{Looked: sel.describe(), Protected: len(res.Protected), Left: left}
 	}
 	return res, nil
 }

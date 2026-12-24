@@ -367,20 +367,29 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 // so where that is another name of one it covered, the covered name is asked about instead. A root
 // this run did not check has only its content to show that it is there.
 func (g *storageGuard) nameGone(name string) bool {
-	top := filepath.Clean(name)
+	name = filepath.Clean(name)
+	folder := filepath.Dir(name)
 	for {
-		if _, point := g.point(top); point || g.mounted[top] {
-			return false
-		}
-		above := filepath.Dir(top)
-		if _, err := os.Lstat(above); err == nil {
+		if _, err := os.Lstat(folder); err == nil {
 			break
-		} else if !notThere(err) || above == top {
+		} else if !notThere(err) || folder == filepath.Dir(folder) {
 			return false
 		}
-		top = above
+		folder = filepath.Dir(folder)
 	}
-	folder := filepath.Dir(top)
+	// By its real path too: a link made since the start is a name the walk did not meet, and the folder
+	// it leads to is one it did.
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return false
+	}
+	top := name
+	for d := name; d != folder; d = filepath.Dir(d) {
+		if g.mountMet(d) || g.mountMet(filepath.Join(real, strings.TrimPrefix(d, folder))) {
+			return false
+		}
+		top = d
+	}
 	present := func() bool {
 		_, why := g.check(folder)
 		if why == storageUncovered && g.walk != nil {
@@ -397,8 +406,24 @@ func (g *storageGuard) nameGone(name string) bool {
 	if !present() {
 		return false
 	}
-	_, err := os.Lstat(top)
+	_, err = os.Lstat(top)
 	return notThere(err) && present()
+}
+
+// mountMet reports whether there may have been a mount at path: one was met there, under this name of
+// its folder or another. The walk keeps the one it met the mount by. Where the folder has more names
+// than are followed nobody can say, so that is a mount too.
+func (g *storageGuard) mountMet(path string) bool {
+	names, all := []string{path}, true
+	if g.walk != nil {
+		var others []string
+		others, all = g.walk.OtherNames(path)
+		names = append(names, others...)
+	}
+	return !all || slices.ContainsFunc(names, func(name string) bool {
+		_, point := g.point(name)
+		return point || g.mounted[name]
+	})
 }
 
 // emptyAbove finds the nearest folder at or above dir that is there, and reports it, and why it

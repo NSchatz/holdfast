@@ -24,6 +24,7 @@ package engine
 //     blocked on a full queue would be a handler held open across an encode.
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"sync"
@@ -42,8 +43,12 @@ type SubmissionResult struct {
 	Path string
 
 	// Before is the status the ledger carried for this path when the submission picked it
-	// up; "" where there was no row at all.
+	// up; "" where there was no row at all. Where HeldAs is set it is the status of that row.
 	Before store.Status
+
+	// HeldAs is the other name of the file whose row held it out, "" where none did. The
+	// ledger may then have no row for Path itself.
+	HeldAs string
 
 	// Claimed reports whether the submission got PAST the door. It is the exact
 	// complement of what store.Claim decides, taken from the claim itself rather than
@@ -266,21 +271,31 @@ func (s *Submissions) process(ctx context.Context, worker, path string) {
 		return
 	}
 	defer release()
-	before, _, exists, err := s.eng.Store.Get(ctx, path, probe.Fingerprint(path))
-	if err != nil || !exists {
-		before = ""
+	fingerprint := probe.Fingerprint(path)
+	recorded := func(name string) store.Status {
+		status, _, exists, err := s.eng.Store.Get(ctx, name, fingerprint)
+		if err != nil || !exists {
+			return ""
+		}
+		return status
 	}
+	before := recorded(path)
 	key := claimKey{worker: worker, path: path}
 	s.arm(key)
 	var refused bool
-	perr := s.eng.ProcessFile(context.WithValue(ctx, storageRefusedKey{}, &refused), worker, path)
+	var heldAs string
+	asked := context.WithValue(context.WithValue(ctx, storageRefusedKey{}, &refused), heldAsKey{}, &heldAs)
+	perr := s.eng.ProcessFile(asked, worker, path)
+	if heldAs != "" {
+		before = recorded(heldAs)
+	}
 	if perr != nil {
 		s.eng.Log.Warn("targeted submission ended with an error", "file", path, "err", perr)
 	}
 	s.mu.Lock()
 	claimed := s.claims[key]
 	delete(s.claims, key)
-	res := SubmissionResult{Path: path, Before: before, Claimed: claimed, StorageRefused: refused, Err: perr}
+	res := SubmissionResult{Path: path, Before: before, HeldAs: heldAs, Claimed: claimed, StorageRefused: refused, Err: perr}
 	s.results = append(s.results, res)
 	// The report is a tail: drop from the front so the slice is bounded for the life of a
 	// process that never scans and is fed by every import (MaxSubmissionResults).
@@ -297,7 +312,7 @@ func (s *Submissions) process(ctx context.Context, worker, path string) {
 		s.eng.Log.Info("targeted submission reached a file its recorded outcome still holds out - nothing was "+
 			"re-encoded and the row was left exactly as it was; the row is re-opened by a configuration change "+
 			"it can reason about, or by the local `holdfast requeue` (see docs/requeue.md)",
-			"file", path, "recorded", string(res.Before))
+			"file", path, "recorded", string(res.Before), "recorded_as", cmp.Or(res.HeldAs, path))
 	}
 }
 

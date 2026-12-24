@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,22 @@ type heldPaths struct {
 	once   sync.Once
 	byName map[string][]string
 	err    error
+
+	mu      sync.Mutex
+	waiting int    // the films leaveForName left
+	name    string // the last name it left one for
+}
+
+// report says how many films this pass left for a name that cannot be looked at. leaveForName warns of a
+// name once, and films can wait for it long after.
+func (h *heldPaths) report(log *slog.Logger) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.waiting > 0 {
+		log.Info("this pass left films for the next scan, because the ledger holds a file by a name that may be another name "+
+			"of theirs, and that name cannot be looked at now (docs/filesystem.md says how to end that)",
+			"films", h.waiting, "one_of_those_names", h.name)
+	}
 }
 
 // heldByName returns the paths the ledger holds a file by that have f's file name. A pass reads the
@@ -105,16 +122,32 @@ func (e *Engine) inLibrary(path string) bool {
 // heldWithheld is what leaveForName says of a path an operator withheld.
 const heldWithheld = "withheld by an operator"
 
+// heldAsKey carries a *string a submission wants set to the other name whose row holds the file, which
+// leaves no row under the file's own name to read that from.
+type heldAsKey struct{}
+
+// heldAsOf returns what a submission gave with heldAsKey, nil for a file nobody asked about.
+func heldAsOf(ctx context.Context) *string {
+	as, _ := ctx.Value(heldAsKey{}).(*string)
+	return as
+}
+
 // leaveForName says that f is left for the next scan, because the ledger holds a file by name and
 // nobody can say now whether that is f. A withheld path is a warning once, and so is the first of
-// a folder; the rest are debug, since a whole library can be settled under a folder that is away.
-func (e *Engine) leaveForName(f, name, held string) {
+// a folder; the rest are debug, since a whole library can be settled under a folder that is away. A
+// submission asks about this one film, so it is told each time.
+func (e *Engine) leaveForName(ctx context.Context, f, name, held string) {
+	if h := e.heldPaths.Load(); h != nil {
+		h.mu.Lock()
+		h.waiting, h.name = h.waiting+1, name
+		h.mu.Unlock()
+	}
 	say, once, others := e.Log.Debug, filepath.Dir(name), ""
 	if held == heldWithheld {
 		// A withholding is of a path and records no size or time to tell two files apart by.
 		once, others = name, "; every other film with this file name waits too"
 	}
-	if _, said := e.namesAway.LoadOrStore(once, true); !said {
+	if _, said := e.namesAway.LoadOrStore(once, true); !said || heldAsOf(ctx) != nil {
 		say = e.Log.Warn
 	}
 	say("skip (the ledger holds a file by a name that may be another name of this one, and that name cannot be looked at now: "+

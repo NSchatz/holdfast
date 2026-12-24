@@ -679,6 +679,127 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	}
 }
 
+// The folder a mount is in can have names too, and the walk met the mount under one of them. It left
+// with its mountpoint, and a film held by a path through another of those names is still held.
+func TestTwoNames_AMountMetUnderAnotherNameIsAway(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		early string // a link to tv that is there at the start, so that the walk covers tv by it
+		late  string // one made after it
+		held  string // what the withheld path calls tv
+		mount string // where in tv the mount is
+		goes  string // what in tv goes away with it
+		root  bool   // the library root is a link
+	}{
+		{"the mount's folder has one name", "", "", "tv", "drive", "drive", false},
+		{"the walk met the mount through a link", "m", "", "tv", "drive", "drive", false},
+		{"the folder it was mounted in went too", "m", "", "tv", "nas/drive", "nas", false},
+		{"the path goes through a link the walk did not take", "zz", "", "zz", "drive", "drive", false},
+		{"the path goes through a link made since", "", "new", "new", "nas/drive", "nas", false},
+		{"the library root is a link", "", "", "tv", "drive", "drive", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUndoRig(t, nil, "films", filepath.Join("tv", tc.mount))
+			if tc.root {
+				link := filepath.Join(t.TempDir(), "library")
+				if err := os.Symlink(r.root, link); err != nil {
+					t.Fatal(err)
+				}
+				r.root = link
+			}
+			tv := filepath.Join(r.root, "tv")
+			mustWrite(t, filepath.Join(tv, "notes.txt"))
+			mounts := []string{filepath.Join(tv, tc.mount)}
+			if err := os.Symlink(filepath.Join(r.root, "films"), filepath.Join(mounts[0], "films")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.early != "" {
+				link := filepath.Join(r.root, tc.early)
+				if err := os.Symlink(tv, link); err != nil {
+					t.Fatal(err)
+				}
+				mounts = append(mounts, filepath.Join(link, tc.mount)) // the same mount, as the walk can meet it
+			}
+			for _, at := range mounts {
+				r.p.mount(at, "")
+			}
+			real := r.rec.source(t, filepath.Join(r.root, "films", "film.mkv"))
+			r.restart(t, nil)
+			r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+			if tc.late != "" {
+				if err := os.Symlink(tv, filepath.Join(r.root, tc.late)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			held := filepath.Join(r.root, tc.held, tc.mount, "films", "film.mkv")
+			if _, err := r.ts.ExcludePath(context.Background(), held); err != nil {
+				t.Fatal(err)
+			}
+			if r.process(t, real); encoded(r.rec, real) {
+				t.Fatal("the film is not held while the mount is there")
+			}
+			if err := os.Rename(filepath.Join(tv, tc.goes), filepath.Join(t.TempDir(), "gone")); err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range mounts {
+				r.p.unmount(at)
+			}
+			if r.process(t, real); encoded(r.rec, real) {
+				t.Error("a withheld film was encoded because the mount its other name is on went away")
+			}
+		})
+	}
+}
+
+// A submission is of one film, by one name, and what turns it away can be a row under another. It says
+// which, as it says it of a row of its own.
+func TestTwoNames_ASubmissionSaysWhichNameHoldsTheFilm(t *testing.T) {
+	const settled, away = "its recorded outcome still holds out", "that name cannot be looked at now"
+	said := func(t *testing.T, r *undoRig, level, msg, key, name string) (n int) {
+		t.Helper()
+		for _, line := range jsonRecords(t, r.logs.String()) {
+			if text, _ := line["msg"].(string); line["level"] == level && strings.Contains(text, msg) && line[key] == name {
+				n++
+			}
+		}
+		return n
+	}
+	t.Run("decided", func(t *testing.T) {
+		eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+			seedRowForRealFile(t, r.ts, written, store.Skipped,
+				&store.Outcome{Reason: SkipLowBitrate, DecisionInputs: DecisionInputsFor(r.eng.Cfg)})
+			res := submit(t, r.eng, offered).Results()[0]
+			if encoded(r.rec, offered) || !res.HeldByTerminalRow() || res.HeldAs != written || res.Before != store.Skipped {
+				t.Errorf("the result does not show the row that holds the film: %+v", res)
+			}
+			if n := said(t, r, "INFO", settled, "recorded_as", written); n != 1 {
+				t.Errorf("%d line(s) name that row, want one:\n%s", n, r.logs)
+			}
+		})
+	})
+	t.Run("in progress", func(t *testing.T) {
+		r, linked, real := twoNames(t)
+		r.restart(t, nil)
+		if ok, err := r.ts.Claim(context.Background(), linked, probe.Fingerprint(real), "w9", 1, store.DecisionInputs{}); !ok || err != nil {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		res := submit(t, r.eng, real).Results()[0]
+		if res.HeldByTerminalRow() || res.HeldAs != linked || !res.Before.Active() {
+			t.Errorf("the result does not show the job that has the film: %+v", res)
+		}
+	})
+	t.Run("its storage is away", func(t *testing.T) {
+		r, name, real, _ := heldNames(t, "withheld", nil)
+		r.process(t, real) // a scan, which warns of a name once
+		for range 2 {
+			submit(t, r.eng, real)
+		}
+		if n := said(t, r, "WARN", away, "name", name); n != 3 {
+			t.Errorf("%d warning(s) name the path, want one for the scan and one for each submission", n)
+		}
+	})
+}
+
 // The walk's mounts are kept, also one it declined because it had covered that folder already.
 func TestTwoNames_ADeclinedMountIsRemembered(t *testing.T) {
 	r, _, real := twoNames(t)
@@ -756,7 +877,60 @@ func TestTwoNames_RequeueNamesARowItCannotPlace(t *testing.T) {
 	}
 }
 
-// Names that are cut off are said once.
+// A row holdfast never re-opens holds the file, whatever its other rows say. So re-opening those would
+// be a success for nothing, and none is touched.
+func TestTwoNames_RequeueOfAFileAProtectedRowHolds(t *testing.T) {
+	eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+		ctx, limit := context.Background(), r.eng.Cfg.MaxFailures
+		r.park(t, offered, limit)
+		// One of an earlier file at the same path says nothing about this one.
+		if err := r.ts.RecordRestored(ctx, offered, "1:1"); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := Requeue(ctx, r.ts, RequeueSelector{Path: offered}, limit); err != nil || !slices.Equal(res.Reopened, []string{offered}) {
+			t.Fatalf("re-opened %v, %v; want the row of the file as it is now", res.Reopened, err)
+		}
+		r.park(t, offered, limit)
+		if err := r.ts.RecordRestored(ctx, written, probe.Fingerprint(offered)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Requeue(ctx, r.ts, RequeueSelector{Path: offered}, limit)
+		var nothing ErrNothingReopened
+		if !errors.As(err, &nothing) || len(res.Reopened) != 0 {
+			t.Fatalf("re-opened %v, %v; want a refusal, since the film stays held", res.Reopened, err)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "still holds this file") || strings.Contains(msg, "every row") {
+			t.Errorf("the refusal does not say what holds the film: %s", msg)
+		}
+		if !slices.ContainsFunc(res.Protected, func(p ProtectedRow) bool { return p.Path == written }) {
+			t.Errorf("the row that holds the film is not named: %v", res.Protected)
+		}
+		if row, _ := ledgerRowFor(t, r.ts, offered); row.Status != store.Failed || row.FailCount < limit {
+			t.Errorf("the refusal changed a row: %s with %d attempts", row.Status, row.FailCount)
+		}
+	})
+}
+
+// Where the named path itself cannot be looked at, its own rows still say which file was there. A row
+// of that size and time under another name can be of the same one.
+func TestTwoNames_RequeueOfAPathThatIsNotThere(t *testing.T) {
+	r, linked, real := twoNames(t)
+	r.restart(t, nil)
+	r.park(t, linked, r.eng.Cfg.MaxFailures)
+	r.park(t, real, r.eng.Cfg.MaxFailures)
+	namesake := r.rec.source(t, filepath.Join(r.root, "films", "film.mkv"))
+	if err := os.Chtimes(namesake, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	r.park(t, namesake, r.eng.Cfg.MaxFailures)
+	mustRemove(t, filepath.Dir(linked))
+	res, err := Requeue(context.Background(), r.ts, RequeueSelector{Path: linked}, r.eng.Cfg.MaxFailures)
+	if err != nil || !slices.Equal(res.Reopened, []string{linked}) || !slices.Equal(res.Unsure, []string{real}) {
+		t.Errorf("re-opened %v, unsure %v, %v; want the row of the film's other name told of", res.Reopened, res.Unsure, err)
+	}
+}
+
+// Names that are cut off are said once, and what they could have told is not known.
 func TestTwoNames_TooManyNamesAreSaidOnce(t *testing.T) {
 	r, _, real := twoNames(t)
 	for i := range 40 {
@@ -770,6 +944,10 @@ func TestTwoNames_TooManyNamesAreSaidOnce(t *testing.T) {
 	}
 	if n := strings.Count(r.logs.String(), "than holdfast follows"); n != 1 {
 		t.Errorf("said %d time(s), want once", n)
+	}
+	// A mount can have been met under any of the names that were not followed.
+	if r.eng.storageGuard().nameGone(filepath.Join(filepath.Dir(real), "Show", "film.mkv")) {
+		t.Error("a name that is not there was taken for a removed one, though not every name of its folder was asked about")
 	}
 }
 
@@ -1208,5 +1386,119 @@ func TestTwoNames_TheHeldPathsAreReadOncePerPass(t *testing.T) {
 			t.Errorf("pass %d left the film as %s; want it taken only once the ledger can answer", want, codec)
 		}
 		h.err = nil
+	}
+}
+
+// A name nobody can look at is a warning once, and a film can wait for it long after. So each pass
+// says how many do.
+func TestTwoNames_APassSaysHowManyFilmsWait(t *testing.T) {
+	r, name, real, back := heldNames(t, "withheld", nil)
+	mustWrite(t, filepath.Join(filepath.Dir(real), "other.mkv"))
+	mustWrite(t, filepath.Join(r.root, "films", "film.mkv")) // another film, with the withheld one's name
+	r.restart(t, func(c *config.Config) { c.MinBitrateKbps = 1 << 30 })
+	r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+	said := func() (films []any) {
+		t.Helper()
+		if err := r.eng.RunOneshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range jsonRecords(t, r.logs.String()) {
+			if line["one_of_those_names"] == name {
+				films = append(films, line["films"])
+			}
+		}
+		return films
+	}
+	said()
+	if got := said(); !slices.Equal(got, []any{2.0, 2.0}) {
+		t.Errorf("two passes left two films each and said %v", got)
+	}
+	back()
+	if got := said(); len(got) != 2 {
+		t.Errorf("a pass that left none said so: %v", got)
+	}
+}
+
+// A pass reads the held paths once. A file that comes after it is asked about as the ledger stands
+// then.
+func TestTwoNames_AFileOutsideAPassIsAskedAboutAfresh(t *testing.T) {
+	r, _, real := twoNames(t)
+	ctx := context.Background()
+	r.restart(t, func(c *config.Config) { c.MinBitrateKbps = 1 << 30 }) // nothing is worth an encode
+	if err := r.eng.RunOneshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	late := filepath.Join(r.root, "late", "film.mkv") // a name this start did not meet
+	if err := os.Symlink(filepath.Dir(real), filepath.Dir(late)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ts.ExcludePath(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, real)
+	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipOperatorExcluded {
+		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipOperatorExcluded)
+	}
+}
+
+// One entry in two cases, as on storage that ignores case. A hard link in the same folder stands in
+// for it.
+func TestTwoNames_AFilmWithheldInAnotherCaseIsWithheld(t *testing.T) {
+	r, _, real := twoNames(t)
+	upper := filepath.Join(filepath.Dir(real), "FILM.mkv")
+	if err := os.Link(real, upper); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ts.ExcludePath(context.Background(), upper); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(t, func(c *config.Config) { c.MinBitrateKbps = 1 << 30 })
+	r.process(t, real)
+	if row, ok := ledgerRowFor(t, r.ts, real); !ok || row.Outcome.Reason != SkipOperatorExcluded {
+		t.Errorf("row = %s %q (found %v), want skipped %s", row.Status, row.Outcome.Reason, ok, SkipOperatorExcluded)
+	}
+}
+
+// A link that leads to another folder now. The folder it led to at the start is no evidence for
+// that one.
+func TestTwoNames_ALinkThatLeadsElsewhereIsNoRemovedName(t *testing.T) {
+	r := newUndoRig(t, nil, "tv")
+	link, elsewhere := filepath.Join(r.root, "z"), filepath.Join(t.TempDir(), "elsewhere")
+	mustWrite(t, filepath.Join(elsewhere, "notes.txt"))
+	if err := os.Symlink(filepath.Join(r.root, "tv"), link); err != nil {
+		t.Fatal(err)
+	}
+	real := r.rec.source(t, filepath.Join(r.root, "tv", "film.mkv"))
+	r.restart(t, nil)
+	if _, err := r.ts.ExcludePath(context.Background(), filepath.Join(link, "film.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	mustRemove(t, link)
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+	r.process(t, real)
+	if encoded(r.rec, real) {
+		t.Errorf("a withheld film was encoded: its other name was taken for a removed one\n%s", r.logs)
+	}
+}
+
+// Storage that goes away between the two looks takes its names with it.
+func TestTwoNames_StorageThatGoesAwayDuringTheLookIsAway(t *testing.T) {
+	r, linked, _ := twoNames(t)
+	r.restart(t, nil)
+	r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+	g, folder := r.eng.storageGuard(), filepath.Dir(linked)
+	gone := filepath.Join(folder, "gone.mkv")
+	if !g.nameGone(gone) {
+		t.Fatal("the fixture's name is not gone")
+	}
+	r.p.onInspect = func(path string) {
+		if path == folder {
+			r.p.mount(folder, "nfs4")
+		}
+	}
+	if g.nameGone(gone) {
+		t.Error("a name was taken for a removed one although its storage went away during the look")
 	}
 }
