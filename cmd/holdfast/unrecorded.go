@@ -78,7 +78,8 @@ func restoreFound(cfg *config.Config, found []engine.UnrecordedOriginal, path, d
 	})
 	switch len(found) {
 	case 0:
-		fmt.Fprintf(stderr, "holdfast: cannot restore %s: no original without an undo record was found for that path\n", path)
+		fmt.Fprintf(stderr, "holdfast: cannot restore %s: no original without an undo record was found for that path. "+
+			"The same command without a path lists those it found, and the folders it did not look in\n", path)
 		return exitError
 	case 1:
 	default:

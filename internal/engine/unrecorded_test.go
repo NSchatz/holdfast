@@ -348,6 +348,11 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Indeterminate, 0)
 			l.replace(l.src, "the encode")
 		}, "holdfast resolve"},
+		"a swap an operator has settled": {func(l *keptLibrary) {
+			l.unclear()
+			l.settle()
+			l.replace(l.src, "the encode")
+		}, "settled with `holdfast resolve` as swap-was-applied"},
 		"a settled swap and one that is not": {func(l *keptLibrary) {
 			l.unclear()
 			l.settle()
@@ -382,6 +387,10 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Skipped, 0)
 			l.replace(l.src, "the encode")
 		}, "another ledger"},
+		"a job that failed because another program replaced the file": {func(l *keptLibrary) {
+			l.finish(l.src, l.key, store.Failed, 0)
+			l.replace(l.src, "somebody else's")
+		}, "the last job on this very file failed"},
 		"a link made since the swap gives the scan another path": {func(l *keptLibrary) {
 			l.swapped(l.src)
 			l.must(os.Symlink(filepath.Dir(l.src), filepath.Join(l.root, "A link")))
