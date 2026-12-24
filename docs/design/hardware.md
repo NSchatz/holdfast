@@ -18,10 +18,14 @@ out faithful, at each bit depth a job asks for.** At start, every encoder the co
 reach is probed: a tiny lossless clip, once at 8 bits (4:2:0) and once at 10 bits (4:2:0), is
 encoded by `engine.ProbeEncode`, which is the production encoder deriving the probe's plan
 from the configuration with the encoder and pixel format set - so the probe's command line
-carries the device options, the upload or the explicit pixel format, the Main 10 profile and
-the quality option a job's carries, and nothing a job's does not. Each output must exist, be
+carries the device options, the upload or the explicit pixel format, the Main 10 profile, the
+quality option and the libx265 pool and frame threads a job's carries, and nothing a job's does
+not. The audio keys are left out of that plan: the clip has no audio track, and what a job does
+to one says nothing about the video encoder. Each output must exist, be
 non-empty, be of the encoder's target codec and be of the depth it was asked for
-(`hwprobe.Available`). An encoder that passes neither probe refuses the start, naming why.
+(`hwprobe.Available`). An encoder that passes neither probe refuses the start, naming why. A
+probe that does nothing for a minute is ended and has failed
+([encode-stall.md](../encode-stall.md#probe)).
 
 ## Why the probe runs the job's command line
 
