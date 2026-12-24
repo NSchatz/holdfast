@@ -920,7 +920,7 @@ func TestRestart_TheParkedJobSurvivesAndWithholdsExactlyTwoFiles(t *testing.T) {
 	cfg := baseCfg(f.dir)
 	prober := probe.New(f.ffmpeg, f.fprobe)
 	logs := &capturedLog{}
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, logs.logger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, logs.logger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("second RunOneshot: %v", err)
 	}
@@ -992,7 +992,7 @@ func TestUnwritableStore_HoldsBothFilesReportsEverythingAndTheNextRunStillLeaves
 	prober := probe.New(ffmpeg, ffprobe)
 	logs := &capturedLog{}
 	broken := unwritableIncidents{Store: real, err: errors.New("simulated: the job store cannot be written")}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, broken, logs.logger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, broken, logs.logger())
 	renames := 0
 	eng.renameFn = func(string, string) error { renames++; return errSwap }
 	eng.fsLookup = lookups("nfs")
@@ -1046,7 +1046,7 @@ func TestUnwritableStore_HoldsBothFilesReportsEverythingAndTheNextRunStillLeaves
 	// AC15i: a LATER run, with a writable store, still leaves the replacement alone -
 	// it is recognised by the build's own construction of replacement paths, which is
 	// all that is left when no record could be written.
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, real, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, real, discardLogger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}
@@ -1086,7 +1086,7 @@ func TestUnwritableStore_TheAppliedOutcomeIsAlsoHeldAndReported(t *testing.T) {
 	prober := probe.New(ffmpeg, ffprobe)
 	logs := &capturedLog{}
 	broken := unwritableIncidents{Store: real, err: errors.New("simulated: the job store cannot be written")}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, broken, logs.logger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, broken, logs.logger())
 	renames := 0
 	eng.renameFn = func(oldpath, newpath string) error {
 		renames++
@@ -1147,7 +1147,7 @@ func TestApplied_ALaterRunOffersTheSourcePathAndTheORDINARYRuleSkipsIt(t *testin
 
 	cfg := baseCfg(f.dir)
 	prober := probe.New(f.ffmpeg, f.fprobe)
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, discardLogger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}
@@ -1198,7 +1198,7 @@ func TestResolved_TheNextRunDoesExactlyWhatTheDispositionsSay(t *testing.T) {
 
 		cfg := baseCfg(f.dir)
 		prober := probe.New(f.ffmpeg, f.fprobe)
-		next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, discardLogger())
+		next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, discardLogger())
 		if err := next.RunOneshot(context.Background()); err != nil {
 			t.Fatalf("later RunOneshot: %v", err)
 		}
@@ -1254,7 +1254,7 @@ func TestResolved_TheNextRunDoesExactlyWhatTheDispositionsSay(t *testing.T) {
 
 		cfg := baseCfg(f.dir)
 		prober := probe.New(f.ffmpeg, f.fprobe)
-		next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, discardLogger())
+		next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, discardLogger())
 		if err := next.RunOneshot(context.Background()); err != nil {
 			t.Fatalf("later RunOneshot: %v", err)
 		}
@@ -1302,7 +1302,7 @@ func TestResolved_ARetainedReplacementIsLeftAloneUnderTheOTHERDeterminationToo(t
 
 	cfg := baseCfg(f.dir)
 	prober := probe.New(f.ffmpeg, f.fprobe)
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, discardLogger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}
@@ -1351,7 +1351,7 @@ func TestRetained_AFreshEncodeNeitherOverwritesNorIsBlockedByARetainedReplacemen
 	// retained name: the two cannot collide, and the retained file is not in the way.
 	cfg := baseCfg(f.dir)
 	prober := probe.New(f.ffmpeg, f.fprobe)
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober}, f.ts, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: f.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, f.ts, discardLogger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}

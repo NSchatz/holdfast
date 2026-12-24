@@ -37,6 +37,7 @@ import (
 
 	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/corpus"
+	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -119,7 +120,7 @@ func mkHevc(t *testing.T, ffmpeg, path, bitrate string) {
 	t.Helper()
 	ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=2:size=320x240:rate=10",
-		"-c:v", "libx265", "-x265-params", "log-level=error", "-b:v", bitrate, "-pix_fmt", "yuv420p", "--", path)
+		"-c:v", "libx265", "-x265-params", "log-level=error:frame-threads=1", "-b:v", bitrate, "-pix_fmt", "yuv420p", "--", path)
 }
 
 // ---- assertion helpers -------------------------------------------------------
@@ -272,6 +273,11 @@ func baseCfg(root string) config.Config {
 	}
 }
 
+// oneFrameThread is the parallelism under which libx265 encodes one frame at a time. With more it now
+// and then never finishes an encode (docs/encode-stall.md). A shared fixture that runs ffmpeg itself
+// (mkHevc, dvColour) says frame-threads=1.
+var oneFrameThread = encoder.X265ParallelismFor(3)
+
 func boolPtr(b bool) *bool { return &b }
 
 // newTestStore opens a fresh SQLite-backed store for root (a temp DB file, not
@@ -295,7 +301,7 @@ func run(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate func(*c
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	eng := New(cfg, prober, enc, ts, discardLogger())
 	if err := eng.RunOneshot(context.Background()); err != nil {
@@ -323,7 +329,7 @@ func buildEngine(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder, mutate
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	return New(cfg, prober, enc, ts, discardLogger())
 }
@@ -852,7 +858,7 @@ func TestCase12b_HardlinkSkipIsReEvaluatedWhenTheSeedFinishes(t *testing.T) {
 	ts := newTestStore(t, d)
 	cfg := baseCfg(d)
 	prober := probe.New(ffmpeg, ffprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, ts, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts, discardLogger())
 	scan := func() {
 		if err := eng.RunOneshot(context.Background()); err != nil {
 			t.Fatal(err)
@@ -1713,7 +1719,7 @@ func TestCrashRecovery_StaleActiveJobIsReclaimedAndCompleted(t *testing.T) {
 	}
 	defer reopened.Close()
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	eng := New(cfg, prober, enc, reopened, discardLogger())
 
 	if err := eng.RunOneshot(context.Background()); err != nil {
@@ -4094,7 +4100,7 @@ func damageEngine(t *testing.T, ffmpeg, ffprobe, root string, mutate func(*confi
 	counted, calls := countingWrapper(t, t.TempDir(), "ffmpeg", ffmpeg)
 	prober := probe.New(counted, ffprobe)
 	ts, log := newTestStore(t, root), &lockedBuffer{}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: counted, Cfg: cfg, Probe: prober}, ts,
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: counted, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts,
 		slog.New(slog.NewJSONHandler(log, nil)))
 	records := func() []map[string]any {
 		var b bytes.Buffer

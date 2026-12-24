@@ -36,7 +36,7 @@ func TestRun_AScratchDirInsideAnExcludedDirectoryOfTheRoot(t *testing.T) {
 	body := "exclude_paths: [\"**/.holdfast/**\"]\n" +
 		"library_roots:\n  - path: " + lib + "\n    scratch_dir: " + work + "\n" +
 		"state_dir: " + filepath.Join(dir, "state") + "\nscratch_min_free_gb: 0\n" +
-		"min_bitrate_kbps: 0\nvmaf_enable: false\n"
+		"min_bitrate_kbps: 0\nvmaf_enable: false\n" + oneFrameThread
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

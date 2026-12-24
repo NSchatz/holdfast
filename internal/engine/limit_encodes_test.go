@@ -102,7 +102,7 @@ func limitEncodesEngine(t *testing.T, ffmpeg, ffprobe, root string, workers int,
 		mutate(&cfg)
 	}
 	prober := probe.New(ffmpeg, ffprobe)
-	counter := &encodeCounter{inner: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}}
+	counter := &encodeCounter{inner: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}}
 	if shape != nil {
 		shape(counter)
 	}

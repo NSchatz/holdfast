@@ -571,7 +571,7 @@ func realLibrary(t *testing.T, extraCfg string) (cfgPath, lib, state string) {
 		t.Fatalf("build fixture: %v\n%s", err, out)
 	}
 	cfgPath = filepath.Join(dir, "config.yaml")
-	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\nvmaf_enable: false\n" + extraCfg
+	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\nvmaf_enable: false\n" + oneFrameThread + extraCfg
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

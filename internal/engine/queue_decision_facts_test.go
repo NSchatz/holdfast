@@ -412,7 +412,7 @@ func TestS0171_AC7_AFailedFactsWriteChangesNothingAboutTheJob(t *testing.T) {
 		}
 		log := &lockedBuffer{}
 		prober := probe.New(ffmpeg, ffprobe)
-		eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, st,
+		eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, st,
 			slog.New(slog.NewJSONHandler(log, nil)))
 		w := watchRows(t, eng, src)
 		if err := eng.RunOneshot(context.Background()); err != nil {

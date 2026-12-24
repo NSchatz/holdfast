@@ -130,7 +130,7 @@ func (l *nodeLab) pickPort() {
 	l.base = "http://" + l.addr
 	_ = ln.Close()
 	writeFile(l.t, l.cfgPath, "library_roots:\n  - "+l.lib+"\nstate_dir: "+l.state+"\nserver_addr: "+l.addr+
-		"\nnode_token: file:"+filepath.Join(l.dir, "node-token")+"\nmin_bitrate_kbps: 0\npreset: ultrafast\nscan_interval_sec: 0\n"+l.extraCfg, 0o600)
+		"\nnode_token: file:"+filepath.Join(l.dir, "node-token")+"\nmin_bitrate_kbps: 0\npreset: ultrafast\nscan_interval_sec: 0\n"+oneFrameThread+l.extraCfg, 0o600)
 }
 
 func writeFile(t *testing.T, path, body string, mode os.FileMode) {

@@ -112,7 +112,7 @@ func dvCropEngine(t *testing.T, root string, mutate func(*config.Config), doviTo
 	st := newTestStore(t, root)
 	prober := probe.New(ffmpeg, codecMaskingFFprobe(t, realProbe))
 	rec := &goldenArgvRecorder{}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, argvObserver: rec.record}, st, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: rec.record}, st, discardLogger())
 	eng.DoviTool, eng.HDR10PlusTool = dvTools(t)
 	if doviTool != "" {
 		eng.DoviTool = doviTool

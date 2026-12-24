@@ -50,7 +50,7 @@ func dvTools(t *testing.T) (dovi, plus string) {
 }
 
 // dvColour is the fixtures' PQ colour description and static metadata in x265's spelling.
-const dvColour = "log-level=error:pools=2:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=" +
+const dvColour = "log-level=error:pools=2:frame-threads=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=" +
 	dvMasterDisplay + ":max-cll=1000,400:hdr10-opt=1:repeat-headers=1"
 
 const dvHDR10PlusJSON = `{"JSONInfo":{"HDR10plusProfile":"B","Version":"1.0"},"SceneInfo":[{"BezierCurveData":` +
@@ -162,7 +162,7 @@ func dynamicRunMasked(t *testing.T, root string, mutate func(*config.Config), en
 		encFFmpeg = ffmpeg
 	}
 	rec := &goldenArgvRecorder{}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: encFFmpeg, Cfg: cfg, Probe: prober, argvObserver: rec.record}, st, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: encFFmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: rec.record}, st, discardLogger())
 	eng.DoviTool, eng.HDR10PlusTool = dvTools(t)
 	if setup != nil {
 		setup(eng)
@@ -498,6 +498,12 @@ func dynamicGoldenCases(t *testing.T, stub string, add func(name string, lines [
 		t.Fatal(err)
 	}
 	asDolbyVisionProfile7(t, p7)
+	// The golden lines are the shipped default's, and the stand-in never runs libx265.
+	noParallelism := func(e *Engine) {
+		enc := e.Enc.(FFmpegEncoder)
+		enc.X265 = encoder.X265Parallelism{}
+		e.Enc = enc
+	}
 	for _, c := range []struct {
 		name, fixture string
 		mutate        func(*config.Config)
@@ -512,7 +518,7 @@ func dynamicGoldenCases(t *testing.T, stub string, add func(name string, lines [
 		if err := os.WriteFile(src, mustRead(t, c.fixture), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		st, calls := dynamicRun(t, root, c.mutate, stub, nil)
+		st, calls := dynamicRun(t, root, c.mutate, stub, noParallelism)
 		paths := goldenPaths{}.with(root, "<library>").with(sourceTag(src), "<source-tag>")
 		lines := renderInvocations(calls, nil, paths)
 		if out, status, found := outcomeFor(t, st, src); found {

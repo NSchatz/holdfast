@@ -41,7 +41,7 @@ func boundedLayout(t *testing.T, extra string) (cfgPath, lib, state string) {
 	}
 	state = filepath.Join(dir, "state")
 	cfgPath = filepath.Join(dir, "config.yaml")
-	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\n" + extra
+	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\n" + oneFrameThread + extra
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func hevcFixture(t *testing.T, path string) string {
 	ffmpeg := envOr("HOLDFAST_FFMPEG", "ffmpeg")
 	out, err := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=2:size=320x240:rate=10",
-		"-c:v", "libx265", "-x265-params", "log-level=error", "-b:v", "800k", "-pix_fmt", "yuv420p",
+		"-c:v", "libx265", "-x265-params", "log-level=error:frame-threads=1", "-b:v", "800k", "-pix_fmt", "yuv420p",
 		"--", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("build fixture %s: %v\n%s", path, err, out)

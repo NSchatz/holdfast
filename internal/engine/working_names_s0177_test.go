@@ -217,7 +217,7 @@ func (o s0177Observed) Encode(ctx context.Context, in, out string, props *probe.
 func s0177Observe(ffmpeg, ffprobe string, cfg config.Config) (s0177Observed, *s0177Recorder, *argvLog) {
 	rec := &s0177Recorder{ffprobe: ffprobe}
 	argv := newArgvLog()
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), argvObserver: argv.record}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread, argvObserver: argv.record}
 	return s0177Observed{inner: enc, rec: rec}, rec, argv
 }
 

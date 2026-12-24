@@ -43,7 +43,7 @@ func engineOver(t *testing.T, ffmpeg, ffprobe, root string, ts *testStore, enc E
 	}
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	return New(cfg, prober, enc, ts, discardLogger())
 }
@@ -139,7 +139,7 @@ func (c *gatedEncoder) Encode(ctx context.Context, in, out string, props *probe.
 }
 
 func gatedFFmpeg(ffmpeg string, cfg config.Config, prober *probe.Prober) *gatedEncoder {
-	return &gatedEncoder{inner: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}}
+	return &gatedEncoder{inner: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}}
 }
 
 // errSubmitFixtureEncode is the encode failure the max_failures case drives. It is a
