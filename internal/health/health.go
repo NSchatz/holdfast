@@ -1,5 +1,5 @@
 // Package health is the library health sweep (docs/design/health-sweep.md#health-sweep):
-// on a schedule, under `holdfast serve`, it fully decodes every source the enumeration
+// on a schedule, under `holdfast serve`, it decodes the video of every source the enumeration
 // offers and RECORDS what it found. It is report-only by construction. Nothing here
 // writes, renames, moves, deletes, truncates or touches a library file, and nothing it
 // records is read by the encode pipeline: the sweep reports and an operator decides.
@@ -169,7 +169,7 @@ func (s *Sweeper) setLive(l Live) {
 
 // Run asks whether a sweep is due every Poll, and runs one whenever it is, until ctx ends.
 func (s *Sweeper) Run(ctx context.Context) {
-	s.Log.Info("health sweep scheduled: every source is fully decoded and the result recorded; no file is ever changed",
+	s.Log.Info("health sweep scheduled: the video of every source is decoded to its end and the result recorded; no file is ever changed",
 		"interval", s.Interval.String(), "workers", s.Workers)
 	for {
 		if _, err := s.RunDue(ctx); err != nil && ctx.Err() == nil {

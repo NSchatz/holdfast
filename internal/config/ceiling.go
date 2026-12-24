@@ -66,7 +66,7 @@ const noCeiling = "off"
 // key existed resolves to.
 //
 // It is exported because the shipped documentation is graded against it: the anchored
-// statement in the README has to say what the default IS, and a documentation check holding
+// statement in docs/features.md has to say what the default IS, and a documentation check holding
 // its own copy of that number would go on passing on the day the default moved. See
 // internal/docscheck.
 func MaxHeightDefault() int {

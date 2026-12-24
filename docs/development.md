@@ -8,9 +8,37 @@ file, and trust it. It reclaims space, never trades a good file for a broken or
 worse one, says what it did, survives crashes and restarts, and is declarable in
 git.
 
-## Build, test and gate
+<a id="build-from-source"></a>
 
-Go 1.26+. The gate is `make check`, and the `check:` target IS its definition -
+## Build from source
+
+Go 1.27 or later. [CONTRIBUTING.md](../CONTRIBUTING.md#setting-up) has the whole setup for changing holdfast; this is
+what it takes to build and run it.
+
+```bash
+make build           # -> ./holdfast, without the web UI
+make ui-build build  # the same binary with the web UI in it
+make test            # go test -race ./...
+make check           # THE gate, see below
+
+make image           # build the container image (docker buildx)
+make image-smoke     # build it, then drive a REAL encode inside it and assert the no-loss
+                     # contract held. This - not "it built" - is the packaging gate CI runs
+```
+
+holdfast needs an ffmpeg with libx265 and libvmaf on `PATH`. `./scripts/install-ffmpeg.sh <dir>` puts the pinned
+one, the one the image carries, in `<dir>/bin`, and `./scripts/install-dynhdr-tools.sh <dir>` puts the two tools
+beside it that Dolby Vision and HDR10+ sources need. `make ui-build` needs Node in the version `web/.node-version`
+names and pnpm in the one `web/package.json` names, and refuses any other. If you change holdfast and run it for
+others over a network, build it with [your own source address](docker.md#source-offer).
+
+The Go test suite drives **real ffmpeg**: it fails loudly if `ffmpeg` or `ffprobe` is missing, and
+the tests of the quality gate fail without `libvmaf`. It does not skip, because a skipped safety
+proof is a false green.
+
+## Test and gate
+
+The gate is `make check`, and the `check:` target IS its definition -
 read the target rather than any prose about it (`make tier-full` is `check`; `make tier-fast` its quick subset). The Makefile owns the tool pins
 and derives the nightly run's parallel parts from the `check:` line, so the nightly run, a release and a human run the
 identical checks.
@@ -34,7 +62,9 @@ the engine's suite.
 The tests run in 8 shards dealt by expected duration (`scripts/pr-shard.sh`, weights in
 `scripts/pr-shard-weights.tsv`); when the shards drift apart, `scripts/pr-shard-weights-refresh.sh <run id>` rebuilds
 the weights from a green run's uploaded `go test -json`.
-`mutation.yml` stays diff-scoped on every PR. **The full gate runs nightly on main** (`ci.yml`: `make check` with the
+`mutation.yml` stays diff-scoped on every PR and holds it to a mutation-score floor
+([mutation-testing.md](mutation-testing.md)). Dependabot's weekly pin updates run
+these same checks, and none merges on its own ([how the pins stay current](docker.md#the-image)). **The full gate runs nightly on main** (`ci.yml`: `make check` with the
 engine suite, every selftest and the image smoke gate, plus `workflow_dispatch` to run it by hand); a red nightly
 run is fixed on main before anything else merges. It runs in parallel jobs: `make gate-checks`, `make gate-selftests`,
 and `make gate-tests`, which deals every package's tests, `internal/engine`'s included, over the `test` job's matrix (its
@@ -95,9 +125,26 @@ them. The underscore forms are pre-rename identifiers and must not exist;
 prove it still bites. A line may quote a banned identifier only to prohibit it,
 and only with a `rename-guard-allow` marker.
 
+## Where holdfast comes from
+
+holdfast is the Go port and build-out of a config-as-code HEVC transcoder that was a Bash script in a
+private repository. That script held the same contract (verify, then swap, then delete; HDR-aware;
+crash-safe) against a real-ffmpeg fixture suite, and `TRANSCODE-1`, the data-safety core, is its port:
+skip guards, an encode to a temp in the source's directory, the full verify gate, the atomic swap, and
+only then the delete. The persistent queue, the worker pool, the encoder matrix, the API, scheduling and
+the image are built on top of it. Coming from the script: [migration.md](migration.md). The plan of
+record and the research behind it are pinned in
+[`.claude/goals/`](https://github.com/NSchatz/holdfast/tree/2fd9d5986a101e4ae9d5394d2a42a3a158e3a4bf/.claude/goals)
+([the program brief](https://github.com/NSchatz/holdfast/blob/2fd9d5986a101e4ae9d5394d2a42a3a158e3a4bf/.claude/goals/2026-09-holdfast.md)).
+A minor `v*` tag follows [release.md](release.md), which is the ordered runbook and says which of its steps
+can be undone.
+
 ## References
 
-`docs/secrets.md` the reference forms, the resolver contract and its documented timeout bound, the
+`docs/features.md` what holdfast can do, what each part's default is, and what it will not do · `docs/configuration.md`
+where a value comes from, the encoders, how much runs and when, and the queue order · `docs/commands.md` what each
+command does and whether it can change a film, `plan` against `dry_run`, the bounds of `run`, the web UI and the API's
+fail-safes · `docs/secrets.md` the reference forms, the resolver contract and its documented timeout bound, the
 scanner's ruleset, exit codes and one setup step, and the identity scan · `docs/docker.md` deployment
 (volumes, permissions, TZ, GPU passthrough, security posture) · `docs/upgrading.md` what to copy before an
 upgrade, what changes and how to go back · `docs/migration.md` the cutover from the
