@@ -1211,10 +1211,11 @@ func (e *Engine) scanOnce(ctx context.Context, pass *listings, bud *budget) (map
 	// not-yet-done parent ctx.
 	var mu sync.Mutex
 	var firstCancelErr error
-	// cutShort says, once, that a hold made this pass leave a file for a later scan.
+	// cutShort says, once, that a hold made this pass leave a file for a later scan. A shutdown
+	// that lands beside the hold is what ends the pass, so nothing is said then.
 	var cut sync.Once
 	cutShort := func() {
-		if e.CutShort != nil {
+		if e.CutShort != nil && ctx.Err() == nil {
 			cut.Do(e.CutShort)
 		}
 	}

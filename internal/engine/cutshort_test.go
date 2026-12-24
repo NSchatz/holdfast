@@ -169,6 +169,21 @@ func TestCutShort_IsNotSaidOfAShutdownOrABound(t *testing.T) {
 		})
 		p.scan(ctx, p.files[:1], 0)
 	})
+	t.Run("shutdown as the worker asks", func(t *testing.T) {
+		p := newHeldPass(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p.afterTheLastQuestion(func() { p.paused.Store(true) })
+		ask := p.e.Paused
+		p.e.Paused = func() bool {
+			held := ask()
+			if held {
+				cancel()
+			}
+			return held
+		}
+		p.scan(ctx, p.files[:2], 0)
+	})
 	t.Run("bound", func(t *testing.T) {
 		root, _ := fourDirs(t)
 		cfg := baseCfg(root)

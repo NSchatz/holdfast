@@ -1386,8 +1386,8 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   Tautulli-aware pause (`tautulli_url` plus a `tautulli_api_key` **reference**; `tautulli_pause: false` turns it
   off and keeps Tautulli for playback evidence alone) that holds off while someone
   is streaming.
-  Scheduling only ever **delays** new work - a scan it refused or cut short
-  [starts by itself](docker.md#the-scan-that-was-put-off) - it never interrupts an in-flight encode or bypasses a gate, and
+  Scheduling only ever **delays** new work: a scan it refused or cut short
+  [starts by itself](docker.md#the-scan-that-was-put-off). It never interrupts an in-flight encode or bypasses a gate, and
   a Tautulli outage **fails open** (never halts transcoding). **Known limitation:** Plex-aware pause needs an
   operator-supplied Tautulli endpoint; otherwise the run-window + load cap are the fairness mechanism.
 - **Media-server clients** (`radarr_url`, `sonarr_url`, `plex_url`, `jellyfin_url`, each with a credential

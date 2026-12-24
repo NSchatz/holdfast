@@ -89,10 +89,11 @@ func (l *holdsLab) serve() (stop func()) {
 		writeFile(l.T, filepath.Join(l.dir, name), value+"\n", 0o400)
 		return "file:" + filepath.Join(l.dir, name)
 	}
-	// scan_interval_sec is left at its default: no scan comes round by itself.
+	// scan_interval_sec is left at its default: no scan comes round by itself. The preset and the
+	// one thread are for the encoder check of the start, which is the only encode there is.
 	cfgPath := filepath.Join(l.dir, "config.yaml")
 	writeFile(l.T, cfgPath, "library_roots:\n  - "+l.lib+"\nstate_dir: "+filepath.Join(l.dir, "state")+
-		"\nserver_addr: "+addr+"\nworkers: 1\nvmaf_enable: false"+
+		"\nserver_addr: "+addr+"\nworkers: 1\nvmaf_enable: false\npreset: ultrafast\nx265_cpus: 1"+
 		"\nserver_auth_token: "+ref("control.token", "control")+
 		"\nnotify_url: "+ref("notify.url", "generic+"+notified.URL+"/hook")+
 		"\ntautulli_url: "+tautulli.URL+"\ntautulli_api_key: "+ref("tautulli.key", "key")+"\n", 0o600)

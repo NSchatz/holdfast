@@ -253,6 +253,7 @@ webhooks still refuse to enqueue anything, as before. Because `max_load` reads t
 holdfast's own encodes count toward it.
 
 <a id="the-scan-that-was-put-off"></a>
+
 **A scan that was put off starts by itself.** When `max_load`, `run_window`, pause or a stream that
 Tautulli reports refuses a scan or cuts one short, `serve` starts a new one once none of them says
 stop, whatever `scan_interval_sec` is, `0` included. It asks once a minute, and at once when you
