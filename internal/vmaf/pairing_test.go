@@ -128,12 +128,10 @@ func TestScore_TheContainerDoesNotMoveTheFigures(t *testing.T) {
 	}
 }
 
-// TestScore_APictureOutOfItsPlaceIsRefused: a pairing that finds each output frame the source
-// frame it looks most like would score these as perfect. Each is refused by the shipped floors
-// though every picture in it is a faithful encode of some picture of the source.
-//
-// The first five keep the source's own set of times, so the timing check passes them and this gate
-// is the only one that can see them. The last two it refuses first, by count.
+// TestScore_APictureOutOfItsPlaceIsRefused: every picture these outputs carry is a faithful encode
+// of a picture of the source, and some stand in another's place. The shipped floors refuse each.
+// The first five keep the source's own set of times, so the timing check passes them and no other
+// gate can see them. The last two it refuses as well, by count.
 func TestScore_APictureOutOfItsPlaceIsRefused(t *testing.T) {
 	bin := ffmpegBin()
 	if _, err := exec.LookPath(bin); err != nil {
