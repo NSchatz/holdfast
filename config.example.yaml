@@ -31,8 +31,9 @@
 # A root may override ONLY these: encoder, crf, preset, pixel_format, container_ext,
 # min_bitrate_kbps, min_savings_percent, skip_hardlinked, vmaf_enable, min_vmaf,
 # vmaf_min_pool, vmaf_min_chroma, vmaf_subsample, vmaf_model, audio_languages,
-# subtitle_languages, keep_commentary, remux_only, default_audio_language, deinterlace, max_height,
-# downscale_acknowledged, keep_bit_depth, playability_cold_starts, playability_segments, the audio
+# subtitle_languages, subtitle_sidecars, keep_commentary, remux_only, default_audio_language,
+# deinterlace, max_height, downscale_acknowledged, crop, dolby_vision_p7, x265_open_gop,
+# keep_bit_depth, hw_fallback, hw_decode, playability_cold_starts, playability_segments, the audio
 # keys below. Anything else inside an entry refuses to start: workers,
 # cores_per_worker, x265_cpus, state_dir, server_*, undo_window_hours, undo_retain_*,
 # history_retention_rows, run_window, max_load and the notification keys describe the
@@ -523,9 +524,9 @@ dry_run: false
 #                         # cannot be established: deinterlacing telecined content
 #                         # produces judder no perceptual metric flags well.
 
-# max_height: 0          # 0 (the DEFAULT, and what an absent key means) leaves every
-#                         # source at the resolution it already has, which is what this
-#                         # tool has always done. A positive EVEN number of pixels is an
+# max_height: 1080       # an absent key (the DEFAULT) leaves every source at the
+#                         # resolution it already has, which is what this tool has
+#                         # always done. A positive EVEN number of pixels is an
 #                         # OUTPUT HEIGHT CEILING: a source taller than it is scaled to
 #                         # it in the source's own aspect ratio before it is encoded, one
 #                         # at or below it is left alone, and the replacement then carries
@@ -540,8 +541,8 @@ dry_run: false
 #                         # and scores at the source's own resolution, so it measures what
 #                         # the trade cost rather than hiding it.
 #                         # An odd height, a zero, or anything that is not a whole number
-#                         # of pixels REFUSES TO START naming the key and the value: every
-#                         # pixel format this build encodes to is 4:2:0 and has no
+#                         # of pixels REFUSES TO START naming the key and the value: a
+#                         # 4:2:0 picture, which nearly every film is, has no
 #                         # representation for an odd dimension, and rounding it would be
 #                         # holdfast choosing between two libraries you did not ask for.
 #                         # It may also be written per band, inside `rules` above.
@@ -612,23 +613,19 @@ dry_run: false
 # --- HDR / colour + source-property fidelity (TRANSCODE-3; not separately
 # configurable - always on) ---
 # SKIPPED, never silently converted:
-#   - an interlaced source (field_order tt/bb/tb/bt) - this tool never deinterlaces
-#   - Dolby Vision (codec tag dvhe/dvh1/dvav/dav1, or a DOVI configuration record)
-#     - the RPU cannot survive a generic re-encode. DEFERRED, not permanent
-#   - HDR10+ (SMPTE2094-40 dynamic metadata) - cannot survive a generic re-encode.
-#     DEFERRED, not permanent
+#   - an interlaced source (field_order tt/bb/tb/bt), unless `deinterlace` above is set
+#   - Dolby Vision and HDR10+, wherever the dynamic metadata cannot be carried and proven
+#     carried. Only encoder: cpu (libx265) carries it, and only Dolby Vision profile 8.1
+#     (profile 7 with dolby_vision_p7: convert above) and HDR10+, behind gates that look
+#     for it on every frame of the replacement. Every other encoder, a remux_only root
+#     and every other profile skip the source by name
 #   - an HDR10 source whose mastering-display or content-light block is PRESENT
 #     but unparseable - re-encoding would silently drop metadata that IS there
 #   - a source with an exotic/unrecognized pixel format (see pixel_format above)
 #
-#   Those two dynamic-HDR skips are deferred rather than settled, and both halves of
-#   what it would take are written here because together they are the reason. Lifting
-#   them needs an external RPU toolchain beside the bundled ffmpeg, to extract the RPU
-#   or the SMPTE2094-40 metadata and reinject it into the replacement; and it needs a
-#   way to VERIFY that the reinjected metadata survived, which nothing here has - the
-#   gate compares pixels, an RPU is not pixels, and holdfast will not delete a source
-#   on the strength of a step it did not check. Possible, not free, and not until the
-#   metadata can be verified. The README says the same under "Non-goals".
+#   Today a Dolby Vision or HDR10+ film is nearly always HEVC, and encoder: cpu writes
+#   HEVC, so such a film is skipped as already-at-target-codec before any of this is
+#   asked. docs/design/dynamic-hdr.md has the table and says what does reach it.
 # PRESERVED through the encode, never flattened or invented:
 #   - HDR10 static metadata (mastering-display SMPTE ST 2086 + MaxCLL/FALL) and the
 #     colour primaries/transfer/matrix/range tags - an SDR source is never wrongly
@@ -1071,7 +1068,7 @@ dry_run: false
 #                              #   reference and leave the key out of the YAML entirely.
 #                              #     HOLDFAST_SERVER_READ_TOKEN=file:/run/secrets/read-token
 #                              #   A literal token here, or in that variable, REFUSES TO
-#                              #   START (see THE FOUR SECRET KEYS below).
+#                              #   START (see THE ELEVEN SECRET KEYS below).
 # scan_interval_sec: 0         # 0 = scan once on startup + on demand (via the API).
 #                              #   >0 = also re-scan every N seconds.
 #                              #   A library_roots entry carrying `watch: true` is served
@@ -1105,8 +1102,10 @@ dry_run: false
 #                              #   docs/docker.md.
 # health_sweep_interval_hours: 0  # the library health sweep, OFF at 0 (the default).
 #                              #   >0 = every N hours after the last sweep finished,
-#                              #   serve fully decodes every source the enumeration
-#                              #   offers and REPORTS each as ok, corrupt or unreadable
+#                              #   serve decodes the video of every source the
+#                              #   enumeration offers to its end (audio and subtitles
+#                              #   are read, not decoded) and
+#                              #   REPORTS each as ok, corrupt or unreadable
 #                              #   (GET /api/health, the holdfast_health_sweep_* metrics,
 #                              #   one notification per sweep that found a problem). It
 #                              #   NEVER moves, renames, deletes or repairs a file. It

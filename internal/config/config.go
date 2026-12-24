@@ -881,7 +881,7 @@ type Config struct {
 
 	// --- the library health sweep (`serve` only; docs/design/health-sweep.md) ---
 
-	// HealthSweepIntervalHours, when > 0, makes `serve` fully decode every source the
+	// HealthSweepIntervalHours, when > 0, makes `serve` decode the video of every source the
 	// enumeration offers every N hours, measured from the end of the previous sweep, and
 	// report what it found. 0 (default) = no sweep. It never changes a file.
 	HealthSweepIntervalHours int `yaml:"health_sweep_interval_hours"`

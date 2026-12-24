@@ -11,8 +11,8 @@ daemon's wiring is `cmd/holdfast/healthsweep.go`.
 <a id="health-sweep"></a>
 
 **The health sweep reads every source and reports; it never moves, renames, deletes or repairs a
-file.** Under `holdfast serve`, with `health_sweep_interval_hours` above 0, it fully decodes
-every source the enumeration offers, once per interval, and records for each file `ok`,
+file.** Under `holdfast serve`, with `health_sweep_interval_hours` above 0, it decodes the video of
+every source the enumeration offers to its end, once per interval, and records for each file `ok`,
 `corrupt` or `unreadable` with the reason. The record is the whole of its output: the ledger,
 `GET /api/health`, the `holdfast_health_sweep_*` metrics and one notification per sweep that
 found a problem. With the key at 0 (the default) none of this runs and nothing is decoded.
