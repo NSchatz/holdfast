@@ -764,19 +764,26 @@ func TestTwoNames_ASubmissionSaysWhichNameHoldsTheFilm(t *testing.T) {
 		}
 		return n
 	}
-	t.Run("decided", func(t *testing.T) {
-		eachName(t, func(t *testing.T, r *undoRig, written, offered string) {
+	// A submission goes by the folder's real path, and a scan writes under the name the walk covered.
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("decided, a row of its own = %v", own), func(t *testing.T) {
+			r, linked, real := twoNames(t)
+			r.restart(t, nil)
+			written, heldAs := linked, linked
+			if own {
+				written, heldAs = real, ""
+			}
 			seedRowForRealFile(t, r.ts, written, store.Skipped,
 				&store.Outcome{Reason: SkipLowBitrate, DecisionInputs: DecisionInputsFor(r.eng.Cfg)})
-			res := submit(t, r.eng, offered).Results()[0]
-			if encoded(r.rec, offered) || !res.HeldByTerminalRow() || res.HeldAs != written || res.Before != store.Skipped {
+			res := submit(t, r.eng, real).Results()[0]
+			if encoded(r.rec, real) || !res.HeldByTerminalRow() || res.HeldAs != heldAs || res.Before != store.Skipped {
 				t.Errorf("the result does not show the row that holds the film: %+v", res)
 			}
 			if n := said(t, r, "INFO", settled, "recorded_as", written); n != 1 {
 				t.Errorf("%d line(s) name that row, want one:\n%s", n, r.logs)
 			}
 		})
-	})
+	}
 	t.Run("in progress", func(t *testing.T) {
 		r, linked, real := twoNames(t)
 		r.restart(t, nil)
@@ -905,8 +912,8 @@ func TestTwoNames_RequeueOfAFileAProtectedRowHolds(t *testing.T) {
 		if !slices.ContainsFunc(res.Protected, func(p ProtectedRow) bool { return p.Path == written }) {
 			t.Errorf("the row that holds the film is not named: %v", res.Protected)
 		}
-		if row, _ := ledgerRowFor(t, r.ts, offered); row.Status != store.Failed || row.FailCount < limit {
-			t.Errorf("the refusal changed a row: %s with %d attempts", row.Status, row.FailCount)
+		if rows, err := r.ts.List(ctx, []store.Status{store.Failed}, 0); err != nil || len(rows) != 1 || rows[0].FailCount < limit {
+			t.Errorf("the refusal changed the parked row: %+v, %v", rows, err)
 		}
 	})
 }
