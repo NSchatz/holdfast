@@ -37,32 +37,30 @@ func pacedFFmpeg(t *testing.T, ffmpeg string) string {
 	return path
 }
 
-// encodeSeen is the production encoder with a look at its working file as each encode returns, before
-// the engine has removed it.
-type encodeSeen struct {
+// encodeAround is the production encoder with something done around each encode, while its working file
+// is the test's to look at.
+type encodeAround struct {
 	FFmpegEncoder
-	look func(out string)
+	around func(out string, encode func() error) error
 }
 
-func (e encodeSeen) ForProfile(p config.Profile) Encoder {
+func (e encodeAround) ForProfile(p config.Profile) Encoder {
 	e.FFmpegEncoder = e.FFmpegEncoder.ForProfile(p).(FFmpegEncoder)
 	return e
 }
 
-func (e encodeSeen) ForStreamPlan(p *StreamPlan) Encoder {
+func (e encodeAround) ForStreamPlan(p *StreamPlan) Encoder {
 	e.FFmpegEncoder = e.FFmpegEncoder.ForStreamPlan(p).(FFmpegEncoder)
 	return e
 }
 
-func (e encodeSeen) ForEncodePlan(p *EncodePlan) Encoder {
+func (e encodeAround) ForEncodePlan(p *EncodePlan) Encoder {
 	e.FFmpegEncoder = e.FFmpegEncoder.ForEncodePlan(p).(FFmpegEncoder)
 	return e
 }
 
-func (e encodeSeen) EncodeWithProgress(ctx context.Context, in, out string, props *probe.VideoProps, sink ProgressSink) error {
-	err := e.FFmpegEncoder.EncodeWithProgress(ctx, in, out, props, sink)
-	e.look(out)
-	return err
+func (e encodeAround) EncodeWithProgress(ctx context.Context, in, out string, props *probe.VideoProps, sink ProgressSink) error {
+	return e.around(out, func() error { return e.FFmpegEncoder.EncodeWithProgress(ctx, in, out, props, sink) })
 }
 
 // TestTooLarge_ANoisyFilmAtALowQualityNumberIsStoppedEarly: a noisy film whose output passes the
@@ -80,10 +78,15 @@ func TestTooLarge_ANoisyFilmAtALowQualityNumberIsStoppedEarly(t *testing.T) {
 	cfg := baseCfg(d)
 	cfg.CRF = 4
 	encodes, encoded := 0, 0
-	enc := encodeSeen{
+	enc := encodeAround{
 		FFmpegEncoder: FFmpegEncoder{FFmpeg: pacedFFmpeg(t, ffmpeg), Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe),
 			X265: encoder.X265Parallelism{Pools: 2, FrameThreads: 1}, stall: quickLooks},
-		look: func(out string) { encodes++; encoded = frameCount(t, ffprobe, out) },
+		around: func(out string, encode func() error) error {
+			err := encode()
+			encodes++
+			encoded = frameCount(t, ffprobe, out)
+			return err
+		},
 	}
 	eng := buildEngine(t, ffmpeg, ffprobe, d, enc, func(c *config.Config) { c.CRF = 4 })
 	eng.Observer = func(Event) {}
@@ -93,8 +96,10 @@ func TestTooLarge_ANoisyFilmAtALowQualityNumberIsStoppedEarly(t *testing.T) {
 		}
 	}
 
-	if total := frameCount(t, ffprobe, src); encoded == 0 || encoded > total/2 {
-		t.Errorf("%d of %d frames were encoded, want fewer than half", encoded, total)
+	total := frameCount(t, ffprobe, src)
+	t.Logf("%d of %d frames were encoded", encoded, total)
+	if encoded == 0 || encoded > total/2 {
+		t.Error("want some and no more than half")
 	}
 	if encodes != 1 {
 		t.Errorf("two scans encoded the film %d times, want once", encodes)
@@ -262,6 +267,25 @@ func TestTooLarge_AnEncodeNoGateJudgesHasNoLimit(t *testing.T) {
 	}
 	if err := enc.Encode(context.Background(), src, out, nil); err != nil {
 		t.Errorf("the encode was not left to finish: %v", err)
+	}
+}
+
+// TestTooLarge_ALeftoverAtTheWorkingPathEndsNothing: a file an earlier run left at the working path,
+// where it could not be removed, is there until ffmpeg opens its output. However large, it is not this
+// encode's, and the job is done.
+func TestTooLarge_ALeftoverAtTheWorkingPathEndsNothing(t *testing.T) {
+	r := s0157Setup(t, &s0157Script{Hold: "500ms", Then: "exec"}, MemoryBound{}, nil)
+	enc := r.eng.Enc.(FFmpegEncoder)
+	enc.stall = quickLooks
+	r.eng.Enc = encodeAround{FFmpegEncoder: enc, around: func(out string, encode func() error) error {
+		if err := os.WriteFile(out, make([]byte, 2*probe.FileSize(r.src)), 0o644); err != nil {
+			t.Error(err)
+		}
+		return encode()
+	}}
+	r.process(t)
+	if j := r.row(t); j.Status != store.Done {
+		t.Errorf("status %q (%s), want done", j.Status, j.Outcome.Reason)
 	}
 }
 

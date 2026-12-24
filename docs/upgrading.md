@@ -120,6 +120,9 @@ tries again and repeats it, so stop it while you look.
   free, 1 GiB unless you set it, so a nearly full drive can skip files it used to take. A file an
   earlier build already gave up on over a full disk stays that way until you
   [requeue it](requeue.md).
+- **An encode stops as soon as its output is too large.** It used to run to the end before the size
+  gate refused it. The refusal is the same, and its reason now says where the encode was stopped:
+  [an output that is already too large](encode-stall.md#too-large).
 - **The default audio or subtitle track of a new encode can differ.** If a language selection
   drops the default track, another kept track takes its place, and a source with no default track
   no longer gains one: [stream selection](profiles.md#stream-selection).
