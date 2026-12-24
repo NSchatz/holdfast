@@ -23,6 +23,8 @@ type Storage struct {
 	// link to it, or a library root that is one. What is beneath it is named through it. Unlike
 	// linked it says how things are now and not every way that led there.
 	named map[string]string
+	// names is every folder the walk met under more than one path, with all of them (names.go).
+	names map[string][]string
 	// entered is every region the walk met: covered, unlistable or pruned.
 	entered map[Region]regionEntry
 	// filled is the library roots that have listed anything.
@@ -49,7 +51,7 @@ func (s *Storage) Accepted() []Record { return slices.Clone(s.accepted) }
 // storage snapshots what this check established. The maps are handed over, not copied:
 // it is the last thing the check does, and nothing writes them afterwards.
 func (r *checkRun) storage(declarations []string) *Storage {
-	s := &Storage{covered: r.covered, linked: r.linked, entered: r.entered, check: r.c, declarations: declarations,
+	s := &Storage{covered: r.covered, linked: r.linked, names: r.names, entered: r.entered, check: r.c, declarations: declarations,
 		named: maps.Clone(r.linked), mounts: map[string]bool{}, filled: map[string]bool{}, skipped: map[string]bool{}}
 	for _, n := range r.res.Notices {
 		if n.Kind == NoticeExcluded {

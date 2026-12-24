@@ -215,6 +215,24 @@ holdfast-slices:
       - TestUndoTwoNames_TwoJobsTakeTurns
       - TestUndoTwoNames_ANewFilmWaitsForARecordUnderTheOtherName
       - TestUndoTwoNames_CaseAloneIsOnePlaceOnlyForOneFile
+      - TestTwoNames_AWithheldFilmIsWithheldUnderBoth
+      - TestTwoNames_ARestoredOriginalIsNotEncodedUnderTheOther
+      - TestTwoNames_AParkedFailureIsParkedUnderBoth
+      - TestTwoNames_WhereTheOtherNameSaysNothing
+      - TestTwoNames_AThirdNameCountsToo
+      - TestTwoNames_TheOtherNamesRowIsReadAsItsOwnWouldBe
+      - TestTwoNames_ANameThatCannotBeLookedAtStillHolds
+      - TestTwoNames_AMountThatTookItsMountpointWithItIsAway
+      - TestTwoNames_RequeueReopensEveryName
+      - TestTwoNames_AStartWhileANameIsAwayForgetsNothing
+      - TestTwoNames_ADryRunLeavesTheFilmOfANameThatIsAway
+      - TestTwoNames_ADeletedFolderHoldsNoFilmOfTheSameName
+      - TestTwoNames_AHeldCopyIsNotAName
+      - TestTwoNames_TheHeldPathsAreReadOncePerPass
+      - TestTwoNames_ADeclinedMountIsRemembered
+      - TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile
+      - TestTwoNames_RequeueNamesARowItCannotPlace
+      - TestTwoNames_TooManyNamesAreSaidOnce
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
       - TestLinkRule_WhoMayLinkAFile
       - TestLinkRule_AgreesWithTheKernel

@@ -349,7 +349,9 @@ without encoding anything - a record of what THAT RUN decided, written into the 
 is a read that walks the configured coverage set, runs every skip guard and reports what a run would
 do - **claiming nothing and writing nothing**, not a job row, not a ledger row, not a byte anywhere. So
 `dry_run is a full daemon pass` and `plan is a read`: neither is an alias for the other, and a caller
-invoking one never gets the other's observable effect.
+invoking one never gets the other's observable effect. `plan` does not read which paths you withheld
+or which files the ledger has already settled, so it can count a file that a run, and a dry run, leave
+alone.
 
 ```
 holdfast plan --config config.yaml            # eligible files, eligible bytes, and which guard skipped the rest
