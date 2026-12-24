@@ -52,7 +52,8 @@ fails, mount information that cannot be read, an overlay, an in-memory
 filesystem, anything in user space (FUSE) - is `undetermined`, and
 `undetermined` is **not local**. That is deliberate and it is the fail-safe
 direction: a false warning costs you one line of configuration, and a false clear
-costs you a film.
+costs you a film. The kernel's list of mounts alone never makes a path `local`:
+the path itself, asked with `statfs`, has to say so too.
 
 Three things that are **not** classifications, and are reported as themselves:
 a configured library root that **does not exist** (reported as missing, never as
@@ -176,6 +177,24 @@ that same startup.
 A covered path is not a fixed path. holdfast starts, and it says at startup that
 the no-loss guarantee is **reduced** there. Nothing about the swap becomes safe
 on a network filesystem; what changes is that you were told.
+
+<a id="hidden-mount"></a>
+
+**A start that used to work can ask for a declaration because a share hides your disk.** Say a
+disk is mounted on `/srv/media`, and after it a share on `/srv`. From then on `/srv/media` is a
+plain folder on the NAS. holdfast goes by what the path leads to: it calls the path
+`non-local (nfs4)`, refuses to start and prints the entry that would permit it.
+
+The disk is still in the list of mounts, so `findmnt` and `df` go on naming it. Ask about the
+path itself:
+
+```sh
+stat -f -c %T /srv/media    # the share: nfs, smb2. The disk: xfs, btrfs, zfs, or ext2/ext3 for ext4
+```
+
+To work on the disk, unmount the share and mount it somewhere else, or mount the share first and
+the disk after it. Add the entry only if holdfast is to work on the share. A disk that hides a
+share needs no entry, and one made for that share is then reported as unnecessary.
 
 One refusal no declaration lifts: a path holdfast **cannot inspect** at all
 (permission denied), and a configured library root it cannot **list**. An opt-in
