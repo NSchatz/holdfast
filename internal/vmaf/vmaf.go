@@ -29,6 +29,11 @@
 // So a scaling filter reaches the reference chain through exactly one field, ReferenceFilter,
 // whose whole job is to reproduce on the source a transformation the ENCODE also applied
 // (today a deinterlace). The up-scale is not such a transformation and never travels there.
+//
+// # Which two frames are compared
+//
+// The n-th frame of the output with the n-th frame of the source (see numberFrames), whatever
+// either file's clock says about when it is shown.
 package vmaf
 
 import (
@@ -457,6 +462,29 @@ func PoolThreads(share int) (libvmaf, graph int) {
 // Like ChromaMetricName it is a WIRE FORMAT and deliberately NOT configurable.
 const ScoredStream = "v:0"
 
+// numberFrames is what makes a score a comparison of each frame with the SAME frame of the source.
+// It stands on both sides, after each side's own chain, and gives every frame its number as its
+// timestamp, on one time base.
+//
+// libvmaf pairs its two inputs by timestamp: with an output frame it takes the last source frame
+// timed at or before it (libavfilter/framesync.c). Two files keep no common clock to do that by.
+// Matroska rounds every time to a millisecond, and a frame rounded down met its predecessor; and
+// ffmpeg counts each file from its own container's start, which moves when the stream that starts
+// first is not carried, when a container counts the sound's lead that another leaves out, and when
+// a decoder drops the source's first packets. A faithful encode one frame out of step scores like a
+// ruined one.
+//
+// The number is not simply N, how many frames came before. A decoder hands its pictures out in the
+// order they were coded to be shown in, not in the order of their timestamps, so N would never look
+// at those: an output whose pictures carry each other's times, in the source's own set of times,
+// passes the timing check, plays out of order, and would score as perfect. So a frame timed before
+// the one ahead of it takes no new number: an output that goes back where its source does not is out
+// of step from there on, and scores so. A source that goes back itself, reproduced, still pairs.
+//
+// That both files show the same number of frames at the same relative times is the timing check's to
+// prove, and it runs first (docs/design/quality-gate.md#pairing).
+const numberFrames = TimeBaseFilter + "=AVTB," + NumberFilter + "='if(N,PREV_OUTPTS+gte(PTS,PREV_INPTS),0)'"
+
 // BuildFilter returns the exact -lavfi filtergraph a Score pass runs, writing its JSON log to
 // logPath. It is exported so a test can drive the REAL graph through ffmpeg and observe what
 // libavfilter did with it: a filtergraph is only correct if ffmpeg agrees.
@@ -516,9 +544,9 @@ func BuildFilter(req Request, logPath string) string {
 		dist = req.DistortedFilter + ","
 	}
 	return fmt.Sprintf(
-		"[0:%s]%sformat=%s[dist];[1:%s]%sformat=%s[ref];"+
+		"[0:%s]%s%s,format=%s[dist];[1:%s]%s%s,format=%s[ref];"+
 			"[dist][ref]libvmaf=model=%s:feature=%s:log_fmt=json:log_path=%s:n_subsample=%d:n_threads=%d",
-		ScoredStream, dist, req.PixelFormat, ScoredStream, ref, req.PixelFormat,
+		ScoredStream, dist, numberFrames, req.PixelFormat, ScoredStream, ref, numberFrames, req.PixelFormat,
 		req.Model, chromaFeature, escapeFilterValue(logPath), sub, threads)
 }
 

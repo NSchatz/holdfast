@@ -64,6 +64,24 @@ func TestS0160_AC9_AChainThisBuildCannotAssembleStopsTheRun(t *testing.T) {
 		}
 	})
 
+	t.Run("a filter that numbers the frames is missing", func(t *testing.T) {
+		for _, name := range []string{TimeBaseFilter, NumberFilter} {
+			var rest []string
+			for _, f := range ChainFilters() {
+				if f != name {
+					rest = append(rest, f)
+				}
+			}
+			err := RequireChain(ctx, filterStub(t, rest...))
+			if !errors.Is(err, ErrChainFilterMissing) {
+				t.Fatalf("a build with no %s, which every scoring graph runs, was not refused: %v", name, err)
+			}
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("the refusal does not name %q: %v", name, err)
+			}
+		}
+	})
+
 	t.Run("a filter the configuration asked for is missing", func(t *testing.T) {
 		err := RequireChain(ctx, filterStub(t, ConversionFilter, LibvmafFilter), "bwdif")
 		if !errors.Is(err, ErrChainFilterMissing) {
@@ -75,8 +93,8 @@ func TestS0160_AC9_AChainThisBuildCannotAssembleStopsTheRun(t *testing.T) {
 	})
 
 	t.Run("control: a build providing the whole chain is accepted", func(t *testing.T) {
-		if err := RequireChain(ctx, filterStub(t, ConversionFilter, LibvmafFilter, "yadif", "scale"),
-			"yadif", "scale"); err != nil {
+		if err := RequireChain(ctx, filterStub(t, TimeBaseFilter, NumberFilter, ConversionFilter, LibvmafFilter,
+			"yadif", "scale"), "yadif", "scale"); err != nil {
 			t.Errorf("a build providing every filter the chain needs was refused: %v", err)
 		}
 	})

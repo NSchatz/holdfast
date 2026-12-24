@@ -18,6 +18,13 @@ const ConversionFilter = "format"
 // LibvmafFilter is the measuring filter itself.
 const LibvmafFilter = "libvmaf"
 
+// TimeBaseFilter and NumberFilter put both sides on one time base and number their frames on it,
+// which is what pairs each frame with the same frame of the source (see numberFrames).
+const (
+	TimeBaseFilter = "settb"
+	NumberFilter   = "setpts"
+)
+
 // ScaleFilter is the filter that actually PERFORMS every pixel-format conversion the chain
 // asks for. `format` only constrains what libavfilter negotiates; where a stream does not
 // already carry the named format, libavfilter satisfies the constraint by auto-inserting a
@@ -39,14 +46,17 @@ const ScaleFilter = "scale"
 var ErrChainFilterMissing = errors.New("the ffmpeg build does not provide a filter the quality gate's chain needs")
 
 // ChainFilters is every filter the SCORING graph needs on its own, whatever the
-// configuration: the per-side constraint to the named comparison format, the scaler that
-// carries out the conversion that constraint demands, and libvmaf. The scaler is listed
+// configuration: the two that number each side's frames, the per-side constraint to the named
+// comparison format, the scaler that carries out the conversion that constraint demands, and
+// libvmaf. The scaler is listed
 // although the graph string never spells it, because libavfilter inserts it itself and a
 // build without it cannot convert at all (see ScaleFilter). A run may add more - a
 // deinterlace on the reference - and those reach RequireChain as extras, because they come
 // from the configuration and refusing a build over a filter no root asked for would refuse
 // a build that works.
-func ChainFilters() []string { return []string{ConversionFilter, ScaleFilter, LibvmafFilter} }
+func ChainFilters() []string {
+	return []string{TimeBaseFilter, NumberFilter, ConversionFilter, ScaleFilter, LibvmafFilter}
+}
 
 // RequireChain proves this ffmpeg build provides every filter the gate's chain composes,
 // and returns a loud error naming the missing one when it does not.

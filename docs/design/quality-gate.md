@@ -33,6 +33,49 @@ An output that cannot be measured is rejected rather than assumed good. An ffmpe
 without libvmaf stops the tool instead of quietly downgrading the gate, and a
 score that could not be produced is never read as a score that passed.
 
+## Which frames are compared
+
+<a id="pairing"></a>
+
+**Each frame of the output is scored against the same frame of the source: the n-th with the
+n-th.** After its own crop, deinterlace or up-scale, each side's frames are numbered, and libvmaf
+pairs them by that number (`numberFrames`, `internal/vmaf`).
+
+They are not paired by time, because two files keep no common clock. Given times, libvmaf takes
+with an output frame the last source frame timed at or before it, so a faithful encode would meet
+the frame before its own wherever its time comes out a little early:
+
+- Matroska stores whole milliseconds, so at 23.976, 29.97 or 59.94 fps many frames of an MP4
+  written to Matroska are rounded down;
+- each file's times are counted from its own container's start, which moves when the stream that
+  begins first is not carried (`audio_languages`), when a container counts the sound's lead that
+  another leaves out (MPEG-TS), and when a decoder drops the source's first packets (a stream cut
+  with no keyframe at its start).
+
+Measured one frame out of step, faithful encodes of a moving picture score between 7 and 59. Where
+both files keep one clock, the two ways pair the same frames and give the same figures to the last
+digit.
+
+A plain count would trust too much. A decoder hands its pictures out in the order they were coded
+to be shown in, whatever times they carry, so a count never looks at the times: an output whose
+pictures carry each other's would score as perfect while a player shows it out of order. So a frame
+timed before the one ahead of it takes no new number. From there on that file is out of step with
+the other, and the score says so. A source that goes back like that itself, reproduced, stays in
+step.
+
+Nothing here looks for the best match, because a gate that lined itself up with a broken encode
+would hide the fault. What each fault is refused by, measured with the pinned build
+(`internal/vmaf/pairing_test.go`, `internal/engine/pairing_test.go`):
+
+| the output | refused by |
+|---|---|
+| a frame dropped or doubled | [timing parity](swap.md#timing-parity), which counts the frames; here every later frame is out of step |
+| a stretch frozen, or shown a frame early or late | this gate |
+| every picture a place early or late, at the source's own times | this gate |
+| pictures carrying each other's times | this gate |
+| frames at times that are not the source's | timing parity |
+| the whole picture moved against the sound | neither: both read the picture from its own first frame |
+
 ## What the gate is allowed to make faster
 
 <a id="gate-threading"></a>

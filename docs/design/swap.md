@@ -215,7 +215,7 @@ How each frame is timed, and what of it is checkable:
 
 What a packet listing cannot show is which picture is shown at each time: an output carrying the
 source's times in another order of pictures is the perceptual gate's to see, since it compares
-pictures. And where the coarser time base is a whole frame - an AVI at the film's own rate - a
+pictures ([which frames it compares](quality-gate.md#pairing)). And where the coarser time base is a whole frame - an AVI at the film's own rate - a
 frame moved by one slot is within the tolerance; a collapse still shows as two frames on one slot.
 
 A mismatch is deterministic: the same source, configuration and ffmpeg build time the same frames

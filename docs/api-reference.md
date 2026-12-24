@@ -188,6 +188,10 @@ scoring (the richer chroma subsampling of the two, at the deeper of the two bit 
 averaged or quantised away on the way in) and records it in `vmaf_pix_fmt`. The same source and output
 scored twice are compared in the same format both times.
 
+**Each frame is scored against the same frame of the source**, the n-th with the n-th, whatever the two
+containers make of the times ([docs/design/quality-gate.md](design/quality-gate.md#pairing)), so the
+figures do not depend on `container_ext` or on which streams a job carries.
+
 **The scored stream is a fact too, and it is pinned rather than inferred.** Every ffprobe property read
 selects `v:0` and the decode-integrity check decodes `0:v:0`, so the quality gate names the same stream
 explicitly in its filtergraph and records it in `vmaf_stream`. On a file carrying more than one video

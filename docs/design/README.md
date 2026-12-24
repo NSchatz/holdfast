@@ -16,6 +16,8 @@ reasoning lives in the document, not in this index.
   [`docs/design/swap.md`](swap.md#playability).
 - **The quality gate bounds the worst frame, not only the average** -
   [`docs/design/quality-gate.md`](quality-gate.md#vmaf-pooling).
+- **The quality gate scores each frame against the same frame of the source, by its place and not by
+  either file's clock** - [`docs/design/quality-gate.md`](quality-gate.md#pairing).
 - **An unreadable figure is reported as null, never as a zero** -
   [`docs/design/ledger-totals.md`](ledger-totals.md#null-is-not-zero).
 - **Expired whole-ledger figures are answered at once with their true age and read again behind the

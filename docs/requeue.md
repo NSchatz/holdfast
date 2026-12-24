@@ -57,6 +57,11 @@ reads them and no row records them, so turning the gate down re-opens no row. A 
 refused is parked like any other final failure, and `holdfast requeue --failed` (or its path)
 offers it back ([docs/design/swap.md](design/swap.md#playability)).
 
+A file the perceptual gate refused is parked the same way. A build that scored a faithful encode one
+frame out of step with its source - above all an MP4 at 23.976, 29.97 or 59.94 fps written to
+Matroska - refused it ([docs/design/quality-gate.md](design/quality-gate.md#pairing)), and the
+upgrade re-opens no such row: `holdfast requeue --failed`, or the file's path, offers it back.
+
 Where a library root carries [resolution rules](profiles.md#resolution-rules), the value a
 row records is the **effective** one the guard compared against - the floor the file's own
 band supplied, never the root's. So editing that rule offers the file back, and editing a
