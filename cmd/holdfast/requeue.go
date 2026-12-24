@@ -130,8 +130,12 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 		fmt.Fprintf(stdout, "left alone: %s\n  %s\n", p.Path, p.Why)
 	}
 	for _, p := range res.Unsure {
-		fmt.Fprintf(stdout, "left alone: %s\n  this row is of a file with the same name, size and time, and its path cannot be looked at now.\n"+
-			"  If it is another name of the same file, it can still hold the file: requeue that path too\n", p)
+		away := "its path"
+		if res.Unseen {
+			away = sel.Path
+		}
+		fmt.Fprintf(stdout, "left alone: %s\n  this row is of a file with the same name, size and time, and %s cannot be looked at now.\n"+
+			"  If it is another name of the same file, it can still hold the file: requeue that path too\n", p, away)
 	}
 	if err != nil {
 		var nothing engine.ErrNothingReopened
@@ -145,7 +149,11 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 	for _, p := range res.Reopened {
 		fmt.Fprintf(stdout, "re-opened: %s\n", p)
 	}
-	fmt.Fprintf(stdout, "re-opened %d row(s); the next scan runs the guards over them again.\n", len(res.Reopened))
+	next := "the next scan runs the guards over them again."
+	if res.Unseen {
+		next = sel.Path + " cannot be looked at now, so nothing is decided about it until it can be."
+	}
+	fmt.Fprintf(stdout, "re-opened %d row(s); %s\n", len(res.Reopened), next)
 	if sel.Path == "" {
 		fmt.Fprintln(stdout, "a file whose folder has another name, through a link or a bind mount, can still be held by a row under "+
 			"that name: `holdfast requeue <path>` re-opens the rows of all its names.")

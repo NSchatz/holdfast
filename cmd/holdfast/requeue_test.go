@@ -639,3 +639,47 @@ func TestRequeue_NamesTheRowsOfTheFilesOtherNames(t *testing.T) {
 		t.Errorf("a requeue by path, which re-opens every name, says that a name can be left:\n%s", out)
 	}
 }
+
+// What requeue prints has to be true of the file: that the next scan takes it is not, while a row under
+// another name holds it, nor of a path nothing can be seen at.
+func TestRequeue_SaysWhatStillHoldsTheFile(t *testing.T) {
+	const taken = "the next scan runs the guards over them again"
+	cfgPath, state := ledgerConfig(t, "")
+	lib := filepath.Join(filepath.Dir(cfgPath), "media")
+	film, linked, away := filepath.Join(lib, "tv", "film.mkv"), filepath.Join(lib, "a", "film.mkv"), filepath.Join(lib, "gone", "film.mkv")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(film), 0o755), os.WriteFile(film, []byte("a film"), 0o600),
+		os.Symlink(filepath.Dir(film), filepath.Dir(linked))); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	seedLedger(t, state, func(st *store.SQLite) {
+		for _, p := range []string{linked, away} {
+			if _, err := st.RecordSkip(ctx, p, probe.Fingerprint(film), engine.SkipLowBitrate, store.Decision{}, "", store.SourceFacts{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.RecordRestored(ctx, film, probe.Fingerprint(film)); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	code, out, errOut := cli(t, "requeue", "--config", cfgPath, linked)
+	if code == 0 || strings.Contains(out, "re-opened") || !strings.Contains(out, "left alone: "+film+"\n  an operator restored") ||
+		!strings.Contains(errOut, "still holds this file") {
+		t.Errorf("a file a restored original's row holds: exit %d\n%s%s", code, out, errOut)
+	}
+
+	code, out, errOut = cli(t, "requeue", "--config", cfgPath, away)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"re-opened: " + away, "re-opened 1 row(s)", "left alone: " + film, "left alone: " + linked,
+		away + " cannot be looked at now"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, taken) || strings.Contains(out, "its path cannot be looked at") {
+		t.Errorf("the output says of a path nobody can look at that a scan takes it, or that another path is away:\n%s", out)
+	}
+}
