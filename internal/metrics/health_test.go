@@ -25,7 +25,7 @@ func seedFinishedHealthSweep(t *testing.T, st *store.SQLite) store.HealthSweep {
 			t.Fatal(err)
 		}
 	}
-	if err := st.FinishHealthSweep(ctx, sw.ID, t0.Add(time.Hour)); err != nil {
+	if err := st.FinishHealthSweep(ctx, sw.ID, t0.Add(time.Hour), store.HealthUnread{}); err != nil {
 		t.Fatal(err)
 	}
 	return sw

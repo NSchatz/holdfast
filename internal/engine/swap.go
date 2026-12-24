@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/fsclass"
@@ -584,8 +585,14 @@ func crossFilesystemReport(tmp, target string) string {
 // nobody can adjudicate may be the ONLY remaining name for the original's bytes. So it is
 // called in exactly one branch, case (b), the one that ESTABLISHED the source untouched;
 // every other outcome HOLDS it. It may be nil when there was no retention to take.
+//
+// retained is that original's path, "" when there is none. A swap that DID happen gets its undo
+// record here, as any other does. One nobody can adjudicate does not: a record is a promise to
+// delete the original when the window closes, and that may be the last copy of a file whose
+// replacement is not known to be in place. Its link stays until an operator decides, so the log
+// and `holdfast resolve` both name it.
 func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string,
-	srcRec, replRec probe.Attributes, renameErr error, out *store.Outcome, abandon func()) {
+	srcRec, replRec probe.Attributes, renameErr error, out *store.Outcome, retained string, abandon func()) {
 
 	// AC14d: the classification is taken NOW, for THIS swap, never lifted from a record
 	// made earlier in the run or by an earlier job. A NAS mounted beneath a root hours
@@ -669,10 +676,13 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			e.Log.Warn("FAIL ("+report+"; source confirmed untouched)", "file", f,
 				"cause", causeOrNone(cause), "storage", cls.String(), "case", dec.Case)
 		}
-		e.fail(ctx, f, key, GateSwap, out)
+		afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
 		return
 
 	case store.AppliedDespiteError:
+		// First, for the reason ProcessFile records it first. The replacement was observed at the
+		// source's own path, whatever path the swap was meant to publish to.
+		_ = e.recordRetained(ctx, f, f, retained, srcRec.SizeBytes)
 		e.Log.Warn("APPLIED DESPITE ERROR ("+report+")", "file", f,
 			"cause", causeOrNone(cause), "storage", cls.String(),
 			"observed", dec.Observed, "replacement_record", replRec.String())
@@ -697,14 +707,22 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 		// wherever it actually is to a retained name, which is what makes it
 		// recognisable WITHOUT a record - the store write below may be the very thing
 		// that fails.
-		retained := e.retainReplacement(replAt, final)
-		e.Log.Warn("INDETERMINATE ("+report+")", "file", f,
+		replacement := e.retainReplacement(replAt, final)
+		args := []any{"file", f,
 			"cause", causeOrNone(cause), "storage", cls.String(), "case", dec.Case,
-			"replacement", retained, "source_record", srcRec.String(),
-			"replacement_record", replRec.String(), "observed", orNotObserved(dec.Observed))
+			"replacement", replacement, "source_record", srcRec.String(),
+			"replacement_record", replRec.String(), "observed", orNotObserved(dec.Observed)}
+		if retained != "" {
+			// The link may be one an interrupted run took AND recorded. That record would delete it
+			// when its window closes, and it may be the last copy now, so the record goes.
+			e.dropRecordsOf(ctx, f, retained)
+			args = append(args, "original_also_at", retained, "next", "no undo record was written for that link to the original and "+
+				"nothing releases it; `holdfast resolve` names it again")
+		}
+		e.Log.Warn("INDETERMINATE ("+report+")", args...)
 		e.recordIncident(ctx, store.SwapIncident{
 			SourcePath: f, SourceFingerprint: key,
-			ReplacementPath:  retained,
+			ReplacementPath:  replacement,
 			SourceAttrs:      srcRec.String(),
 			ReplacementAttrs: replRec.String(),
 			ObservedAttrs:    dec.Observed,
@@ -713,8 +731,49 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			SwapCause:        cause,
 			StorageClass:     string(cls.Class), StorageType: cls.Type,
 			JobOutcome: out,
-		}, f, retained, srcRec, replRec)
+		}, f, replacement, srcRec, replRec)
 	}
+}
+
+// dropRecordsOf drops every live undo record of the link retained, under whatever name the record
+// knows its folder by, so that none of them deletes it when its window closes.
+func (e *Engine) dropRecordsOf(ctx context.Context, f, retained string) {
+	warn := func(err error) {
+		e.Log.Warn("could not drop the undo record of an original that may now exist nowhere else: it is released, and "+
+			"deleted, when its window closes", "file", f, "retained", retained, "err", err)
+	}
+	var rows []store.Retained
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { rows, err = e.Store.ListRetained(ctx) })
+	if err != nil {
+		warn(err)
+		rows = []store.Retained{{SourcePath: f, RetainedPath: retained}} // the one it would be under
+	}
+	for _, r := range rows {
+		if !sameEntry(r.RetainedPath, retained) {
+			continue
+		}
+		afterSwap(ctx, func(ctx context.Context) { err = e.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath) })
+		if err != nil {
+			warn(err)
+		}
+	}
+}
+
+// afterSwapBound is how long ONE ledger write that follows a swap may take. Each is one small
+// write, so it is only reached by a ledger that has stopped answering, and it is what keeps such
+// a ledger from holding a shutdown open.
+const afterSwapBound = 10 * time.Second
+
+// afterSwap makes one ledger write about a rename that has been attempted: under ctx's values
+// without its cancellation, since the file on disk may have changed whatever became of the job,
+// and under a bound of its own. Each write gets its own, so a slow one takes nothing from the
+// next, and nothing that reads the library belongs inside: storage that stalls for longer than
+// the bound would cost the record of a swap nobody interrupted.
+func afterSwap(ctx context.Context, write func(ctx context.Context)) {
+	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), afterSwapBound)
+	defer done()
+	write(ctx)
 }
 
 // recordIncident persists one of the two outcomes this phase adds and emits it, or -
@@ -729,7 +788,9 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 func (e *Engine) recordIncident(ctx context.Context, in store.SwapIncident,
 	sourcePath, replacementPath string, srcRec, replRec probe.Attributes) {
 
-	if err := e.Store.RecordSwapIncident(ctx, in); err != nil {
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { err = e.Store.RecordSwapIncident(ctx, in) })
+	if err != nil {
 		e.Log.Error("COULD NOT PERSIST the outcome of a failed swap - both files are being kept and nothing was re-attempted",
 			"outcome", string(in.Outcome),
 			"source", sourcePath, "replacement", replacementPath,

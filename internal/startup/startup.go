@@ -59,9 +59,12 @@ type Platform interface {
 	// A path that cannot be inspected refuses the run. Links are followed.
 	Inspect(path string) (Info, error)
 
-	// ReadDir lists dir, sorted by name. A listing that fails PARTWAY returns the entries
-	// read so far TOGETHER WITH a non-nil error, and the walk enumerates nothing from it.
-	ReadDir(path string) ([]Entry, error)
+	// ReadDir opens path and reports what it opened together with what that lists, sorted by
+	// name. Both answers are about the one open directory: opening an idle automount mounts
+	// it, so an Inspect of the path made before can describe only its trigger. A listing that
+	// fails PARTWAY returns the entries read so far TOGETHER WITH a non-nil error, and the
+	// walk enumerates nothing from it.
+	ReadDir(path string) (Info, []Entry, error)
 
 	// Resolve reports fs.ErrNotExist when path does not exist, which is what resolvedForm's
 	// longest-existing-prefix rule rests on.

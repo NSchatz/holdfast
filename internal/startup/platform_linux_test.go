@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -70,7 +71,7 @@ func TestSystemPlatform_ReadsTheRealHost(t *testing.T) {
 		t.Fatal("a subdirectory of one filesystem reported a different mounted filesystem")
 	}
 
-	ents, err := p.ReadDir(dir)
+	_, ents, err := p.ReadDir(dir)
 	if err != nil || len(ents) != 2 {
 		t.Fatalf("ReadDir = %v, %v; want the two entries", ents, err)
 	}
@@ -253,6 +254,39 @@ func TestSystemFSType_ReportsMountInfoUnavailableRatherThanGuessing(t *testing.T
 	}
 	if err == nil && typ == "" {
 		t.Fatal("FSType answered with no type and no error")
+	}
+}
+
+// The real platform answers both questions from the directory it opened.
+func TestSystem_ReadDirSaysWhatItOpened(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b", "a", "c"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := System(nil, nil)
+	want, err := p.Inspect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// On a Platform of its own, so nothing the look above cached answers.
+	got, ents, err := System(nil, nil).ReadDir(dir)
+	if err != nil || got != want {
+		t.Errorf("opened %+v (%v), want %+v", got, err, want)
+	}
+	if len(ents) != 3 || ents[0].Name != "a" || ents[2].Name != "c" {
+		t.Errorf("entries %+v, want a, b, c in order", ents)
+	}
+	pipe := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.ReadDir(pipe); err == nil {
+		t.Error("a named pipe was listed")
+	}
+	if _, _, err := p.ReadDir(filepath.Join(dir, "none")); !os.IsNotExist(err) {
+		t.Errorf("a missing directory answered %v, want %v", err, fs.ErrNotExist)
 	}
 }
 

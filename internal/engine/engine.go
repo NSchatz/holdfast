@@ -31,6 +31,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/store"
 	"github.com/NSchatz/holdfast/internal/subtitle"
 	"github.com/NSchatz/holdfast/internal/vmaf"
@@ -74,7 +75,8 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld}
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld,
+	SkipUndoLeftoverNotRemoved}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -278,6 +280,18 @@ type Engine struct {
 	// directory, and why.
 	storageRefusals sync.Map
 
+	// linksTested is what linksShowOneFile found, by filesystem, and lookAtLink is its look at one
+	// of the two names, nil in production.
+	linksTested sync.Map
+	lookAtLink  func(path string) (os.FileInfo, error)
+
+	// linkRule is who may link a file, and ownersSaid the owners whose files are reported.
+	linkRule   linkRule
+	ownersSaid sync.Map
+
+	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
+	dryRecords atomic.Pointer[listedOnce]
+
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
 	// scan racing it gets nothing rather than a shared half-consumed map.
@@ -401,6 +415,8 @@ type Engine struct {
 	// grows; a bounded pass reads the difference across itself rather than the absolute
 	// figure (see budget).
 	terminal atomic.Int64
+	// requeued counts the jobs sent back to the queue with no verdict (backToQueue).
+	requeued atomic.Int64
 
 	// passes counts the scan passes IN FLIGHT, raised by RunOneshot just after it publishes
 	// this pass's snapshot and lowered when the pass returns. It answers one question: is
@@ -765,6 +781,11 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
 
+	if e.Cfg.DryRun && e.Store != nil {
+		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
+		defer e.dryRecords.Store(nil)
+	}
+
 	// IN FLIGHT from here - after the snapshot above is published, never before - until this
 	// returns, so every route into ProcessFile meanwhile is judged against that snapshot
 	// rather than a fresh read (holdBacksInForce).
@@ -876,7 +897,9 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"removed", p.Removed, "reclaimed_carried_bytes", p.ReclaimedCarried)
 		return
 	}
-	if p.Removed == 0 && p.Kept == 0 {
+	// Rows kept only because their absence proves nothing were reported once, where that was
+	// decided (storageGuard.confirmGone), and are not said again on every pass.
+	if p.Removed == 0 && p.Kept == storageAway {
 		return
 	}
 	e.Log.Info("ledger retention enforced (an irreversible delete of audit history)",
@@ -887,7 +910,7 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 			"the encoder, and deleting one would hand that file back to it on the next scan",
 			"kept_rows", p.Kept, "kept_file_still_in_the_library", stillInLibrary,
 			"kept_directory_this_run_did_not_list", notObserved,
-			"kept_storage_not_as_at_the_start", storageAway, "max_failures", e.Cfg.MaxFailures)
+			"kept_folder_empty_or_storage_changed", storageAway, "max_failures", e.Cfg.MaxFailures)
 	}
 }
 
@@ -907,7 +930,8 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //     failure is not an absence and is answered like an unlisted directory: keep.
 //   - On the same storage. A mount that is away leaves a directory that lists, empty, so both
 //     of the above hold for every file on it. The storage is checked at the moment of deciding,
-//     not only when the directory was listed (storageGuard.confirmGone).
+//     not only when the directory was listed (storageGuard.confirmGone), and so is whether the
+//     directory holds anything: a start made while the mount is away knows of no mount there.
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by
@@ -1368,6 +1392,12 @@ type sink struct {
 	excluded func(path string)
 	held     func(path string)
 
+	// looked, when non-nil, is told of every directory the enumeration has just listed or
+	// tried to, and why where it could not. It is a REPORT, with no say in what is offered:
+	// the health sweep asks there and then whether the storage was there to be listed. A
+	// listing that fails is tried once more for it, since a sweep has no next pass to rely on.
+	looked func(dir string, err error)
+
 	// decided, when non-nil, reports that this pass would not offer path if it were handed
 	// over now. The queue ordering asks it before it probes a file for its place in the
 	// queue, and leaves out one it answers true for: the file is not offered, and its
@@ -1405,18 +1435,26 @@ func (s sink) sawHeld(path string) {
 	}
 }
 
+// sawDir tells the sink of a directory the enumeration listed or tried to.
+func (s sink) sawDir(dir string, err error) {
+	if s.looked != nil {
+		s.looked(dir, err)
+	}
+}
+
 // halted reports whether this sink has asked the enumeration to stop.
 func (s sink) halted() bool { return s.stopped != nil && s.stopped() }
 
-// collect is a sink that gathers every path into files and never stops the enumeration. It is
-// how a caller that wants the whole list - the read-only plan pass - drives the same
-// enumeration the scan streams.
-func collect(files *[]string) sink {
-	return sink{offer: func(p string) bool { *files = append(*files, p); return true }}
-}
-
-// enumerate returns every source this run may act on, in hand-out order, and the set of
-// directories it LISTED SUCCESSFULLY to find them.
+// enumerateStream is the enumeration as a pass runs it, over the listings that pass
+// holds: the startup walk's where this is the first scan after that walk, the
+// sweep's where the sweep already listed for this one, and its own otherwise. It
+// RELEASES each directory's entries as it consumes them, so the entry
+// information a walk collected does not outlive the scan that used it.
+//
+// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
+// directory's listing plus the observed map, and neither grows with the number of FILES in
+// the library. See docs/enumeration.md for the order it hands them out in and for what
+// a later declared queue order may build on it.
 //
 // With a Coverage set (FILESYSTEM-1) it lists exactly the directories the startup walk
 // traversed successfully and nothing else: no recursion of its own, so a directory the walk
@@ -1429,37 +1467,12 @@ func collect(files *[]string) sink {
 // the RECORD-based one: a parked job's two recorded paths, and any recorded replacement path
 // whose disposition still excludes it.
 //
-// The observed set is the SAME evidence in its other form: a directory is in it only when a
-// listing of that directory returned and that listing is the one this scan drew its sources
-// from. A missing, unreadable or declined directory is absent, which the retention pass
-// reads as "no evidence" rather than "the files are gone". A covered directory that listed
-// EMPTY is in it: holdfast looked and found nothing, which is not the same as never looking.
-func (e *Engine) enumerate() ([]string, map[string]bool) { return e.enumerateIn(e.passListings()) }
-
-// enumerateIn is the enumeration as a pass runs it, collected into a slice. It is what a
-// caller that wants the whole answer at once drives - the read-only plan pass, and the cases
-// that assert what a given tree enumerates - and it is the SAME traversal the scan streams,
-// in the same hand-out order, so a plan and the scan it predicts cannot disagree about
-// either the set or the sequence.
-//
-// The scan itself does NOT come through here: it calls enumerateStream directly, so nothing
-// on the path a daemon takes ever holds the library's paths at once.
-func (e *Engine) enumerateIn(pass *listings) ([]string, map[string]bool) {
-	var files []string
-	observed := e.enumerateOrdered(pass, collect(&files))
-	return files, observed
-}
-
-// enumerateStream is the enumeration as a pass runs it, over the listings that pass
-// holds: the startup walk's where this is the first scan after that walk, the
-// sweep's where the sweep already listed for this one, and its own otherwise. It
-// RELEASES each directory's entries as it consumes them, so the entry
-// information a walk collected does not outlive the scan that used it.
-//
-// It hands each source to the sink AS IT FINDS IT and keeps nothing: what this holds is one
-// directory's listing plus the observed map, and neither grows with the number of FILES in
-// the library. See docs/enumeration.md for the order it hands them out in and for what
-// a later declared queue order may build on it.
+// The observed set it returns is the SAME evidence in its other form: a directory is in it
+// only when a listing of that directory returned and that listing is the one this scan drew
+// its sources from. A missing, unreadable or declined directory is absent, which the
+// retention pass reads as "no evidence" rather than "the files are gone". A covered directory
+// that listed EMPTY is in it: holdfast looked and found nothing, which is not the same as
+// never looking.
 func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 	// filtered counts the files the configured path filters kept out of this scan, among
 	// the entries of the directories it listed. It counts FILES and never directories: a
@@ -1487,9 +1500,13 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			got, ok := pass.take(dir)
 			if !ok {
 				ents, err := e.listDir(dir)
+				if err != nil && to.looked != nil {
+					ents, err = e.listDir(dir)
+				}
 				got = listed{entries: ents, err: err}
 				pass.selfListed++
 			}
+			to.sawDir(dir, got.err)
 			if got.err != nil {
 				e.reportUnlistedDirectory(dir, got.err)
 				continue
@@ -1559,6 +1576,9 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			break
 		}
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if d != nil && d.IsDir() {
+				to.sawDir(path, err)
+			}
 			if err != nil {
 				// WalkDir reports a directory it could not read by calling back a SECOND
 				// time for it, carrying the error. Withdraw what was marked on the way in:
@@ -1920,6 +1940,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// A LEFTOVER UNDO LINK that still cannot be removed, for a file that already has its skip: the
+	// row stands and is not claimed again, so a bounded run gets past the file instead of spending
+	// its count on it every time. Only looked at, never removed, ahead of the claim: another
+	// process's job may have taken that link and not recorded it yet. The link count comes first
+	// because it costs nothing, and a leftover always raises it.
+	if !e.Cfg.UndoEnabled() && probe.NLinkOf(fi) > 1 && e.undo().leftoverStuck(f, key) {
+		if st, _, exists, err := e.Store.Get(ctx, f, key); err == nil && exists && st == store.Skipped {
+			e.Log.Info("skip (already skipped, and a leftover undo link of this file still cannot be removed)", "file", f)
+			return nil
+		}
+	}
+
 	// Hardlink guard. A file with >1 hard link is almost always an *arr import that is also
 	// an active seed, and replacing it via rename breaks the link, reclaiming no space and
 	// silently breaking the seed. The skip is RECORDED as "hardlinked" so an operator sees
@@ -2133,6 +2165,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	held := func(working string) (stop bool, err error) {
 		rec, err := e.recordInTheWay(ctx, f, key, f, final)
 		if err == nil && rec == nil {
+			rec, err = recordAtThePlace(ctx, e.ledger(), f, final)
+		}
+		if err == nil && rec == nil {
 			return false, nil
 		}
 		if working != "" {
@@ -2145,7 +2180,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			// No verdict on the file, so none is recorded: the job goes back to the queue.
 			e.Log.Warn("the ledger could not say whether a live undo record is in the way of this swap, so nothing is "+
 				"swapped (source untouched, offered again on the next scan)", "file", f, "target", final, "err", err)
-			e.advance(ctx, f, key, store.Pending)
+			e.backToQueue(ctx, f, key)
 			return true, nil
 		}
 		e.Log.Info("skip (the undo window still holds an earlier original this swap would strand - source untouched)",
@@ -2166,7 +2201,21 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// ctx-cancel leaves it orphaned for cleanStaleTemps to sweep on the next startup. The
 	// path is the build's own construction (see swap.go).
 
+	// cannotUndo skips a file whose original the undo window could not keep, ahead of the encode. It
+	// is settled again right before the swap, which is where it counts; found out only there, a
+	// directory nobody can write to costs a full encode on every pass.
+	cannotUndo := func(why error) {
+		e.sayNotRetained(f, key, "nothing was encoded", why)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+	}
+
 	if e.Cfg.DryRun {
+		if e.Cfg.UndoEnabled() {
+			if err := e.undo().cannotRetain(ctx, f, key); err != nil {
+				cannotUndo(err)
+				return nil
+			}
+		}
 		// A DRY RUN'S DECISION IS RECORDED: the file passed every guard, so a run with
 		// dry_run off would transcode it, which is the question an operator turns dry_run on
 		// to answer. Nothing is encoded, swapped or deleted - this returns before the temp
@@ -2254,6 +2303,60 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			"file", f, "why", SelectionNotAppliedNoAudio,
 			"audio_languages", strings.Join(prof.AudioLanguageCodes(), ","),
 			"keep_commentary", prof.CommentaryKept())
+	}
+
+	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode, and settled again right before the swap.
+	//
+	// leftoverStays stops a job whose original has a leftover link that is still there, with the
+	// window off, and removes working, this job's own file, first.
+	leftoverStays := func(why error, working string) error {
+		if working != "" {
+			_ = os.Remove(working)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(why, errNoLedgerAnswer) {
+			// No verdict on the file, so none is recorded: the job goes back to the queue.
+			e.Log.Warn("the undo window is off, and the ledger could not say whether a link an earlier run took of this "+
+				"original may be removed, so nothing is swapped (offered again on the next scan)", "file", f, "err", why)
+			e.backToQueue(ctx, f, key)
+			return nil
+		}
+		if errors.Is(why, errSourceReplaced) {
+			// Nor is there one here: this job was about another file than the one at the path now.
+			e.Log.Warn("the undo window is off, and this file was replaced while a link an earlier run took of it was being "+
+				"removed, so nothing is swapped and the link to that original is kept: nothing restores or releases it, so move "+
+				"it back or remove it by hand (the file there now is offered on the next scan)", "file", f, "err", why)
+			e.backToQueue(ctx, f, key)
+			return nil
+		}
+		guard, next := SkipUndoLeftoverNotRemoved, "make that directory writable for holdfast, or remove the link by hand; the next scan asks again"
+		if errors.Is(why, errEarlierRetentionRecorded) {
+			guard, next = SkipEarlierOriginalHeld, "nothing to do: the file is taken once that record's original is released or restored"
+		}
+		e.Log.Warn("skip (the undo window is off, and a link an earlier run took of this original is still there: a swap would "+
+			"leave the original in it with nothing to restore or release it - source untouched)", "file", f, "err", why, "next", next)
+		record(store.Skipped, "", e.because(guard, by, prof, ts, props))
+		return nil
+	}
+	if e.Cfg.UndoEnabled() {
+		if err := e.undo().cannotRetain(ctx, f, key); err != nil {
+			if storageMoved("read this file", "") {
+				return nil
+			}
+			cannotUndo(err)
+			return nil
+		}
+		if err := e.linksShowOneFile(dir); err != nil {
+			cannotUndo(err)
+			return nil
+		}
+	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
+		if storageMoved("read this file", "") {
+			return nil
+		}
+		return leftoverStays(err, "")
 	}
 
 	// WHERE THE ENCODER WRITES. With no scratch_dir configured this is a temp beside the
@@ -2601,6 +2704,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			e.Log.Warn("FAIL (encode aborted for memory, source untouched)", "file", f,
 				"rss_bytes", mem.RSS, "memory_limit_bytes", mem.Limit, "memory_threshold_bytes", mem.Threshold)
 			out.FailureClass = store.FailureTransient
+		} else if stall := (*procwatch.StallError)(nil); errors.As(err, &stall) {
+			// Transient for the same reason: a stuck ffmpeg says nothing about the file, and
+			// max_failures ends the retries of one that sticks every time.
+			e.Log.Warn("FAIL (encode stalled, source untouched)", "file", f, "nothing_moved_for", stall.Quiet.String())
+			out.FailureClass = store.FailureTransient
 		} else if e.nodeFailure(f, err) {
 			// A lease that ended without an output, or a node's output refused before the
 			// gates. It leaves through this same branch and is transient on purpose: the
@@ -2924,11 +3032,17 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if storageMoved(swapping, tmp) {
 				// retain may have made its area on the storage that took this one's place. This
 				// removes it only while it is empty.
-				_ = os.Remove(filepath.Join(dir, UndoDirName))
+				pruneUndoDir(filepath.Join(dir, UndoDirName))
 				return nil
 			}
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
-				"file", f, "err", rerr)
+			if errors.Is(rerr, errSourceReplaced) {
+				e.Log.Warn("FAIL (source changed before the swap - refusing to overwrite the newer content)", "file", f, "err", rerr)
+				_ = os.Remove(tmp)
+				out.Reason = "source changed before the swap"
+				record(store.Failed, GateSwap, out)
+				return nil
+			}
+			e.sayNotRetained(f, key, "source untouched", rerr)
 			_ = os.Remove(tmp)
 			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 			return nil
@@ -2936,20 +3050,25 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		retained = r
 		if e.hookAfterRetain != nil {
 			if herr := e.hookAfterRetain(retained); herr != nil {
-				u.discard(retained)
+				u.discard(ctx, f, retained)
 				_ = os.Remove(tmp)
 				out.Reason = "aborted after retaining the original: " + herr.Error()
 				record(store.Failed, GateSwap, out)
 				return nil
 			}
 		}
+	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		return leftoverStays(err, tmp)
 	}
 	// abandon undoes the retention on every path below that decides NOT to swap. Such a link
 	// is not a loss - it names bytes the source still has - but it would raise the source's
 	// link count for nothing and orphan a name in the retention area.
 	abandon := func() {
 		if retained != "" {
-			e.undo().discard(retained)
+			e.undo().discard(ctx, f, retained)
 		}
 	}
 
@@ -2999,8 +3118,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	srcRec, srcErr := probe.StatAttributes(f)
 	replRec, replErr := probe.StatAttributes(tmp)
 	if srcErr != nil || replErr != nil {
+		abandon()
 		if storageMoved(swapping, tmp) {
-			abandon()
 			return nil
 		}
 		e.Log.Warn("FAIL (could not record the pre-swap attributes, source untouched - refusing a swap whose outcome could not be established)",
@@ -3027,9 +3146,46 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// It is dropped only in the branch that ESTABLISHED the source untouched; under an
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
-	if err := e.rename(tmp, final); err != nil {
-		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, abandon)
+	//
+	// Right before it, the link is looked at once more: it is the window's whole promise, and the
+	// rename takes the original's other name. Another process that reached this file by another name
+	// and gave up its own swap may have removed it, and so may a release.
+	if retained != "" && !stillTheOriginal(f, key, retained) {
+		abandon()
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		e.Log.Warn("skip (the link to the original is gone, or no longer holds the file at the source path, so the swap could not "+
+			"be undone - source untouched)", "file", f, "retained", retained)
+		_ = os.Remove(tmp)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 		return nil
+	}
+	if err := e.rename(tmp, final); err != nil {
+		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
+		return nil
+	}
+
+	// The swap has happened, so the retention becomes a promise this tool has to keep:
+	// record it, with the fingerprint of what the swap left behind so a restore can
+	// refuse to overwrite anything else. Never BEFORE the rename: the record would describe a
+	// swap that may never happen, and a ledger that claims a file was replaced when it was not
+	// is worse than one that is a moment behind. And ahead of everything else, because until it
+	// is written a process that is killed leaves an original nothing can restore or release:
+	//
+	//   - in place, the rename took the original's own name, so the record is the very next thing.
+	//     A power loss can still undo the rename and keep the record, which then names the file
+	//     at its path; that file is taken again (recordInTheWay);
+	//   - into another container, the original keeps its name until the removal below, so the
+	//     record comes right before that, once the rename is known to be durable.
+	//
+	// From here to the end every ledger write goes through afterSwap: the file on disk has
+	// changed, and a shutdown that dropped these writes would leave an original nothing can
+	// restore or release, and a swap no row reports.
+	if final == f {
+		// The original's name is gone either way, so there is nothing to hold back where the
+		// record cannot be written: recordRetained has said so.
+		_ = e.recordRetained(ctx, f, final, retained, fi.Size())
 	}
 
 	// Durability after the swap (TRANSCODE-17). fsync the parent directory so the
@@ -3054,6 +3210,18 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			abandon()
 			return fmt.Errorf("fsync parent dir after rename of %s: %w", final, dirErr)
 		}
+		if err := e.recordRetained(ctx, f, final, retained, fi.Size()); err != nil {
+			// The original still has its own name, and is not removed for a promise nobody wrote
+			// down: both files stay, as above, and the next scan's collision guard says so. The
+			// link is then only a second name for the original, so it goes. The job FAILED, which
+			// an operator can read on its row and which spends a bounded run's count: a ledger
+			// that refuses this record refuses the next file's too.
+			abandon()
+			out.Reason = "the undo record of the original could not be written (" + err.Error() + "), so the original was not " +
+				"removed: it and its replacement, " + final + ", are both on disk"
+			afterSwap(ctx, func(ctx context.Context) { e.fail(ctx, f, key, GateSwap, out) })
+			return fmt.Errorf("record the original of %s before removing it: %w", f, err)
+		}
 		// Test seam (TRANSCODE-16 fixture c): simulate a crash in the window between the
 		// rename and the delete. nil in production, so this is a no-op there.
 		if e.hookAfterRename != nil {
@@ -3065,7 +3233,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				return err
 			}
 		}
-		if err := os.Remove(f); err != nil {
+		// Looked at again, right before: the flush and the ledger write above can each take
+		// seconds, and what is at the path by now may be a newer file that nothing retained.
+		if !stillTheOriginal(f, key, retained) {
+			e.Log.Warn("transcoded ok, but the file at the source path is no longer the one that was encoded, so it is not removed",
+				"file", f, "replacement", final, "entry", key, "now", probe.Fingerprint(f))
+		} else if err := os.Remove(f); err != nil {
 			e.Log.Warn("transcoded ok but could not remove original", "file", f, "err", err)
 		}
 		// Persist the removal too. Unlike the rename this is best-effort: a lost removal
@@ -3085,6 +3258,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	if sidecars != nil {
 		out.SubtitleSidecars = store.RecordSidecars(e.publishSidecars(f, dir, sidecars, fi.Mode().Perm()&^0o111))
 	}
+	if undoneAlready(f, key, final) {
+		// A done row would report a file that is not there, and count its source as space won.
+		e.Log.Info("what the swap published is not there any more (restored or removed), so no done row is written", "file", f, "replacement", final)
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
+		return nil
+	}
 	// The sizes either side of the swap. fi was stat'd at entry (the pre-encode
 	// source), so SourceBytes is accurate even though f may already be gone (a
 	// container-changing swap removed it). BOTH are persisted, not just their
@@ -3092,20 +3275,6 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// (TRANSCODE-14) and what lets a UI show "before → after" instead of a bare delta.
 	newSize := probe.FileSize(final)
 	out.SourceBytes, out.OutputBytes = ptr(fi.Size()), ptr(newSize)
-
-	// The swap has happened, so the retention becomes a promise this tool has to keep:
-	// record it, with the fingerprint of what the swap left behind so a restore can
-	// refuse to overwrite anything else. Recorded AFTER the swap deliberately - before
-	// it the record would describe a swap that may never happen, and a ledger that
-	// claims a file was replaced when it was not is worse than one that is a moment
-	// behind. The window that opens here is covered without a record: the retained
-	// original carries this tool's own marker and the source's own fingerprint in its
-	// NAME, which is how the hardlink guard recognises it even if this write is lost.
-	if retained != "" {
-		if err := e.undo().record(ctx, f, final, retained, fi.Size()); err != nil {
-			e.reportUnrecorded(ctx, f, retained, err)
-		}
-	}
 
 	// The log line carries the comparison format, the scored stream and the chroma figure
 	// beside the score, because "recorded alongside the score" has to mean everywhere the
@@ -3150,9 +3319,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// can re-derive - re-opened on every scan for ever, which on a library is a re-encode of
 	// everything, each accepted encode deleting its source.
 	tsFinal := e.Cfg.TranscodeIn(prof, final)
-	if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
-		e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
-	}
+	afterSwap(ctx, func(ctx context.Context) {
+		if _, err := e.Store.Claim(ctx, final, finalKey, worker, e.Cfg.MaxFailures, e.inputsFor(prof, tsFinal)); err != nil {
+			e.Log.Warn("claim of final key failed (done outcome still applies on disk)", "file", final, "err", err)
+		}
+	})
 	// What this encode was taken under: the codec it targeted and the three settings
 	// that decided what came out. It is recorded HERE, on the done row, because that row
 	// is the permanent answer about the replacement - and the moment any of the four
@@ -3163,7 +3334,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// emit ONE rich Done event carrying the same proof. Emitting exactly once here
 	// (rather than a generic finish emit plus a separate rich one) keeps a metrics
 	// consumer's per-outcome counters from double-counting done.
-	e.finishStore(ctx, final, finalKey, store.Done, out)
+	afterSwap(ctx, func(ctx context.Context) { e.finishStore(ctx, final, finalKey, store.Done, out) })
 	e.emit(Event{Path: final, Status: store.Done, Worker: worker, Outcome: out})
 	// Prune the superseded pre-swap row (the source's old identity), so the table
 	// doesn't accumulate one dangling row per transcoded file. The swap always changes the
@@ -3171,9 +3342,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the source's and the size is the whole of the difference), so (f,key) is never the
 	// same row as the fresh (final,finalKey) done row just written - but guard it anyway.
 	if f != final || key != finalKey {
-		if err := e.Store.Delete(ctx, f, key); err != nil {
-			e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
-		}
+		afterSwap(ctx, func(ctx context.Context) {
+			if err := e.Store.Delete(ctx, f, key); err != nil {
+				e.Log.Warn("could not prune superseded job row", "file", f, "err", err)
+			}
+		})
 	}
 	return nil
 }
@@ -3601,6 +3774,16 @@ func (e *Engine) advance(ctx context.Context, path, key string, s store.Status) 
 		e.Log.Warn("store advance failed (continuing)", "file", path, "status", s, "err", err)
 	}
 	e.emit(Event{Path: path, Status: s})
+}
+
+// backToQueue ends a job that reached no verdict on its file, because something it had to know
+// first could not be established: the row goes back to pending, and the next scan offers the file
+// again. It spends a bounded run's --limit as a verdict would. What stopped this job stops the
+// next one too, each perhaps after its encode, and a run asked for N files must not go through
+// the whole library that way.
+func (e *Engine) backToQueue(ctx context.Context, path, key string) {
+	e.requeued.Add(1)
+	e.advance(ctx, path, key, store.Pending)
 }
 
 // admitToEncoder records the decision facts on the row this job holds, as it leaves probing.

@@ -144,7 +144,7 @@ then only for the mutants on its changed lines.
 | sliced file | what it decides |
 |---|---|
 | `internal/engine/verify.go` | The verify gates: VMAF floors, duration and packet parity, the size gate, stream identity. |
-| `internal/engine/swap.go` | The working-name construction and its parsers, and the four-way decision after a failed swap. |
+| `internal/engine/swap.go` | The working-name construction and its parsers, the four-way decision after a failed swap, and the bound on what is recorded after a rename. |
 | `internal/engine/undo.go` | The undo window: retention paths, expiry, release and restore. |
 | `internal/engine/undo_live.go` | Whether a live undo record is in the way of a swap. |
 | `internal/engine/storage.go` | Whether a missing file is a deleted one: the storage recorded for each root and mount. |

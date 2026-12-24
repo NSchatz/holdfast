@@ -686,7 +686,7 @@ func TestSwap_IndistinguishablePreSwapRecordsAreIndeterminate(t *testing.T) {
 	}
 	f.eng.fsLookup = lookups("ext4") // local, and still not untouched
 	// nil abandon: this fixture takes no undo retention, so there is nothing to drop.
-	f.eng.handleFailedSwap(context.Background(), f.src, key, tmp, f.src, same, same, errSwap, &store.Outcome{}, nil)
+	f.eng.handleFailedSwap(context.Background(), f.src, key, tmp, f.src, same, same, errSwap, &store.Outcome{}, "", nil)
 
 	row, ok := jobRow(t, f.ts, f.src, key)
 	if !ok {
@@ -1605,6 +1605,7 @@ func TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt(t *testing.T) {
 	eng.held.Store(&holdBacks{paths: map[string]string{resolvedForm(first): "a recorded replacement path"}})
 
 	got, err := eng.pickTempPath(ctx, d, "movie", "mkv")
+	defer releaseWorkingPath(got)
 	if err != nil {
 		t.Fatalf("pickTempPath: %v", err)
 	}
@@ -1622,6 +1623,7 @@ func TestPickTempPath_SkipsAPathARecordHoldsBackAndNeverClearsIt(t *testing.T) {
 	// it is 43 bytes of prose - so the record-free hold-back does not fire either.
 	eng.held.Store(&holdBacks{paths: map[string]string{}})
 	got, err = eng.pickTempPath(ctx, d, "movie", "mkv")
+	defer releaseWorkingPath(got)
 	if err != nil {
 		t.Fatalf("pickTempPath: %v", err)
 	}

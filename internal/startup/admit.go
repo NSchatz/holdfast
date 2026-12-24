@@ -25,8 +25,8 @@ func (r *Refusal) Error() string { return r.Path + ": " + r.Detail }
 // nextRestart is the remedy where the storage itself may be fine and what is out of date is
 // the walk: a start checks everything afresh.
 //
-// It says what a restart accepts, because one made while the storage is away is what loses the
-// ledger rows and undo records of the files on it.
+// It says what a restart accepts, because one made while other storage is there is what loses the
+// ledger rows and undo records of the files on the first. An empty mountpoint loses none.
 const nextRestart = "put the storage back as it was; if the change is meant, restart holdfast, which " +
 	"accepts what is mounted then and takes files missing from it as deleted"
 

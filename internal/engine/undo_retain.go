@@ -228,10 +228,11 @@ func (u *UndoWindow) enforceFloor(ctx context.Context, held []store.Retained, re
 			if free >= floor {
 				break
 			}
-			u.Log.Warn("undo retention: free space is below undo_retain_min_free_gb, so the oldest original held "+
-				"past its undo window on this filesystem is released before a playback or the ceiling released it",
-				"path", rs[i].SourcePath, "retained_at", rs[i].RetainedAt, "free_bytes", free, "floor_bytes", floor)
 			switch u.settle(ctx, rs[i], releaseFloor, rep) {
+			case releasedFreed, releasedShared: // said only of one that went; what was kept says why itself
+				u.Log.Warn("undo retention: free space was below undo_retain_min_free_gb, so the oldest original held "+
+					"past its undo window on this filesystem was released before a playback or the ceiling released it",
+					"path", rs[i].SourcePath, "retained_at", rs[i].RetainedAt, "free_bytes", free, "floor_bytes", floor)
 			case releasedFailed, releasedUnrooted, releasedStorageAway:
 				keep = append(keep, rs[i]) // its record stays, and so does what it holds
 			}

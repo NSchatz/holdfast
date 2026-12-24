@@ -19,7 +19,7 @@ import (
 // a run WOULD do, and a report that derived that from rules of its own would be a second
 // answer waiting to disagree with the first - the answer that decides whether a source is
 // destroyed. So this asks the same two things the scan asks, by calling them:
-// Engine.enumerate for which files a pass covers, and Engine.guardSource for what the
+// Engine.enumerateOrdered for which files a pass covers, and Engine.guardSource for what the
 // guards conclude about each. A library root, a video extension, a hold-back or a guard
 // added to the pipeline reaches this report with no second edit.
 //
@@ -154,6 +154,10 @@ func (e *Engine) Plan(ctx context.Context, opt PlanOptions) *PlanPass {
 	// would have to create.
 	e.held.Store(holdBacksFrom(ctx, opt.Ledger, e.Log))
 
+	if opt.Ledger != nil {
+		opt.Ledger = &listedOnce{LedgerReader: opt.Ledger}
+	}
+
 	pass := &PlanPass{}
 	// The daemon's own enumeration, in its own order, driven through a sink that also HEARS
 	// what the filters and the hold-backs kept out. Hearing is all it does: the two reports
@@ -247,11 +251,17 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 
 	// The earlier original, where ProcessFile asks for it. A ledger that cannot say makes this a
 	// file the pass cannot account for, as a run would leave it.
-	heldAt := func(paths ...string) bool {
+	heldAt := func(target string) bool {
 		if ledger == nil {
 			return false
 		}
-		rec, err := recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), paths...)
+		var rec *store.Retained
+		var err error
+		if target == "" {
+			rec, err = recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), f)
+		} else if rec, err = recordInTheWay(ctx, ledger, &e.Cfg, f, probe.Fingerprint(f), target); err == nil && rec == nil {
+			rec, err = recordAtThePlace(ctx, ledger, f, target)
+		}
 		if err != nil {
 			pf.Unreadable, pf.Detail = true, errText(err)
 			return true
@@ -261,7 +271,7 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 		}
 		return rec != nil
 	}
-	if heldAt(f) {
+	if heldAt("") {
 		return pf
 	}
 
@@ -295,7 +305,16 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 	case v.stopped():
 		pf.Guard = v.guard
 	default:
-		heldAt(v.target)
+		if heldAt(v.target) || !e.Cfg.UndoEnabled() {
+			break
+		}
+		u := e.undo()
+		if u.reads = ledger; ledger == nil {
+			u.reads = noRecords{}
+		}
+		if u.cannotRetain(ctx, f, probe.Fingerprint(f)) != nil {
+			pf.Guard = SkipUndoRetentionFailed
+		}
 	}
 	return pf
 }

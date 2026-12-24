@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -31,8 +32,14 @@ func (r *undoRig) notEncodedAgain(t *testing.T, src, sum string, hours int) {
 			t.Fatalf("window %dh: the restored original was encoded again", hours)
 		}
 	}
-	if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Outcome.Reason != SkipRestoredOriginal {
-		t.Errorf("row = %s %q (found %v), want %s", row.Status, row.Outcome.Reason, ok, SkipRestoredOriginal)
+	rows, err := r.ts.List(context.Background(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(j store.Job) bool {
+		return j.Path == src && j.Fingerprint == probe.Fingerprint(src) && j.Outcome.Reason == SkipRestoredOriginal
+	}) {
+		t.Errorf("no row says %s was restored: %+v", src, rows)
 	}
 }
 
@@ -64,6 +71,87 @@ func TestRestoreRow_OutlastsTheRowOfAHandCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.notEncodedAgain(t, src, h.sum, hours)
+		})
+	}
+}
+
+// besideStore lets a test act, as another process would, right after the job's undo record is
+// written and right before each later write of its row.
+type besideStore struct {
+	store.Store
+	recorded bool
+	at       func(write string)
+}
+
+func (s *besideStore) tell(write string) {
+	if s.recorded {
+		s.at(write)
+	}
+}
+
+func (s *besideStore) Retain(ctx context.Context, r store.Retained) error {
+	err := s.Store.Retain(ctx, r)
+	s.recorded = true
+	s.tell("Retain")
+	return err
+}
+
+func (s *besideStore) Claim(ctx context.Context, path, key, worker string, max int, in store.DecisionInputs, supersede ...string) (bool, error) {
+	s.tell("Claim")
+	return s.Store.Claim(ctx, path, key, worker, max, in, supersede...)
+}
+
+func (s *besideStore) Finish(ctx context.Context, path, key string, st store.Status, o *store.Outcome, max int) error {
+	s.tell("Finish")
+	return s.Store.Finish(ctx, path, key, st, o, max)
+}
+
+func (s *besideStore) Delete(ctx context.Context, path, key string) error {
+	s.tell("Delete")
+	return s.Store.Delete(ctx, path, key)
+}
+
+func (s *besideStore) RecordSwapIncident(ctx context.Context, in store.SwapIncident) error {
+	s.tell("RecordSwapIncident")
+	return s.Store.RecordSwapIncident(ctx, in)
+}
+
+// From the moment the undo record is written an operator can restore the file, while the job that
+// swapped it still has its own rows to write. None of those writes may touch the restore's row.
+func TestRestoreRow_OutlastsTheJobThatSwapped(t *testing.T) {
+	for _, tc := range []struct {
+		base, at string
+		rename   func(string, string) error
+	}{
+		{"film.mkv", "Retain", os.Rename},
+		{"film.mkv", "Claim", os.Rename},
+		{"film.mkv", "Finish", os.Rename},
+		{"film.mkv", "Delete", os.Rename},
+		{"film.mp4", "Claim", os.Rename},
+		{"film.mp4", "Finish", os.Rename},
+		{"film.mp4", "Delete", os.Rename},
+		{"film.mkv", "RecordSwapIncident", applyingRename(errSwap)},
+	} {
+		t.Run(tc.base+"/"+tc.at, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", tc.base))
+			sum := sha256f(t, src)
+			r.eng.renameFn = tc.rename
+			restored := false
+			r.eng.Store = &besideStore{Store: r.ts, at: func(write string) {
+				if restored || write != tc.at {
+					return
+				}
+				restored = true
+				if _, err := NewUndoWindow(r.eng.Cfg, r.ts, discardLogger()).Restore(context.Background(), src); err != nil {
+					t.Errorf("restore: %v", err)
+				}
+			}}
+			r.process(t, src)
+			if !restored || !exists(src) || sha256f(t, src) != sum {
+				t.Fatal("the fixture's restore did not land beside the job")
+			}
+			r.notEncodedAgain(t, src, sum, 0)
 		})
 	}
 }
@@ -204,7 +292,7 @@ func TestRestoreRow_IsTakenBackWhereTheRestoreFails(t *testing.T) {
 	dir := t.TempDir()
 	ts := newTestStore(t, t.TempDir())
 	r, _ := handRecord(t, ts, dir)
-	if err := ts.DropRetained(context.Background(), r.SourcePath); err != nil {
+	if err := ts.DropRetained(context.Background(), r.SourcePath, r.RetainedPath); err != nil {
 		t.Fatal(err)
 	}
 	r.SourcePath = filepath.Join(dir, "gone", "film.mp4") // no such folder, so the rename fails
@@ -219,5 +307,31 @@ func TestRestoreRow_IsTakenBackWhereTheRestoreFails(t *testing.T) {
 	}
 	if !exists(r.RetainedPath) || !exists(r.SwappedPath) {
 		t.Error("a failed restore changed what is on disk")
+	}
+}
+
+// A move that reports an error may have taken effect, and a path that cannot be read says nothing.
+// Only the original seen where it was takes the row back.
+func TestRestoreRow_StaysWhereTheMoveMayHaveHappened(t *testing.T) {
+	for name, move := range map[string]func(from, to string) error{
+		"it did":                      func(from, to string) error { return errors.Join(os.Rename(from, to), errSwap) },
+		"the old name is still shown": func(from, to string) error { return errors.Join(os.Link(from, to), errSwap) },
+		"neither path can be read": func(from, to string) error {
+			return errors.Join(os.Rename(from, from+".away"), errSwap)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			ts := newTestStore(t, t.TempDir())
+			r, _ := handRecord(t, ts, dir)
+			u := NewUndoWindow(baseCfg(dir), ts, discardLogger())
+			u.renameFn = move
+			if _, err := u.Restore(context.Background(), r.SourcePath); !errors.Is(err, errSwap) {
+				t.Fatalf("err = %v", err)
+			}
+			if row, ok := ledgerRowFor(t, ts, r.SourcePath); !ok || row.Outcome.Reason != SkipRestoredOriginal {
+				t.Errorf("row = %s %q (found %v), want %s", row.Status, row.Outcome.Reason, ok, SkipRestoredOriginal)
+			}
+		})
 	}
 }
