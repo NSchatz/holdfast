@@ -147,6 +147,7 @@ then only for the mutants on its changed lines.
 | `internal/engine/swap.go` | The working-name construction and its parsers, the four-way decision after a failed swap, and the bound on what is recorded after a rename. |
 | `internal/engine/undo.go` | The undo window: retention paths, expiry, release and restore. |
 | `internal/engine/undo_live.go` | Whether a live undo record is in the way of a swap. |
+| `internal/engine/unrecorded.go` | Which originals no undo record names, when that cannot be told, and what putting one back may overwrite. |
 | `internal/engine/storage.go` | Whether a missing file is a deleted one: the storage recorded for each root and mount. |
 | `internal/engine/source_room.go` | Free-space admission: the margin and the reservations of other jobs. |
 

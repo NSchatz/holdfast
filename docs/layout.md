@@ -7,7 +7,7 @@ Where each part of the repository lives and what it owns.
   adds a full-decode report), `plan` (what this configuration would do to the library and what it would save), `resolve`
   (operator determination for a job parked indeterminate, made durable BEFORE any licensed removal), `restore` (the undo
   window's operator half; LOCAL by design, never an HTTP endpoint, because it overwrites a library file with older
-  bytes), `requeue` (offers a file a terminal row already answered back to the pipeline; LOCAL for the same reason
+  bytes; `--unrecorded` lists the originals on disk that no undo record names, and puts one back), `requeue` (offers a file a terminal row already answered back to the pipeline; LOCAL for the same reason
   `restore` is, by ratified operator decision), `reroot` (carries the ledger's rows across a library root
   rename, after checking the new root holds the files recorded; LOCAL for the same reason),
   `export`, `validate`, `version`.
