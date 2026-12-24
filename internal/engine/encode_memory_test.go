@@ -223,7 +223,7 @@ func s0157Setup(t *testing.T, script *s0157Script, bound MemoryBound, mutate fun
 	}
 	r.store = newTestStore(t, r.root)
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: bin, Cfg: r.cfg, Probe: prober, Memory: bound}
+	enc := FFmpegEncoder{FFmpeg: bin, Cfg: r.cfg, Probe: prober, X265: oneFrameThread, Memory: bound}
 	r.eng = New(r.cfg, prober, enc, r.store, slog.New(slog.NewJSONHandler(r.logs, nil)))
 	r.eng.Observer = func(ev Event) {
 		r.mu.Lock()
@@ -505,7 +505,7 @@ func TestS0157_AC1_EveryEncodeArgvCarriesTheMuxQueueBounds(t *testing.T) {
 			}
 			argv := newArgvLog()
 			prober := probe.New(ffmpeg, ffprobe)
-			run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober,
+			run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread,
 				argvObserver: argv.record}, tc.mutate)
 			assertBounds(t, argv.forSource(t, src), src)
 		})
@@ -531,7 +531,7 @@ func TestS0157_AC2_BoundedEncodesOfRealFixturesReachDone(t *testing.T) {
 		}
 		argv := newArgvLog()
 		prober := probe.New(ffmpeg, ffprobe)
-		ts := run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober,
+		ts := run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread,
 			argvObserver: argv.record}, nil)
 		assertBounds(t, argv.forSource(t, src), src)
 		if !ledgerHas(t, ts, store.Done, "movie.mkv") {
@@ -552,7 +552,7 @@ func TestS0157_AC2_BoundedEncodesOfRealFixturesReachDone(t *testing.T) {
 		mutate(&cfg)
 		argv := newArgvLog()
 		prober := probe.New(ffmpeg, ffprobe)
-		ts := run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober,
+		ts := run(t, ffmpeg, ffprobe, root, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread,
 			argvObserver: argv.record}, mutate)
 		assertBounds(t, argv.forSource(t, src), src)
 		if !ledgerHas(t, ts, store.Done, "movie.mp4") {
@@ -700,7 +700,7 @@ func TestS0157_AC9_AWatchedEncodeBelowTheThresholdMatchesAnUnwatchedOne(t *testi
 	}
 	ts := newTestStore(t, watched.root)
 	prober := probe.New(watched.ffmpeg, watched.ffprobe)
-	eng := New(watched.cfg, prober, FFmpegEncoder{FFmpeg: watched.ffmpeg, Cfg: watched.cfg, Probe: prober},
+	eng := New(watched.cfg, prober, FFmpegEncoder{FFmpeg: watched.ffmpeg, Cfg: watched.cfg, Probe: prober, X265: oneFrameThread},
 		ts, discardLogger())
 	if err := eng.ProcessFile(context.Background(), "w0", watched.src); err != nil {
 		t.Fatalf("ProcessFile: %v", err)

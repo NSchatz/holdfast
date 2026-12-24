@@ -104,7 +104,7 @@ func TestDownscale_ScalesASourceAboveTheCeiling(t *testing.T) {
 	capping(240)(&cfg)
 	var argv []string
 	enc := FFmpegEncoder{
-		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe),
+		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread,
 		argvObserver: func(args []string) { argv = append([]string(nil), args...) },
 	}
 	ts := run(t, ffmpeg, ffprobe, d, enc, capping(240))
@@ -192,7 +192,7 @@ func TestDownscale_HoldsTheAspectRatioAndEvenDimensionsWhereTheyDoNotDivide(t *t
 
 	ts := run(t, ffmpeg, ffprobe, d, FFmpegEncoder{
 		FFmpeg: ffmpeg, Cfg: func() config.Config { c := baseCfg(d); capping(ceiling)(&c); return c }(),
-		Probe: probe.New(ffmpeg, ffprobe),
+		Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread,
 	}, capping(ceiling))
 
 	if !ledgerHas(t, ts, store.Done, "movie.mkv") {
@@ -281,7 +281,7 @@ func TestDownscale_LeavesASourceAtOrBelowTheCeilingAlone(t *testing.T) {
 		}
 		var argv []string
 		enc := FFmpegEncoder{
-			FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe),
+			FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread,
 			argvObserver: func(args []string) { argv = append([]string(nil), args...) },
 		}
 		return argv, src, run(t, ffmpeg, ffprobe, d, enc, mutate)
@@ -455,7 +455,7 @@ func TestDownscale_ScoresAgainstTheSourceResolution(t *testing.T) {
 	capping(240)(&cfg)
 	prober := probe.New(ffmpeg, ffprobe)
 	out := filepath.Join(d, "out.mkv")
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}.ForProfile(cfg.TopLevelProfile())
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}.ForProfile(cfg.TopLevelProfile())
 	ctx := context.Background()
 	if err := enc.Encode(ctx, src, out, prober.VideoProps(ctx, src)); err != nil {
 		t.Fatalf("encoding the downscaled output: %v", err)
@@ -734,7 +734,7 @@ func TestDownscale_TheDefaultPathIsUnchanged(t *testing.T) {
 	cfg := baseCfg(d)
 	var argv []string
 	enc := FFmpegEncoder{
-		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe),
+		FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread,
 		argvObserver: func(args []string) { argv = append([]string(nil), args...) },
 	}
 	ts := run(t, ffmpeg, ffprobe, d, enc, nil)

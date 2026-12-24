@@ -97,7 +97,7 @@ func buildEngineAndStore(t *testing.T, ffmpeg, ffprobe, root string, enc Encoder
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	return New(cfg, prober, enc, ts, discardLogger()), ts
 }
@@ -148,7 +148,7 @@ func TestScratch_AbsentScratchDirKeepsTodaysInPlaceEncodeAndSwap(t *testing.T) {
 	mkH264(t, ffmpeg, src, "8M")
 
 	eng := buildEngine(t, ffmpeg, ffprobe, root, nil, nil)
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 
 	var renamedFrom string
@@ -199,7 +199,7 @@ func TestScratch_TheEncoderWritesToScratchAndNothingReachesTheSourceUntilAccepta
 		eng := buildEngine(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.ScratchDir = scratch })
 		var atEncodeTime []string
 		rec := &realEncode{
-			enc:    FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe},
+			enc:    FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread},
 			before: func(in, out string) { atEncodeTime = listDir(t, filepath.Dir(in)) },
 		}
 		eng.Enc = rec
@@ -332,7 +332,7 @@ func TestScratch_TwoSourcesSharingABasenameGetDistinctWorkingPaths(t *testing.T)
 		c.ScratchDir = scratch
 		c.Workers = 2
 	})
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)
@@ -396,7 +396,7 @@ func TestScratch_AJobWhoseSourceWillNotFitIsSkippedBeforeEncodingAndTheScanConti
 	}
 
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.ScratchDir = scratch })
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 	logs := captureLogs(eng)
 	eng.freeBytes = func(path string) (uint64, error) {
@@ -535,7 +535,7 @@ func TestScratch_AWholeLibraryPassDuringAnEncodeLeavesTheJobItsWorkingFile(t *te
 	var passes int
 	var passErr error
 	var afterPass []string
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	rec.after = func(in, out string) {
 		passes++
 		passErr = eng.RunOneshot(context.Background())
@@ -708,7 +708,7 @@ func TestScratch_ARootsOwnScratchDirIsWhereItsEncodesAreWritten(t *testing.T) {
 	})
 	var filmDirAtEncode []string
 	rec := &realEncode{
-		enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe},
+		enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread},
 		before: func(in, out string) {
 			if in == film {
 				filmDirAtEncode = listDir(t, films)

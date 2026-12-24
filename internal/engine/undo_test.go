@@ -68,7 +68,7 @@ func undoEngineWithLog(t *testing.T, ffmpeg, ffprobe, root string, hours int, en
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	}
 	return New(cfg, prober, enc, ts, log), ts
 }
@@ -341,7 +341,7 @@ func TestUndo_SkipsTheFileWhenTheOriginalCannotBeRetained(t *testing.T) {
 			var encodes atomic.Int64
 			enc := EncoderFunc(func(ctx context.Context, in, out string, props *probe.VideoProps) error {
 				encodes.Add(1)
-				err := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: undoCfg(d, 24), Probe: probe.New(ffmpeg, ffprobe)}.Encode(ctx, in, out, props)
+				err := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: undoCfg(d, 24), Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread}.Encode(ctx, in, out, props)
 				if a.during {
 					err = errors.Join(err, blockIt(d, src))
 				}

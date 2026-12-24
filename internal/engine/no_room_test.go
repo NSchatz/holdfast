@@ -36,7 +36,7 @@ func TestNoRoom_IsASkipThatTheFirstScanWithRoomReclaims(t *testing.T) {
 					c.ScratchDir = scratch
 				}
 			})
-			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 			eng.Enc = rec
 			avail := size - 1
 			eng.freeBytes = func(string) (uint64, error) { return avail, nil }
@@ -86,7 +86,7 @@ func TestNoRoom_TheMarginRefusesWhatWouldOtherwiseFit(t *testing.T) {
 			size := uint64(probe.FileSize(src))
 			sum := sha256f(t, src)
 			eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.JobMinFreeGB = 1 })
-			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 			eng.Enc = rec
 			logs := captureLogs(eng)
 			avail := size + tc.extra

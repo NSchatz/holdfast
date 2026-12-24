@@ -58,7 +58,7 @@ func (r *undoRig) restart(t *testing.T, change func(*config.Config)) {
 		}
 	}
 	prober := probe.New(r.ffmpeg, r.ffprobe)
-	r.rec = &realEncode{enc: FFmpegEncoder{FFmpeg: r.ffmpeg, Cfg: cfg, Probe: prober}}
+	r.rec = &realEncode{enc: FFmpegEncoder{FFmpeg: r.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}}
 	r.eng = New(cfg, prober, r.rec, r.ts, discardLogger())
 	r.logs = captureLogs(r.eng)
 	startOver(t, r.eng, r.root, r.p)

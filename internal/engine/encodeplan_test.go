@@ -89,7 +89,7 @@ func TestEncodePlan_TheCommandLineAndTheGatesReadOneDerivation(t *testing.T) {
 
 	prober := probe.New(ffmpeg, ffprobe)
 	st := newTestStore(t, roots[0])
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, st, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, st, discardLogger())
 	plans, maps := newEncodePlanLog(), newPlanLog()
 	eng.encodePlanObserver, eng.planObserver = plans.record, maps.record
 	eng.vmafScore = func(context.Context, vmaf.Request) (vmaf.Result, error) { return passing(), nil }

@@ -63,7 +63,7 @@ func TestHoldBacks_AStoreReadErrorNamesTheCriterionAndTheFallbacksHold(t *testin
 	prober := probe.New(ffmpeg, ffprobe)
 
 	// Park a job for real: a failed swap on storage that is not local.
-	first := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, real, discardLogger())
+	first := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, real, discardLogger())
 	first.renameFn = failingRename(errSwap)
 	first.fsLookup = lookups("nfs")
 	if err := first.RunOneshot(context.Background()); err != nil {
@@ -82,7 +82,7 @@ func TestHoldBacks_AStoreReadErrorNamesTheCriterionAndTheFallbacksHold(t *testin
 	// The next run cannot read either record.
 	logs := &capturedLog{}
 	blind := unreadableRecords{Store: real, err: errors.New("simulated: the job store cannot be read")}
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, blind, logs.logger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, blind, logs.logger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("degraded RunOneshot: %v", err)
 	}

@@ -152,7 +152,7 @@ func storageRig(t *testing.T, dirs []string, mutate func(*config.Config)) (*Engi
 		}
 	}
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, mutate)
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 	p := newMountable()
 	startOver(t, eng, root, p)

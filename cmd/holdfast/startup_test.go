@@ -47,7 +47,8 @@ func TestMain(m *testing.M) {
 
 // oneFrameThread is a line of configuration under which libx265 encodes one frame at a time. With more
 // it now and then never finishes an encode (docs/encode-stall.md). HP-RUN (happy_path_log_test.go)
-// keeps the shipped defaults.
+// keeps the shipped defaults. A shared fixture that runs ffmpeg itself (encodeFixture, hevcFixture)
+// asks for one thread too.
 const oneFrameThread = "x265_cpus: 3\n"
 
 func fixedType(t string) func(string) (string, error) {

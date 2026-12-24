@@ -58,7 +58,7 @@ func TestRegress0008F73_ARetainThatFailsLeavesTheReplacementForTheSweepToDelete(
 	logs := &capturedLog{}
 	broken := unwritableIncidents{Store: real, err: errors.New("simulated: the state dir is on the mount that went read-only")}
 
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, broken, logs.logger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, broken, logs.logger())
 	eng.fsLookup = lookups("nfs")
 	// The mount goes read-only the instant before the swap. No rename is injected: the
 	// REAL os.Rename then fails with EACCES, which is what a read-only library directory
