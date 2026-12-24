@@ -1699,13 +1699,6 @@ func topLevelKey(key string) string {
 // leave one of the three behind.
 const retentionKey = "history_retention_rows"
 
-// bitrateKey and scratchFloorKey are the same discipline for the two whole-number
-// keys this phase adds.
-const (
-	bitrateKey      = "bitrate_kbps"
-	scratchFloorKey = "scratch_min_free_gb"
-)
-
 // jobMinFreeKey is the one place the per-job free-space margin is spelled: knownKeys,
 // defaultLayer, the whole-number refusal and Validate all read it from here.
 const jobMinFreeKey = "job_min_free_gb"
