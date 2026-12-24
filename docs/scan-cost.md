@@ -27,7 +27,10 @@ re-opened - the file is handed to a worker and costs what it always did:
   every pre-claim question about the file: whether there is a file at the other end of the
   path at all, the source's size, the fingerprint its row is keyed by, and the hard-link
   count.
-- **one store READ**, of the withheld paths (`PathIsExcluded`).
+- **one store READ**, of the withheld paths (`PathIsExcluded`). A file in a folder the startup walk
+  met under several names, through a link or a bind mount, costs that read and one of its row for
+  each other name too. The feed asks about the name it lists only, so a file that is settled under
+  another name is handed to a worker, and costs this, on every scan.
 - **one store CLAIM**, which for a file whose row is terminal and whose recorded decision
   inputs still match is a `BEGIN` / `SELECT` / `ROLLBACK` that writes nothing.
 - **no store WRITE at all.** A file that needs nothing done issues no write statement.
@@ -64,7 +67,9 @@ time when its turn comes. See
 
 Nothing here nests and no per-file work grows with the size of the library or of the
 ledger. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo
-window's expiry sweep, the temp sweep, once per pass whatever the library holds.
+window's expiry sweep, the temp sweep, and one read of the ledger for the paths it holds a file by
+(withheld, restored, parked), once per pass whatever the library holds. A file submitted outside a
+pass takes that ledger read for itself.
 
 The store work is SERIALIZED. The ledger is opened with a single write connection
 (`SetMaxOpenConns(1)`), deliberately, because the claim's mutual exclusion is the only

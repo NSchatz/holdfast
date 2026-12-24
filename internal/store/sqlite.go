@@ -535,6 +535,36 @@ func (s *SQLite) Reopen(ctx context.Context, path, fingerprint string, clearFail
 	return n > 0, nil
 }
 
+// RefusesClaim is documented on the Store interface. Its cases are Claim's, and
+// TestRefusesClaim_AgreesWithClaim holds the two together.
+func (s *SQLite) RefusesClaim(ctx context.Context, path, fingerprint string, maxFailures int,
+	current DecisionInputs, supersede ...string) (bool, error) {
+	var status string
+	var failCount int
+	var reason, inputs sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT status, fail_count, reason, decision_inputs FROM jobs WHERE path = ? AND fingerprint = ?`,
+		path, fingerprint).Scan(&status, &failCount, &reason, &inputs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: refuses claim: %w", err)
+	}
+	switch st := Status(status); {
+	case st == Skipped && supersededBy(reason.String, supersede):
+		return false, nil
+	case st == Done || st == Skipped:
+		return !reopens(st, reason.String, ParseDecisionInputs(inputs.String), current), nil
+	case st == Failed:
+		return failCount >= maxFailures, nil
+	case st == Pending || st == WouldTranscode:
+		return false, nil
+	default: // parked, applied, held by a worker, or a status this build does not know
+		return true, nil
+	}
+}
+
 // TerminalHolds is documented on the Store interface.
 //
 // It answers with the SAME two predicates Claim decides by - supersededBy and reopens - and
@@ -1676,6 +1706,29 @@ func (s *SQLite) UnexcludePath(ctx context.Context, path string) (bool, error) {
 		return false, fmt.Errorf("store: unexclude path rows affected: %w", err)
 	}
 	return n > 0, nil
+}
+
+// HeldPaths is documented on the Store interface.
+func (s *SQLite) HeldPaths(ctx context.Context, maxFailures int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM path_exclusions UNION SELECT path FROM jobs WHERE
+		(status = ? AND fail_count >= ?) OR (status = ? AND reason = ?) OR status IN (?, ?) ORDER BY path`,
+		string(Failed), maxFailures, string(Skipped), GuardRestoredOriginal, string(Indeterminate), string(AppliedDespiteError))
+	if err != nil {
+		return nil, fmt.Errorf("store: held paths: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("store: held paths scan: %w", err)
+		}
+		out = append(out, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: held paths rows: %w", err)
+	}
+	return out, nil
 }
 
 // ExcludedPaths is documented on the Store interface.

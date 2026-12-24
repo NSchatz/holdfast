@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -279,6 +280,13 @@ type Engine struct {
 	// storageRefusals is what reportStorageRefused has already warned about: the refused
 	// directory, and why.
 	storageRefusals sync.Map
+
+	// namesAway is every folder leaveForName has warned about, and namesCut is the one warning
+	// that a folder has more names than are followed (othernames.go).
+	namesAway sync.Map
+	namesCut  sync.Once
+	// heldPaths is what the ledger holds files by as this pass read it, nil outside one.
+	heldPaths atomic.Pointer[heldPaths]
 
 	// linksTested is what linksShowOneFile found, by filesystem, and lookAtLink is its look at one
 	// of the two names, nil in production.
@@ -781,6 +789,8 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
 
+	e.heldPaths.Store(&heldPaths{})
+	defer e.heldPaths.Store(nil)
 	if e.Cfg.DryRun && e.Store != nil {
 		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
 		defer e.dryRecords.Store(nil)
@@ -1865,13 +1875,24 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// the file is left for the next scan. That is the same shape as the claim error below
 	// and the opposite trade from the record-based hold-backs, deliberately - those fall
 	// back on a name and on Claim, and this one has nothing behind it.
-	withheld, err := e.Store.PathIsExcluded(ctx, f)
+	//
+	// It is asked of every name the file is known to have (othernames.go).
+	otherNames, unsureNames, err := e.otherNames(ctx, storage, f)
+	if err != nil {
+		e.Log.Warn("cannot read which paths the ledger holds a file by (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	}
+	withheldAs, err := e.withheldAs(ctx, slices.Concat([]string{f}, otherNames, unsureNames))
 	if err != nil {
 		e.Log.Warn("cannot read the withheld paths (skipping this pass, will retry)", "file", f, "err", err)
 		return nil
 	}
-	if withheld {
-		e.Log.Info("skip (an operator withheld this path from the pipeline)", "file", f)
+	if slices.Contains(unsureNames, withheldAs) {
+		e.leaveForName(f, withheldAs, heldWithheld)
+		return nil
+	}
+	if withheldAs != "" {
+		e.Log.Info("skip (an operator withheld this path from the pipeline)", "file", f, "withheld_as", withheldAs)
 		// The row carries what the rule resolution's snapshot read about the source where
 		// this root's configuration took one, and nothing where it took none: no probe is
 		// spent on a file a person withheld.
@@ -2004,6 +2025,19 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// It is taken through takeClaim, which counts the job live from here until it returns, so
 	// a pass starting meanwhile - another pool's, or another engine's on this ledger - does
 	// not reset this row and hand the source to a second claimant (S0163).
+	//
+	// A row under another name of this file refuses it as one under this name does. It is not
+	// copied: it stays the one row to requeue.
+	if name, err := e.refusedAs(ctx, slices.Concat(otherNames, unsureNames), key, e.inputsFor(prof, ts)); err != nil {
+		e.Log.Warn("cannot read what is recorded for this file under its other names (skipping this pass, will retry)", "file", f, "err", err)
+		return nil
+	} else if slices.Contains(unsureNames, name) {
+		e.leaveForName(f, name, "decided or in progress")
+		return nil
+	} else if name != "" {
+		e.Log.Debug("skip (this file is already decided or in progress under another name of its folder)", "file", f, "recorded_as", name)
+		return nil
+	}
 	claimed, leaveClaim, err := e.takeClaim(func(st store.Store) (bool, error) {
 		return st.Claim(ctx, f, key, worker, e.Cfg.MaxFailures, e.inputsFor(prof, ts), mutableGuardSkips...)
 	})
