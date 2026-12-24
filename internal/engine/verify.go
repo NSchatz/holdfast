@@ -240,7 +240,9 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// Where the plan declares closed GOPs (x265_open_gop: false) the gate also holds the
 	// output to them: no RASL picture, and every keyframe the container flags an IDR or BLA
 	// picture (docs/design/encode-plan.md#closed-gop). That costs a read of the whole output,
-	// paid only by a job that asked for closed GOPs.
+	// paid only by a job that asked for closed GOPs. And HEVC in the MP4 family is held to the
+	// sample entry Apple's players open (docs/design/encode-plan.md#sample-entry), which the
+	// same probe reads.
 	//
 	// A REMUX is not held to it: it re-encodes nothing, and the bit-identity check below
 	// holds its video to something strictly stronger. DETERMINISTIC: the same source,
@@ -476,14 +478,20 @@ func (e *FidelityError) Error() string {
 // structure (docs/design/encode-plan.md#closed-gop).
 const FieldClosedGOP hdr.Field = "closed-gop"
 
+// FieldSampleEntry is the fidelity field a plan declaring a sample entry adds: the
+// four-character code the output's video is written under
+// (docs/design/encode-plan.md#sample-entry).
+const FieldSampleEntry hdr.Field = "sample-entry"
+
 // closedGOPWant is what FieldClosedGOP holds an output to, as a mismatch names it.
 const closedGOPWant = "closed GOPs (x265_open_gop: false): every keyframe an IDR or BLA picture and no RASL picture"
 
 // outputFidelity holds the output to the plan's fidelity declaration. It reads the output in
-// two probes (probe.OutputFacts): its stream-level pixel format, colour tags and side data,
-// and its first decoded frame's colour tags and side data - the side data in the same flat
+// two probes (probe.OutputFacts): its stream-level pixel format, codec tag, colour tags and side
+// data, and its first decoded frame's colour tags and side data - the side data in the same flat
 // form, and in the same frame-then-stream order, the guards read a source's in. Where the plan
-// declares closed GOPs it reads the output's GOP structure too (closedGOP).
+// declares a sample entry the codec tag is held to it, and where it declares closed GOPs the
+// output's GOP structure is read too (closedGOP).
 //
 // Every mismatch is DETERMINISTIC, a GOP structure that could not be read off the file
 // included; the one TRANSIENT refusal is a GOP read that could not be run at all, and only
@@ -497,6 +505,9 @@ func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing *o
 		SideData: out.SideData,
 	}
 	m := job.Metadata.Fidelity.Check(obs)
+	if want := job.Video.SampleEntry; want != "" && out.CodecTag != want {
+		m = append(m, hdr.Mismatch{Field: FieldSampleEntry, Want: want, Got: strconv.Quote(out.CodecTag)})
+	}
 	if job.Video.GOP.closed() {
 		found, err := e.closedGOP(ctx, job.Output, listing)
 		switch {

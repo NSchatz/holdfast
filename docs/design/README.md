@@ -25,6 +25,9 @@ reasoning lives in the document, not in this index.
   plan** - [`docs/design/encode-plan.md`](encode-plan.md#encode-plan).
 - **An output replaces its source only when it carries the bit depth, chroma, colour tags and
   HDR10 metadata its plan declares** - [`docs/design/encode-plan.md`](encode-plan.md#fidelity).
+- **HEVC written into an MP4, M4V or MOV is tagged `hvc1`, the tag Apple's players open, and the
+  output is held to it; a copied video keeps the tag it came with** -
+  [`docs/design/encode-plan.md`](encode-plan.md#sample-entry).
 - **Every re-encode carries each source frame at its own time, on the source's own time base** -
   [`docs/design/encode-plan.md`](encode-plan.md#timestamps).
 - **libx265 is told about GOPs only where a root sets `x265_open_gop`; unset passes nothing** -

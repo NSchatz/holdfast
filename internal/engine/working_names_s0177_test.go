@@ -462,12 +462,24 @@ func TestS0177AC3_TheReplacementIsSwappedToItsOwnNameInItsExtensionsContainer(t 
 
 // ---- AC-4: the container, for every default extension ------------------------
 
+// s0177WrittenAs is the extension whose container, as ffmpeg chooses it, this build writes ext
+// in: ext itself for every one but m4v, whose own choice takes no HEVC (outputContainers).
+func s0177WrittenAs(ext string) string {
+	if ext == "m4v" {
+		return "mp4"
+	}
+	return ext
+}
+
 // TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension grades AC-4. For
 // each extension of the shipped default video_exts, a job whose output container is that
 // extension writes its working file in the container ffmpeg itself writes for `x.<ext>`
 // given the job's own encode arguments - and where ffmpeg refuses those arguments for that
 // name, the job fails with the source byte-identical and no working file left, rather than
 // succeeding in some other container.
+//
+// m4v is the one exception, and only for as long as ffmpeg's own choice for it refuses the
+// job: it is held to ffmpeg's choice for `x.mp4` instead (s0177WrittenAs), in both halves.
 //
 // The second half proves the whole table the encode names its container from, entry by
 // entry, byte for byte: a stream written by ffmpeg's own choice for `x.<ext>` and the same
@@ -504,7 +516,13 @@ func TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension(t *
 				if want := filepath.Join(d, "clip."+TempMarker+"."+ext+TempSuffix); seen.out != want {
 					t.Fatalf("the job's working file was %s, want %s", seen.out, want)
 				}
-				direct := filepath.Join(t.TempDir(), "x."+ext)
+				if s0177WrittenAs(ext) != ext {
+					own := s0177DirectArgv(argv.forSource(t, src), clip, filepath.Join(t.TempDir(), "x."+ext))
+					if exec.Command(ffmpeg, own...).Run() == nil {
+						t.Errorf("ffmpeg's own choice for x.%s takes the job's arguments: it needs no exception", ext)
+					}
+				}
+				direct := filepath.Join(t.TempDir(), "x."+s0177WrittenAs(ext))
 				args := s0177DirectArgv(argv.forSource(t, src), clip, direct)
 				out, derr := exec.Command(ffmpeg, args...).CombinedOutput()
 				if derr != nil {
@@ -552,8 +570,8 @@ func TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension(t *
 				}
 			})
 		}
-		// ipod (m4v) and asf (wmv) take no hevc in the pinned ffmpeg; the failing half of this
-		// criterion is only graded if at least one extension exercises it.
+		// asf (wmv) takes no hevc in the pinned ffmpeg; the failing half of this criterion is only
+		// graded if at least one extension exercises it.
 		if failedDirectly == 0 {
 			t.Error("ffmpeg accepted the job's arguments for every default extension, so the failing half of " +
 				"this criterion was not exercised")
@@ -579,7 +597,7 @@ func TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension(t *
 				d := t.TempDir()
 				proved := false
 				for n, source := range sources {
-					direct := filepath.Join(d, fmt.Sprintf("x%d.%s", n, ext))
+					direct := filepath.Join(d, fmt.Sprintf("x%d.%s", n, s0177WrittenAs(ext)))
 					named := filepath.Join(d, fmt.Sprintf("y%d.%s%s", n, ext, TempSuffix))
 					container, err := outputContainerFor(named)
 					if err != nil {

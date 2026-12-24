@@ -13,11 +13,15 @@ type Colors struct {
 }
 
 // OutputFacts are what the output fidelity gate reads off an encoded output
-// (docs/design/encode-plan.md#fidelity): its pixel format, its colour tags at the stream
-// level and in its first decoded frame, and its side data at both levels.
+// (docs/design/encode-plan.md#fidelity): its pixel format, the tag its container writes it
+// under, its colour tags at the stream level and in its first decoded frame, and its side data
+// at both levels.
 type OutputFacts struct {
 	// PixFmt is the first video stream's pix_fmt, verbatim.
 	PixFmt string
+	// CodecTag is its codec_tag_string, verbatim: in an MP4 or MOV, the four-character code of
+	// its sample entry.
+	CodecTag string
 	// Stream are the stream-level colour tags - what a container such as Matroska answers
 	// from its own colour elements. Frame are the first decoded frame's - what the decoder
 	// reads out of the bitstream itself. The two can disagree.
@@ -32,7 +36,7 @@ type OutputFacts struct {
 // first frame's colour fields with its side data. Two subprocesses where the snapshot and a
 // separate frame-colour probe would take four.
 const (
-	outputStreamEntries = "stream=pix_fmt,color_primaries,color_transfer,color_space,color_range:stream_side_data_list"
+	outputStreamEntries = "stream=codec_tag_string,pix_fmt,color_primaries,color_transfer,color_space,color_range:stream_side_data_list"
 	outputFrameEntries  = "frame=color_primaries,color_transfer,color_space,color_range:frame_side_data_list"
 )
 
@@ -62,6 +66,7 @@ func outputFactsFrom(stream, frame string) OutputFacts {
 	fr := flatFields(frame, "frames.frame.0.")
 	return OutputFacts{
 		PixFmt:   s["pix_fmt"],
+		CodecTag: s["codec_tag_string"],
 		Stream:   colorsOf(s),
 		Frame:    colorsOf(fr),
 		SideData: frame + "\n" + stream,

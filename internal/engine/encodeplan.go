@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +111,10 @@ type EncodePlan struct {
 	// container is the muxer the output is written in, named on the command line rather than
 	// left to ffmpeg to infer from the output's name (see container.go).
 	container outputContainer
+	// encodedVideo are the output video-relative indexes (the N of `v:N`) of the streams the
+	// video encoder writes: every video stream the map carries but the pinned pictures. nil on
+	// a copy, which encodes none.
+	encodedVideo []int
 	// coverArt is how the attached pictures the map carries reach the output.
 	coverArt coverArtCarriage
 	// devices are the render-node assignment the plan's device was chosen from, so the
@@ -215,6 +220,11 @@ type VideoPlan struct {
 	// GOP is what libx265 is told about open GOPs (docs/design/encode-plan.md#gop): the
 	// root's x265_open_gop where libx265 encodes the job, and nothing on every other plan.
 	GOP GOP
+	// SampleEntry is the four-character code the encoded video is written under
+	// (docs/design/encode-plan.md#sample-entry): `hvc1` for HEVC in an MP4, M4V or MOV, and ""
+	// on every plan that leaves the code to ffmpeg, a copy among them. The output fidelity gate
+	// holds the output to it.
+	SampleEntry string
 }
 
 // GOP is what one libx265 encode is told about open GOPs. The zero value tells it nothing,
@@ -512,7 +522,7 @@ func deriveEncodePlan(in planInputs) (*EncodePlan, error) {
 		props.SideData(),
 	)
 
-	pinned, err := pinnedPictures(in.source, in.streams, props)
+	encoded, pinned, err := carriedVideo(in.source, in.streams, props)
 	if err != nil {
 		return nil, err
 	}
@@ -545,6 +555,7 @@ func deriveEncodePlan(in planInputs) (*EncodePlan, error) {
 		InputFormat:  inputFmt,
 		Quality:      quality,
 		GOP:          gopFor(spec, in.prof),
+		SampleEntry:  container.sampleEntry(spec.TargetCodec),
 	}
 	p.Picture = PictureOps{Deinterlace: film, Downscale: shrink, Crop: cut}
 	// The fidelity declaration names every HDR10 block the source carries, read from its side
@@ -568,7 +579,7 @@ func deriveEncodePlan(in planInputs) (*EncodePlan, error) {
 		return nil, fmt.Errorf("the crop decision (%s) and the Dolby Vision pre-pass (L5 zeroed: %t) disagree on %q: "+
 			"refusing to encode", cut, zeroed, in.source)
 	}
-	p.coverArt.pinned = pinned
+	p.encodedVideo, p.coverArt.pinned = encoded, pinned
 	// The audio last: its first loudness passes are the one costly step of a derivation, so
 	// every refusal above is met before any runs.
 	return p, p.deriveAudio(in)
@@ -883,25 +894,39 @@ func hwDecodeArgs(v VideoPlan) []string {
 	return nil
 }
 
-// pinnedPictures are the output video-relative indexes of the attached pictures a job's map
-// carries, which a blanket -c:v would re-encode and which must be pinned back to copy.
+// carriedVideo is the video a job's map carries, as output video-relative indexes: the streams
+// the video encoder writes, and the attached pictures, which a blanket -c:v would re-encode and
+// which must be pinned back to copy.
 //
-// With an intended stream map they are read off THAT and nothing else. Without one - a
+// With an intended stream map both are read off THAT and nothing else. Without one - a
 // direct caller of the encoder, chiefly a test - they come from the source's probe, exactly
 // as they did before stream selection existed, and a probe that could not establish the
 // source's video streams refuses the encode: an encoder that could not find out what video
 // streams its source carries cannot know whether one of them is artwork that must be pinned
 // back to copy, and an unknown shape fails safe rather than defaulting to the common one.
-func pinnedPictures(source string, streams *StreamPlan, props *probe.VideoProps) ([]int, error) {
+func carriedVideo(source string, streams *StreamPlan, props *probe.VideoProps) (encoded, pinned []int, err error) {
+	carried := 0
 	if streams != nil {
-		return streams.AttachedPictureIndexes(), nil
+		for _, s := range streams.Intended() {
+			if s.Type == probe.TypeVideo {
+				carried++
+			}
+		}
+		pinned = streams.AttachedPictureIndexes()
+	} else {
+		vs, established := props.VideoStreams()
+		if !established {
+			return nil, nil, fmt.Errorf("cannot establish the video streams of %q (ffprobe did not answer): "+
+				"refusing to encode without knowing whether one of them is an attached picture", source)
+		}
+		carried, pinned = len(vs), attachedPictureCopyIndexes(vs)
 	}
-	vs, established := props.VideoStreams()
-	if !established {
-		return nil, fmt.Errorf("cannot establish the video streams of %q (ffprobe did not answer): "+
-			"refusing to encode without knowing whether one of them is an attached picture", source)
+	for i := range carried {
+		if !slices.Contains(pinned, i) {
+			encoded = append(encoded, i)
+		}
 	}
-	return attachedPictureCopyIndexes(vs), nil
+	return encoded, pinned, nil
 }
 
 // UnbuildablePlanError refuses a plan that declares an operation this build cannot perform.
@@ -942,6 +967,9 @@ func (p *EncodePlan) buildable() error {
 		if p.Picture.Deinterlace.Enabled() || p.Picture.Downscale.Enabled() || p.Picture.Crop.Applied() {
 			return &UnbuildablePlanError{What: "a picture operation on a stream copy of the video"}
 		}
+		if p.Video.SampleEntry != "" {
+			return &UnbuildablePlanError{What: fmt.Sprintf("the sample entry %q on a stream copy of the video", p.Video.SampleEntry)}
+		}
 		return nil
 	}
 	if err := p.Picture.cropBuildable(p.Video.PixelFormat); err != nil {
@@ -956,6 +984,9 @@ func (p *EncodePlan) buildable() error {
 	case p.Video.GOP != gopFor(p.Video.Encoder, p.Profile):
 		return &UnbuildablePlanError{What: fmt.Sprintf("the GOP %+v for encoder %q under x265_open_gop %s",
 			p.Video.GOP, p.Video.Encoder.Key, p.Profile.OpenGOPMode())}
+	case p.Video.SampleEntry != p.container.sampleEntry(p.Video.Codec):
+		return &UnbuildablePlanError{What: fmt.Sprintf("the sample entry %q for %s in the %s container",
+			p.Video.SampleEntry, p.Video.Codec, p.container.muxer)}
 	}
 	// The input format is the one the encoder's own list gives for the plan's pixel format,
 	// and nothing else: a plan naming another would hand the encoder a format that does not
@@ -1012,6 +1043,13 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	body = append(body, "-c", "copy", "-c:v", p.Video.Encoder.FFmpegCodec)
 	for _, i := range p.coverArt.pinned {
 		body = append(body, "-c:v:"+strconv.Itoa(i), "copy")
+	}
+	// The sample entry goes on the encoded streams one by one, never as a blanket -tag:v: the
+	// muxer refuses the whole file where a cover picture is told it is HEVC.
+	if p.Video.SampleEntry != "" {
+		for _, i := range p.encodedVideo {
+			body = append(body, "-tag:v:"+strconv.Itoa(i), p.Video.SampleEntry)
+		}
 	}
 	// The two filters go on in this order so the CHAIN reads deinterlace, then scale, then
 	// whatever the encoder family built: each helper prepends to the head, so composing the

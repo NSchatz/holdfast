@@ -124,6 +124,7 @@ holdfast-slices:
       - TestTiming_AListingThatCannotBeComparedIsRefusedAndClassified
       - TestClosedGOP_AnUnrunReadDoesNotHideAFoundMismatch
       - TestClosedGOP_AnOpenGOPOutputUnderAClosedPlanIsRefused
+      - TestFidelityGate_RedsWhenTheSampleEntryIsLost
       - TestPlayability_ACheckThatCannotRunIsTransient
       - TestPlayability_TheListingIsReadOnce
       - TestOutputListing_PlayabilityReadsItOnlyWhereAGateAsks

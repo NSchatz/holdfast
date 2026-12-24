@@ -14,13 +14,20 @@ package engine
 //
 // The answer has to be the one ffmpeg itself gives for a file named `x.<ext>`, or a working
 // file would be written in a container nobody configured - and it is not always the muxer
-// the extension looks like: `m4v` is ipod, `wmv` is asf and `vob` is svcd, because the
-// first muxer to claim an extension wins and those come first. So outputContainers is
-// ffmpeg's own choice for each extension, read off the pinned build and proved against it,
-// byte for byte, for every entry (TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension).
-// An extension it does not list is REFUSED with a reason naming it, rather than encoded on
-// a guess: a wrong guess is a file in a container the operator never asked for, and no
-// gate would object to it.
+// the extension looks like: `wmv` is asf and `vob` is svcd, because the first muxer to claim
+// an extension wins and those come first. So outputContainers is ffmpeg's own choice for each
+// extension, read off the pinned build and proved against it, byte for byte, for every entry
+// but one (TestS0177AC4_TheWorkingFileIsInTheContainerFFmpegChoosesForItsExtension). An
+// extension it does not list is REFUSED with a reason naming it, rather than encoded on a
+// guess: a wrong guess is a file in a container the operator never asked for, and no gate
+// would object to it.
+//
+// The one entry that is not ffmpeg's choice is `m4v`. ffmpeg picks its ipod muxer, which takes
+// H.264, MPEG-4, AAC, ALAC, AC-3 and mov_text and nothing else (codec_ipod_tags, movenc.c:
+// https://github.com/FFmpeg/FFmpeg/blob/5d4d3bdc61/libavformat/movenc.c#L9341-L9350 ), so every
+// HEVC or AV1 encode of an .m4v failed before its first frame, and so did a copy of one with
+// E-AC-3. The mp4 muxer writes the same file format and takes all of those and more
+// (codec_mp4_tags, the table above that one), so an .m4v is written with it.
 //
 // One muxer reads its output's name for more than the choice of muxer. mpegts writes
 // 192-byte BDAV packets (m2ts mode) when, and only when, the name ends in `.m2ts`: its
@@ -48,16 +55,27 @@ func (c outputContainer) args() []string {
 	return append([]string{"-f", c.muxer}, c.options...)
 }
 
-// outputContainers is the pinned ffmpeg's own choice of muxer for a file named `x.<ext>`,
-// keyed by the lower-cased extension: ffmpeg's extension match ignores case, and so does
-// the lookup. The first nine are the shipped default video_exts, in its order; the rest are
-// the other video containers a library carries.
+// sampleEntry is the four-character code an encode's video is written under in this container,
+// and "" where ffmpeg's own choice is the one to use. It is `hvc1` for HEVC in the MP4 family,
+// where ffmpeg would write `hev1`, which Apple's players do not open
+// (docs/design/encode-plan.md#sample-entry).
+func (c outputContainer) sampleEntry(codec string) string {
+	if codec == "hevc" && (c.muxer == "mp4" || c.muxer == "mov") {
+		return "hvc1"
+	}
+	return ""
+}
+
+// outputContainers is the pinned ffmpeg's own choice of muxer for a file named `x.<ext>` - mp4
+// for `m4v`, for the reason above - keyed by the lower-cased extension: ffmpeg's extension match
+// ignores case, and so does the lookup. The first nine are the shipped default video_exts, in
+// its order; the rest are the other video containers a library carries.
 var outputContainers = map[string]outputContainer{
 	"mkv":  {muxer: "matroska"},
 	"mp4":  {muxer: "mp4"},
 	"avi":  {muxer: "avi"},
 	"mov":  {muxer: "mov"},
-	"m4v":  {muxer: "ipod"},
+	"m4v":  {muxer: "mp4"},
 	"ts":   {muxer: "mpegts"},
 	"m2ts": {muxer: "mpegts", options: []string{"-mpegts_m2ts_mode", "1"}},
 	"wmv":  {muxer: "asf"},

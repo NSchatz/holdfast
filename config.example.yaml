@@ -489,9 +489,11 @@ dry_run: false
 #                         # from the source's own.
 #                         # Whichever it is, the encode names the container it
 #                         # writes as the one ffmpeg itself picks for a file with
-#                         # that extension (m4v is ipod, wmv is asf), and an
+#                         # that extension (wmv is asf) - but an m4v is written as
+#                         # mp4, because ffmpeg's own pick takes no HEVC - and an
 #                         # extension holdfast knows no container for fails the
-#                         # job, naming it (docs/scratch.md).
+#                         # job, naming it (docs/scratch.md). HEVC in an mp4, m4v
+#                         # or mov is tagged hvc1, the one Apple's players open.
 
 # bitrate_kbps: 0        # 0 (the DEFAULT) keeps the crf/quality target above,
 #                         # which is this tool's archival posture. A positive value

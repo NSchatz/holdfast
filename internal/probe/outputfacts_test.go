@@ -9,7 +9,8 @@ import (
 )
 
 const (
-	streamFlat = `streams.stream.0.pix_fmt="yuv420p10le"
+	streamFlat = `streams.stream.0.codec_tag_string="hvc1"
+streams.stream.0.pix_fmt="yuv420p10le"
 streams.stream.0.color_range="tv"
 streams.stream.0.color_space="bt2020nc"
 streams.stream.0.color_transfer="unknown"
@@ -30,6 +31,7 @@ func TestOutputFactsFrom(t *testing.T) {
 	got := outputFactsFrom(streamFlat, frameFlat)
 	want := OutputFacts{
 		PixFmt:   "yuv420p10le",
+		CodecTag: "hvc1",
 		Stream:   Colors{Matrix: "bt2020nc", Range: "tv"},
 		Frame:    Colors{Primaries: "bt2020", Transfer: "smpte2084", Matrix: "bt2020nc", Range: "tv"},
 		SideData: frameFlat + "\n" + streamFlat,

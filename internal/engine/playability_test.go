@@ -21,15 +21,19 @@ import (
 // gate, and the row. Each red case is an output every gate before this change passed.
 
 // gopEncoder is an encoder faithful in every field the gates before these two check - libx265
-// at the test configuration's pixel format, every carried stream copied - whose GOP structure
-// is what x265params say. After it writes the output, patch (where set) may rewrite it.
+// at the test configuration's pixel format, every carried stream copied, HEVC in an MP4 written
+// under hvc1 - whose GOP structure is what x265params say. After it writes the output, patch
+// (where set) may rewrite it.
 func gopEncoder(ffmpeg, x265params, muxer string, patch func(t *testing.T, out string)) func(t *testing.T) Encoder {
 	return func(t *testing.T) Encoder {
 		return EncoderFunc(func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
-			err := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", in,
+			args := []string{"-hide_banner", "-nostdin", "-v", "error", "-y", "-i", in,
 				"-map", "0", "-c", "copy", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30",
-				"-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error:"+x265params,
-				"-f", muxer, "--", out).Run()
+				"-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error:" + x265params}
+			if muxer == "mp4" {
+				args = append(args, "-tag:v", "hvc1")
+			}
+			err := exec.CommandContext(ctx, ffmpeg, append(args, "-f", muxer, "--", out)...).Run()
 			if err == nil && patch != nil {
 				patch(t, out)
 			}

@@ -41,11 +41,13 @@ always has; the cost is that a scanner may list that one working file while it e
 
 A name ending in `.holdfast-part` gives ffmpeg nothing to choose a container from, so the
 encode NAMES its container: the one ffmpeg itself chooses for a file called `x.<ext>`. That is
-not always the container the extension looks like - `m4v` is ffmpeg's `ipod` muxer, `wmv` and
-`asf` are `asf`, `vob` is `svcd`, and `m2ts` is `mpegts` in its 192-byte BDAV packet mode - and
-where ffmpeg refuses the job's own arguments for `x.<ext>` (an HEVC stream in `m4v` or `wmv`,
+not always the container the extension looks like - `wmv` and `asf` are `asf`, `vob` is `svcd`,
+and `m2ts` is `mpegts` in its 192-byte BDAV packet mode. One extension is not ffmpeg's choice:
+an `m4v` is written by the `mp4` muxer, because the one ffmpeg picks for it, `ipod`, takes no
+HEVC, AV1 or E-AC-3. Both write the same file format, and `mp4` takes every stream `ipod` does.
+Where ffmpeg refuses the job's own arguments for the container (an HEVC stream in `wmv`,
 for one) the job fails, with the source untouched, rather than succeeding in some other
-container. holdfast knows ffmpeg's choice for `mkv`, `mp4`, `avi`, `mov`, `m4v`, `ts`, `m2ts`,
+container. holdfast names a container for `mkv`, `mp4`, `avi`, `mov`, `m4v`, `ts`, `m2ts`,
 `wmv`, `flv`, `webm`, `mpg`, `mpeg`, `vob`, `mts`, `m2t`, `3gp`, `3g2`, `asf` and `ogv`,
 whatever their case. A job whose output extension is none of those fails with a reason naming it,
 before ffmpeg runs or anything is written beside the source; set `container_ext` to one of them

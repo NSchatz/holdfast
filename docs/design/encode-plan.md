@@ -46,7 +46,7 @@ one value it derives, and refuses a plan carrying any other (below).
 
 | Part | What this build declares | Read by |
 |---|---|---|
-| `Video` | the registry encoder and the device it opens (the render node for `vaapi`, none for every other encoder); the decode path (software, `DecodeSoftware`); the pixel format (forced, or derived from the source's); the quality value (`crf`, or `bitrate_kbps`, and the preset); the GOP libx265 is told (`x265_open_gop`, [below](#gop)), and nothing for any other encoder; the codec the output must be in, or a copy of the source's video on a remux-only root | the command line; the codec gate; the fidelity gate's closed-GOP check, where the GOP is declared closed ([below](#closed-gop)); on a copy, the video-identity check and the skipped playability gate |
+| `Video` | the registry encoder and the device it opens (the render node for `vaapi`, none for every other encoder); the decode path (software, `DecodeSoftware`); the pixel format (forced, or derived from the source's); the quality value (`crf`, or `bitrate_kbps`, and the preset); the GOP libx265 is told (`x265_open_gop`, [below](#gop)), and nothing for any other encoder; the sample entry HEVC is written under in an MP4, M4V or MOV ([below](#sample-entry)), and nothing anywhere else; the codec the output must be in, or a copy of the source's video on a remux-only root | the command line; the codec gate; the fidelity gate's sample-entry check, and its closed-GOP check where the GOP is declared closed ([below](#closed-gop)); on a copy, the video-identity check and the skipped playability gate |
 | `Audio`, `Subtitles` | every carried stream is copied (`CopyStreams`) | the command line |
 | `AudioTracks` | what the encode does to each audio track: copied (and why), re-encoded in place, kept beside its added re-encode, a stereo downmix added, the codec, layout, sample rate and bitrate of each, and the first loudness pass's figures where one is normalised ([docs/design/audio.md](audio.md)); the zero plan copies every track | the command line; the stream-parity gate's additions; the audio and loudness gates; the row's `audio_tracks` |
 | `Streams` | the intended stream map: which source streams the output carries (the same value the row's dropped streams are recorded from) | the command line; the stream-parity gate |
@@ -293,6 +293,50 @@ deeper of the two streams' depths, which for an 8-bit source and an 8-bit output
 (`TestKeepBitDepth_An8BitSourceIsReplacedAt8Bits` encodes one with the pinned ffmpeg and checks
 both).
 
+## The sample entry of an MP4
+
+<a id="sample-entry"></a>
+
+**HEVC that holdfast encodes into an MP4, M4V or MOV is written under `hvc1`, and the output is
+held to it.** Those files name their video by a four-character code, and HEVC has two. `hev1`,
+which ffmpeg writes when it is told nothing, says the parameter sets may be repeated among the
+pictures; `hvc1` says they are in the sample entry and nowhere else. Apple's players take `hvc1`:
+its HLS authoring specification asks for it by name (rule 1.10,
+https://developer.apple.com/streaming/hls-authoring-specification-for-apple-devices.html ), its
+description of HDR video requires it
+(https://developer.apple.com/av-foundation/High-Dynamic-Range-Metadata-for-Apple-Devices.pdf ), and
+Jellyfin's web client lets Safari play no other HEVC tag but Dolby Vision's `dvh1`
+(https://github.com/jellyfin/jellyfin-web/blob/v10.11.0/src/scripts/browserDeviceProfile.js#L1384-L1392 ).
+So a film that played there as H.264 would stop playing when an `hev1` file replaced it, with
+nothing else about it wrong and nothing in the log.
+
+`Video.SampleEntry` declares it where the encoder writes HEVC and the container is one the `mp4`
+or `mov` muxer writes, and is empty on every other plan. The command line carries it as
+`-tag:v:N hvc1` on each stream the encoder writes, never as a blanket `-tag:v`: a cover picture is
+a video stream too, and the muxer refuses the whole file where one is told it is HEVC. A node is
+leased the same options.
+
+**The file keeps the promise the code makes.** Under `hvc1` the muxer flags the sample entry's
+parameter sets as complete and takes any the encoder repeated out of the samples
+(https://github.com/FFmpeg/FFmpeg/blob/5d4d3bdc61/libavformat/movenc.c#L7127-L7146 ). It does so for
+an encoder whose headers are a byte stream with start codes, as every HEVC encoder in the registry
+writes them (libx265 measured; the hardware ones read in ffmpeg's source, not run). It matters for
+the encoders that repeat them whatever they are asked: libx265 under Dolby Vision, VAAPI at every
+IDR. Dolby Vision changes nothing else here: profile 8.1 stays under `hvc1`, with its
+configuration record beside the parameter sets, as Apple documents for profile 8.4
+(https://developer.apple.com/documentation/technotes/tn3145-hdr-video-metadata ).
+
+**A copied video keeps the code it came with.** A remux-only job writes the source's own samples,
+and the muxer takes nothing out of a copied stream, so `hvc1` on a film that came as `hev1` would
+be a promise the file may not keep. ffmpeg carries an MP4's or MOV's own code through the copy, and
+writes `hev1`, which is true of any stream, for HEVC from a container that has none (Matroska).
+
+The output fidelity gate reads the code back in a probe it already runs, as the field
+`sample-entry`; another code is a deterministic mismatch. The proofs are in
+`internal/engine/mp4_family_test.go`: whole jobs on an MP4, a MOV and an M4V whose replacements are
+read box by box and sample by sample, the pinned muxer with an encoder that repeats its parameter
+sets, a copy under each code, and an output right in all but its code, refused with the source kept.
+
 ## The output fidelity gate
 
 <a id="fidelity"></a>
@@ -300,7 +344,8 @@ both).
 **An output replaces its source only when it carries what its plan declares: the bit depth and
 chroma subsampling of the pixel format it was encoded to, every colour tag the plan writes,
 and every HDR10 static-metadata block the source carries, with the same values** - and, where the
-plan declares closed GOPs, closed GOPs ([above](#closed-gop)). The
+plan declares them, the sample entry of an MP4 ([above](#sample-entry)) and closed GOPs
+([above](#closed-gop)). The
 declaration is part of the plan (`MetadataPlan.Fidelity`, derived once by `hdr.FidelityOf`
 from the plan's pixel format, its colour description and the source's side data), and the gate
 (`Engine.outputFidelity`, gate 5b of `verifyAgainst`, `GateFidelity`) holds the output to it
@@ -325,7 +370,7 @@ carrying HDR10 metadata but under-signalling its tags is given. A tag the plan w
 for - the source signals none - has nothing to lose and is not compared.
 
 How the output is read. Two probes (`probe.OutputFacts`): the stream level - the pixel
-format, the colour tags and the side data - and the first decoded frame - its colour tags and
+format, the codec tag, the colour tags and the side data - and the first decoded frame - its colour tags and
 side data. The side data is read in the flat form, and the frame-then-stream order, the guards
 read a source's in, by the same HDR10 readers. The stream-level tags of a Matroska file are the
 container's colour elements, and the decoded frame's are the bitstream's. The two can disagree, and a player may trust either one, so a declared tag is
