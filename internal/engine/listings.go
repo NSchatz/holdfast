@@ -94,6 +94,11 @@ func (e *Engine) passListings() *listings {
 	return newListings(nil)
 }
 
+// DropWalkListings drops the listings the startup walk left for the first scan. The daemon calls
+// it when a hold refuses a scan: the one that starts when the hold ends may be hours late, and
+// it lists for itself, so it sees what arrived meanwhile.
+func (e *Engine) DropWalkListings() { e.carried.Store(nil) }
+
 // listIn lists dir unless this pass has already read it, and keeps whatever came
 // back. It is what makes "one listing per directory per pass" true across the
 // sweep and the enumeration whether or not a startup walk fed them.

@@ -1076,7 +1076,9 @@ dry_run: false
 #                              #   A literal token here, or in that variable, REFUSES TO
 #                              #   START (see THE ELEVEN SECRET KEYS below).
 # scan_interval_sec: 0         # 0 = scan once on startup + on demand (via the API).
-#                              #   >0 = also re-scan every N seconds.
+#                              #   >0 = also re-scan every N seconds. With either, a scan
+#                              #   that run_window, max_load, a stream or a pause refused
+#                              #   or cut short starts by itself when that has ended.
 #                              #   A library_roots entry carrying `watch: true` is served
 #                              #   by BOTH: the watch makes a new file's discovery
 #                              #   immediate, and this scan remains the source of truth
@@ -1099,10 +1101,14 @@ dry_run: false
 #                              #   Outside it, serve starts no NEW file by any route
 #                              #   (scan, POST /api/scan, webhook or watch: those wait in
 #                              #   their queue); an in-flight encode always finishes. It
-#                              #   only DELAYS.
+#                              #   only DELAYS: a scan it refused or cut short starts by
+#                              #   itself once the window opens, also with
+#                              #   scan_interval_sec: 0.
 # max_load: 0                  # per-core 1-min load-average cap; while the host is
 #                              #   above it, start no new file by any route, as for
-#                              #   run_window. 0 disables. The load is the HOST's,
+#                              #   run_window. A load that keeps crossing it starts a
+#                              #   put-off scan at most every 10 minutes. 0 disables.
+#                              #   The load is the HOST's,
 #                              #   holdfast's own encodes included, divided by the CPUs
 #                              #   holdfast may run on, not by its cpus: quota - see
 #                              #   docs/docker.md.

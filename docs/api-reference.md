@@ -11,7 +11,7 @@ per-field reference the other documents point at rather than restate.
 |---|---|---|
 | `GET /` | - | a plain-text page naming the endpoints and carrying the AGPL section 13 source offer. Never gated: it holds no library datum. A request whose `Accept` header names `text/html` is answered, on a build that embeds the web UI, with the web UI's page instead, carrying the same offer ([design](design/web-ui.md#root)). The web UI shows the summary, queue, history, health and node reads and drives pause, resume, the two scans and the exclusions through the endpoints in this table, with the token it is given sent as `Authorization: Bearer`; it calls nothing else, so this API remains the full interface ([views](design/web-ui.md#views), [controls](design/web-ui.md#controls)) |
 | `GET /assets/*` | - | the static files the web UI's page names (its script and stylesheet), by exact name, compressed where the client accepts gzip; `404` for anything else and on a build that embeds no UI. Never gated: they hold no library datum |
-| `GET /api/summary` | read | counts per status + bytes reclaimed (**lifetime** and this-run) + paused/scanning + the **whole-ledger aggregates** + `bytes_held_by_undo_window` (the figure the SSE snapshot and the `/metrics` gauge report) + the **per-root sizing figures** under `roots` and `roots_unattributed` (see *Sizing a run* below) + `undo_retention`, what is held past the undo window (null unless `undo_retain_until_played` is set). With `dry_run: false` the per-status counts report `would-transcode` rows inside `pending` |
+| `GET /api/summary` | read | counts per status + bytes reclaimed (**lifetime** and this-run) + paused/scanning + `scan_put_off_by`, what refused a library scan or cut one short, in words such as `paused` or `outside run window 01:00-05:00` (null when no scan is put off; one that is [starts by itself](docker.md#the-scan-that-was-put-off)) + the **whole-ledger aggregates** + `bytes_held_by_undo_window` (the figure the SSE snapshot and the `/metrics` gauge report) + the **per-root sizing figures** under `roots` and `roots_unattributed` (see *Sizing a run* below) + `undo_retention`, what is held past the undo window (null unless `undo_retain_until_played` is set). With `dry_run: false` the per-status counts report `would-transcode` rows inside `pending` |
 | `GET /api/queue` | read | pending + active jobs, capped, with `queue_total` - see *The total behind a cap* |
 | `GET /api/history?limit=N&status=S&cursor=C` | read | terminal jobs (done/skipped/failed, plus `would-transcode`, `indeterminate` and `applied-despite-error`) with their recorded outcome, newest first, one capped page at a time, optionally filtered by status, with `history_total` and `next_cursor` - see *`GET /api/history` - filtering and paging* |
 | `GET /api/events` | read | SSE: a fresh snapshot on every state change |
@@ -20,10 +20,10 @@ per-field reference the other documents point at rather than restate.
 | `GET /api/nodes` | read | the worker nodes this server knows of and the leases it has granted them, newest first, capped, with `leases_total` - see *`GET /api/nodes`* below. A read only: it serves no lease id and acts on no lease. The node token does not open it |
 | `GET /api/schema` | - | a machine-readable document of this surface, GENERATED from the router and the response types this build actually serves. Never gated: it carries endpoint paths, methods, status codes, media types, field names and field types, and no value of any kind - see below |
 | `GET /metrics` | - | Prometheus metrics (when `metrics_enable`, default on). Never gated: it names no file |
-| `POST /api/rescan` | control | start a library scan (409 if paused / scanning / outside the run window / shutting down) |
+| `POST /api/rescan` | control | start a library scan (409 if paused / scanning / outside the run window / shutting down). One that a pause, the run window, the load cap or a stream refuses [starts by itself](docker.md#the-scan-that-was-put-off) later |
 | `POST /api/scan` | control | look at exactly the paths in the body now, rather than the whole library - see *`POST /api/scan`* below |
 | `POST /api/pause` | control | stop feeding **new** files (in-flight encodes finish safely) |
-| `POST /api/resume` | control | clear the pause flag |
+| `POST /api/resume` | control | clear the pause flag, and start the library scan that was [put off](docker.md#the-scan-that-was-put-off), if there is one |
 | `GET /api/search?path=TERM` | control | terminal rows whose path contains TERM, over the **whole ledger** rather than the capped view, with the match count. In the control group because it serves per-file rows the capped reads never have |
 | `GET /api/exclusions` | control | the paths this daemon is **withholding** from the pipeline - runtime state it holds, never a configuration key |
 | `POST /api/exclusions` | control | withhold one path. It only ever takes a file OUT; nothing here writes `config.yaml` |
@@ -1376,7 +1376,8 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   with `holdfast restore <path>` while the original is still retained. It restores nothing itself and does
   not move the undo window ([docs/design/playback-evidence.md](design/playback-evidence.md#playback-evidence)).
 - **Notifications** (`notify_url`, [shoutrrr](https://shoutrrr.nickfedor.com/)): one service URL fans out to
-  ntfy/Discord/Gotify/… - a message per failed file and a per-scan summary. Sends run off the engine's path,
+  ntfy/Discord/Gotify/… - a message per failed file and a per-scan summary, which says `on hold` and why instead of
+  `complete` when a pause or a host-fair hold cut the scan short. Sends run off the engine's path,
   and a send failure is logged, never crashing the daemon or altering files. An unconfigured key disables it.
   The key carries a **reference** (`notify_url: file:/run/secrets/holdfast-notify-url`), not a URL: the whole
   URL is a credential, and a failure names the key and its reference rather than any part of the destination.
@@ -1385,7 +1386,8 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   Tautulli-aware pause (`tautulli_url` plus a `tautulli_api_key` **reference**; `tautulli_pause: false` turns it
   off and keeps Tautulli for playback evidence alone) that holds off while someone
   is streaming.
-  Scheduling only ever **delays** new work - it never interrupts an in-flight encode or bypasses a gate, and
+  Scheduling only ever **delays** new work - a scan it refused or cut short
+  [starts by itself](docker.md#the-scan-that-was-put-off) - it never interrupts an in-flight encode or bypasses a gate, and
   a Tautulli outage **fails open** (never halts transcoding). **Known limitation:** Plex-aware pause needs an
   operator-supplied Tautulli endpoint; otherwise the run-window + load cap are the fairness mechanism.
 - **Media-server clients** (`radarr_url`, `sonarr_url`, `plex_url`, `jellyfin_url`, each with a credential

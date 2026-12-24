@@ -204,7 +204,17 @@ func (n *Notifier) ScanStarted() {
 
 // ScanFinished emits a per-scan summary (unless nothing happened) and resets the
 // tally. Call when a scan completes.
-func (n *Notifier) ScanFinished() {
+func (n *Notifier) ScanFinished() { n.summarise("transcode scan complete", "") }
+
+// ScanHeld is ScanFinished for a scan that a hold cut short: the same figures, in a message
+// that names the hold and does not call the library done.
+func (n *Notifier) ScanHeld(hold string) {
+	n.summarise("transcode scan on hold ("+hold+")", ". The rest waits and starts by itself when the hold ends.")
+}
+
+// summarise emits the figures since the scan started between what and next (unless nothing
+// happened) and resets the tally.
+func (n *Notifier) summarise(what, next string) {
 	n.mu.Lock()
 	t := n.tally
 	n.tally = tally{}
@@ -214,8 +224,8 @@ func (n *Notifier) ScanFinished() {
 		return // nothing to report
 	}
 	msg := fmt.Sprintf(
-		"transcode scan complete: %d transcoded (%s reclaimed), %d skipped, %d failed",
-		t.done, humanBytes(t.reclaimed), t.skipped, t.failed)
+		"%s: %d transcoded (%s reclaimed), %d skipped, %d failed",
+		what, t.done, humanBytes(t.reclaimed), t.skipped, t.failed)
 	// Appended rather than folded in, and only when non-zero, so the sentence an
 	// operator has read for four phases keeps meaning exactly what it meant.
 	if t.indeterminate > 0 {
@@ -224,5 +234,5 @@ func (n *Notifier) ScanFinished() {
 	if t.appliedDespiteError > 0 {
 		msg += fmt.Sprintf(", %d applied despite a reported error", t.appliedDespiteError)
 	}
-	n.enqueue(msg)
+	n.enqueue(msg + next)
 }

@@ -1492,6 +1492,7 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	if notifier.Enabled() {
 		observers = append(observers, notifier.Observe)
 		ctrl.SetScanHooks(notifier.ScanStarted, notifier.ScanFinished)
+		ctrl.SetScanHeldHook(notifier.ScanHeld)
 	}
 	eng.Observer = fanout(observers) // live job-state → SSE + metrics + notifications
 	// The media-server clients, beside those and only where one is configured: the post-swap
@@ -1501,18 +1502,22 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 
 	// Host-fair scheduler: run-window + CPU-load cap + optional Tautulli pause. It
 	// only ever DELAYS work. The engine consults it (throttled) between files; Rescan
-	// consults it before starting a scan.
+	// consults it before starting a scan. A scan that it, or the operator's pause, refuses or
+	// cuts short is put off, and the scan loop starts it when the hold ends.
 	window, _ := schedule.ParseWindow(cfg.RunWindow) // already validated
 	tautulli, streamPause := tautulliClients(cfg, secrets)
 	sched := schedule.New(window, cfg.MaxLoad, streamPause, log)
 	ctrl.SetGate(func() (bool, string) { return sched.MayRun(ctx) })
-	eng.Paused = func() bool {
+	ctrl.SetScanRefusedHook(eng.DropWalkListings)
+	held := func() (bool, string) {
 		if ctrl.Paused() {
-			return true
+			return true, "paused"
 		}
-		ok, _ := sched.MayRunThrottled(ctx)
-		return !ok
+		ok, hold := sched.MayRunThrottled(ctx)
+		return !ok, hold
 	}
+	eng.Paused = func() bool { stop, _ := held(); return stop }
+	eng.CutShort = func() { _, hold := held(); ctrl.CutShort(hold) }
 
 	// The targeted-scan queue (S0093), beside the controller rather than instead of it.
 	// An accepted path enters the SAME pipeline entry point a scan's worker uses, so

@@ -119,6 +119,45 @@ func TestNotify_ScanSummary(t *testing.T) {
 	}
 }
 
+// A hold that cut a scan short leaves the library unfinished, so its summary carries the same
+// figures and never says that the scan is complete.
+func TestNotify_AScanThatAHoldCutShortIsNotCalledComplete(t *testing.T) {
+	n, sink := newWithSink(t, "generic://example")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go n.Run(ctx)
+
+	const hold = "outside run window 01:00-05:00"
+	n.ScanStarted()
+	n.Observe(doneEvent(3 * 1024 * 1024))
+	n.Observe(event.Event{Status: store.Skipped})
+	n.ScanHeld(hold)
+	msg, ok := recv(t, sink, 2*time.Second)
+	if !ok {
+		t.Fatal("no summary of the scan that was cut short")
+	}
+	for _, want := range []string{hold, "1 transcoded (3.0 MiB reclaimed)", "1 skipped", "0 failed", "starts by itself"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the summary %q does not say %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "complete") {
+		t.Errorf("the summary calls an unfinished scan complete: %q", msg)
+	}
+
+	// The figures are of one scan: the next starts from zero, and a scan in which nothing
+	// happened sends nothing, held or not.
+	n.ScanStarted()
+	n.ScanHeld(hold)
+	n.ScanStarted()
+	n.Observe(event.Event{Status: store.Skipped})
+	n.ScanFinished()
+	msg, ok = recv(t, sink, 2*time.Second)
+	if want := "transcode scan complete: 0 transcoded (0 B reclaimed), 1 skipped, 0 failed"; !ok || msg != want {
+		t.Errorf("the next summary is %q, want %q", msg, want)
+	}
+}
+
 // TestNotify_TheTwoSwapOutcomesAreReportedAsThemselves is this surface's half of the
 // rule that a job parked indeterminate, or one applied despite an error, is reported AS
 // THE STATE IT IS IN. The pre-existing failure message ends "(source left untouched)",

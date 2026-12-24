@@ -33,7 +33,7 @@ type Scheduler struct {
 	now  func() time.Time
 	load func() (perCore float64, ok bool)
 
-	// throttle cache for MayRunThrottled (the between-files hot path)
+	// the last answer, for MayRunThrottled (the between-files hot path)
 	cacheMu     sync.Mutex
 	cacheAt     time.Time
 	cacheOK     bool
@@ -59,8 +59,25 @@ func New(window Window, maxLoad float64, tautulli *Tautulli, log *slog.Logger) *
 
 // MayRun reports whether new work may start now, and - when it may not - a short
 // human reason (for logs and the API refusal). A Scheduler with no signals
-// configured always returns (true, "").
+// configured always returns (true, ""). Its answer is the one MayRunThrottled then repeats, so
+// a scan this lets start is not stopped at its first file by an older answer.
 func (s *Scheduler) MayRun(ctx context.Context) (bool, string) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	return s.ask(ctx)
+}
+
+// ask reads the signals and remembers the answer. s.cacheMu is held.
+func (s *Scheduler) ask(ctx context.Context) (bool, string) {
+	ok, reason := s.read(ctx)
+	s.cacheAt = s.now()
+	s.cacheOK = ok
+	s.cacheReason = reason
+	return ok, reason
+}
+
+// read asks each configured signal, in cheapest-first order.
+func (s *Scheduler) read(ctx context.Context) (bool, string) {
 	if !s.window.Contains(s.now()) {
 		return false, "outside run window " + s.window.String()
 	}
@@ -91,11 +108,7 @@ func (s *Scheduler) MayRunThrottled(ctx context.Context) (bool, string) {
 	if !s.cacheAt.IsZero() && s.now().Sub(s.cacheAt) < throttleTTL {
 		return s.cacheOK, s.cacheReason
 	}
-	ok, reason := s.MayRun(ctx)
-	s.cacheAt = s.now()
-	s.cacheOK = ok
-	s.cacheReason = reason
-	return ok, reason
+	return s.ask(ctx)
 }
 
 // loadPerCore reads /proc/loadavg (Linux) and returns the 1-minute load average

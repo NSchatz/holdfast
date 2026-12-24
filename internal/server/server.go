@@ -423,7 +423,10 @@ type controlState struct {
 	BytesReclaimedLifetime int64          `json:"bytes_reclaimed_lifetime"`
 	Paused                 bool           `json:"paused"`
 	Scanning               bool           `json:"scanning"`
-	Aggregates             aggregatesDTO  `json:"aggregates"`
+	// ScanPutOffBy is the hold that refused a library scan or cut one short, in words, and null
+	// while none is put off. That scan starts by itself when the hold ends.
+	ScanPutOffBy *string       `json:"scan_put_off_by"`
+	Aggregates   aggregatesDTO `json:"aggregates"`
 
 	// The sizing figures (S0169, summary_roots.go). BytesHeldByUndoWindow is the figure
 	// the SSE snapshot and the holdfast_bytes_held_by_undo_window gauge report; Roots
@@ -461,6 +464,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		BytesReclaimedLifetime: s.hub.ReclaimedLifetime(),
 		Paused:                 s.ctrl.Paused(),
 		Scanning:               s.ctrl.Scanning(),
+		ScanPutOffBy:           s.scanPutOffBy(),
 		Aggregates:             aggregatesOf(s.hub.ledgerFigures(true)),
 		BytesHeldByUndoWindow:  held,
 		Roots:                  roots,
@@ -468,6 +472,14 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		RootsAgeSeconds:        rootsAge,
 		UndoRetention:          s.undoRetention(r.Context(), time.Now()),
 	})
+}
+
+// scanPutOffBy is Controller.PutOffBy as the summary publishes it: null for none.
+func (s *Server) scanPutOffBy() *string {
+	if hold := s.ctrl.PutOffBy(); hold != "" {
+		return &hold
+	}
+	return nil
 }
 
 // The named wire shapes for the handlers that used to encode an anonymous map literal
@@ -770,28 +782,33 @@ func (s *Server) fail(w http.ResponseWriter, what string, err error) {
 	http.Error(w, "internal error reading "+what, http.StatusInternalServerError)
 }
 
-// StartScanLoop kicks an initial scan (unless paused) and, when intervalSec > 0,
-// re-scans on that interval until ctx is cancelled. It is the serve command's
-// driver; overlap and pause are handled by the Controller (a tick that lands while
-// a scan runs or while paused is simply refused). Runs in the caller's goroutine -
-// serve launches it in the background.
+// StartScanLoop kicks an initial scan and then, until ctx is cancelled, starts whatever scan a
+// hold put off (Controller.StartPutOff) and, when intervalSec > 0, re-scans on that interval.
+// With intervalSec 0 and nothing put off it starts no other. It is the serve command's driver;
+// overlap and the holds are handled by the Controller (a tick that lands while a scan runs is
+// simply refused). Runs in the caller's goroutine - serve launches it in the background.
 func (s *Server) StartScanLoop(ctx context.Context, intervalSec int) {
 	if started, reason := s.ctrl.Rescan(); !started {
 		s.log.Info("initial scan not started", "reason", reason)
 	}
-	if intervalSec <= 0 {
-		return
+	var tick <-chan time.Time // stays nil, which never delivers, with no interval
+	if intervalSec > 0 {
+		ticker := time.NewTicker(time.Duration(intervalSec) * time.Second)
+		defer ticker.Stop()
+		tick = ticker.C
 	}
-	ticker := time.NewTicker(time.Duration(intervalSec) * time.Second)
-	defer ticker.Stop()
+	ask := time.NewTicker(holdAsk)
+	defer ask.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-tick:
 			if started, reason := s.ctrl.Rescan(); !started {
 				s.log.Debug("periodic scan skipped", "reason", reason)
 			}
+		case <-ask.C:
+			s.ctrl.StartPutOff()
 		}
 	}
 }

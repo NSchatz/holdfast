@@ -244,12 +244,24 @@ whichever process is making the load.
 **`max_load`, `run_window` and pause gate only the start of NEW files.** While any of the three
 says stop, no new file starts, by any route; every encode already in flight runs to its end,
 gates and swap included. Nothing is interrupted and nothing is lost. The scan stops handing out
-files, and the ones it did not hand out wait for the next scan. A file accepted from
+files and ends once its encodes have, and one that comes due meanwhile does not start. Either way
+[a new scan starts by itself](#the-scan-that-was-put-off). A file accepted from
 `POST /api/scan`, an arr webhook or a root's `watch` waits in its queue, unclaimed and unrecorded,
 and starts once all three allow it and a `workers` slot is free; a shutdown while it waits leaves
 it untouched for the next scan to find. While holdfast is paused, `POST /api/scan` and the
 webhooks still refuse to enqueue anything, as before. Because `max_load` reads the host's load,
 holdfast's own encodes count toward it.
+
+<a id="the-scan-that-was-put-off"></a>
+**A scan that was put off starts by itself.** When `max_load`, `run_window`, pause or a stream that
+Tautulli reports refuses a scan or cuts one short, `serve` starts a new one once none of them says
+stop, whatever `scan_interval_sec` is, `0` included. It asks once a minute, and at once when you
+resume. However many scans were put off it starts one, because each looks at the whole library, and
+after one that reached every file it starts no other. Until then the log and `scan_put_off_by` in
+`GET /api/summary` name what the scan waits for. Except after a resume, it starts no sooner than 10
+minutes after the last scan started: every scan walks the library from its beginning, so with a load
+that keeps crossing `max_load` one would otherwise start each minute. Walking 100,000 decided files
+[takes about ten seconds](scan-cost.md), which every 10 minutes is under 2% of the time.
 
 **Memory scales with workers.** Each worker is a concurrent encode plus, after it, a VMAF
 measurement, so `N` workers need about `N` of each in memory at once. The encode memory watchdog

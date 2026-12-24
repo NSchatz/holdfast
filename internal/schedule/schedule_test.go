@@ -114,6 +114,39 @@ func TestMayRun_LoadCap(t *testing.T) {
 	}
 }
 
+// A waiting submission asks MayRunThrottled every few seconds, so when a hold ends an answer from
+// before it may be remembered for up to throttleTTL more. A scan is let start by MayRun, and its
+// first file asks MayRunThrottled: with the older answer it would be stopped as it began.
+func TestMayRun_ItsAnswerReplacesTheRememberedOne(t *testing.T) {
+	w, _ := ParseWindow("01:00-05:00")
+	s := New(w, 0, nil, discard())
+	clock := at(0, 59).Add(55 * time.Second)
+	s.now = func() time.Time { return clock }
+	if ok, _ := s.MayRunThrottled(context.Background()); ok {
+		t.Fatal("before the window opened work was allowed")
+	}
+	clock = clock.Add(5 * time.Second) // 01:00:00, inside throttleTTL
+	if ok, why := s.MayRunThrottled(context.Background()); ok || why != "outside run window 01:00-05:00" {
+		t.Fatalf("5 seconds later MayRunThrottled = %v %q, want the remembered refusal", ok, why)
+	}
+	if ok, why := s.MayRun(context.Background()); !ok {
+		t.Fatalf("as the window opened MayRun refused: %q", why)
+	}
+	if ok, why := s.MayRunThrottled(context.Background()); !ok {
+		t.Errorf("right after MayRun allowed work MayRunThrottled refused it: %q", why)
+	}
+	// And it is remembered as an answer of now: for throttleTTL from here, not from the first.
+	s.window = Window{StartMin: 120, EndMin: 180, Set: true}
+	clock = clock.Add(throttleTTL - time.Second)
+	if ok, _ := s.MayRunThrottled(context.Background()); !ok {
+		t.Error("the answer was forgotten before throttleTTL had passed")
+	}
+	clock = clock.Add(time.Second)
+	if ok, _ := s.MayRunThrottled(context.Background()); ok {
+		t.Error("the answer was still repeated after throttleTTL")
+	}
+}
+
 func TestMayRun_TautulliStreamingBlocksButOutageFailsOpen(t *testing.T) {
 	// Streaming → refuse.
 	taut := &Tautulli{baseURL: "x", apiKey: secret.NewValue("y")}

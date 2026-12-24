@@ -310,7 +310,8 @@ them, and **released directory by directory** as it does.
 The scan that reads them sees the library **as the walk saw it**. A file that
 appeared in between is enumerated by the next scan, not that one: every later
 scan in a `serve` process lists for itself, so the wait is until the next scan
-rather than until the next restart.
+rather than until the next restart. So does a first scan that a pause, the run
+window, the load cap or a stream refused, since it may start hours after the walk.
 
 Four consequences worth knowing:
 

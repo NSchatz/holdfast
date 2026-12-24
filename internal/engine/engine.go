@@ -315,6 +315,12 @@ type Engine struct {
 	// a waiting submitted or watched file starts once it turns false.
 	Paused func() bool
 
+	// CutShort, when non-nil, is called in a pass that Paused made leave files for a later
+	// scan: once, at the first of them, while encodes may still be in flight. It is how the
+	// daemon knows that it owes that scan. A pass that its context or its bound ended says
+	// nothing here.
+	CutShort func()
+
 	// PlayHold, when non-nil, answers whether a media server is playing path right now, and
 	// why the file is held when it is (docs/design/media-clients.md#play-hold). A file being
 	// played is not started and, where its encode has already passed every gate, is not
@@ -1205,6 +1211,13 @@ func (e *Engine) scanOnce(ctx context.Context, pass *listings, bud *budget) (map
 	// not-yet-done parent ctx.
 	var mu sync.Mutex
 	var firstCancelErr error
+	// cutShort says, once, that a hold made this pass leave a file for a later scan.
+	var cut sync.Once
+	cutShort := func() {
+		if e.CutShort != nil {
+			cut.Do(e.CutShort)
+		}
+	}
 
 	// process carries one file through the pipeline for one worker of this pass, and reports
 	// whether that worker should stop. pctx is the pass's own context for a local worker, and
@@ -1234,6 +1247,7 @@ func (e *Engine) scanOnce(ctx context.Context, pass *listings, bud *budget) (map
 			// landed meanwhile holds it back: nothing was claimed, and the next scan offers
 			// it again, which is what a file the feed did not hand out gets.
 			if e.Paused != nil && e.Paused() {
+				cutShort()
 				return false
 			}
 		}
@@ -1288,6 +1302,7 @@ func (e *Engine) scanOnce(ctx context.Context, pass *listings, bud *budget) (map
 				said = true
 				e.Log.Info("paused - stopping the feed of new files; in-flight encodes finish safely")
 			}
+			cutShort()
 			return true
 		}
 		return false
