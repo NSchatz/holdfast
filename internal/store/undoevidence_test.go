@@ -27,7 +27,7 @@ func TestUndoEvidence_ReadsBesideAWriterAndOnlyTheStemsAskedAbout(t *testing.T) 
 		}
 	}
 	size := int64(10)
-	if err := w.Finish(ctx, "/l/film.mkv", "10:20", Done, &Outcome{SourceBytes: &size}, 3); err != nil {
+	if err := w.Finish(ctx, "/l/film.mkv", "10:20", Done, &Outcome{SourceBytes: &size, Reason: "why"}, 3); err != nil {
 		t.Fatal(err)
 	}
 	for _, src := range []string{"/l/a.mkv", "/l/b.mkv"} {
@@ -54,8 +54,8 @@ func TestUndoEvidence_ReadsBesideAWriterAndOnlyTheStemsAskedAbout(t *testing.T) 
 	got := map[string]Status{}
 	for _, j := range ev.Jobs {
 		got[j.Path] = j.Status
-		if j.Path == "/l/film.mkv" && (j.SourceBytes == nil || *j.SourceBytes != size || j.Fingerprint != "10:20") {
-			t.Errorf("got %+v, want its size and fingerprint", j)
+		if j.Path == "/l/film.mkv" && (j.SourceBytes == nil || *j.SourceBytes != size || j.Fingerprint != "10:20" || j.Reason != "why") {
+			t.Errorf("got %+v, want its size, fingerprint and reason", j)
 		}
 	}
 	if len(got) != 2 || got["/l/film.mkv"] != Done || got["/l/film.avi"] != Indeterminate {

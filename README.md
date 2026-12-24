@@ -315,6 +315,7 @@ holdfast run --config config.yaml   # the whole library (--limit 5 bounds it)
 holdfast serve --config config.yaml # HTTP API (scan on demand / on an interval)
 holdfast resolve --config config.yaml  # a job whose swap outcome is unknown
 holdfast restore --config config.yaml  # what the undo window is holding
+holdfast restore --config config.yaml --unrecorded  # originals on disk that no undo record names
 holdfast export --config config.yaml --out ledger.ndjson  # the whole ledger, as NDJSON
 ```
 
@@ -494,7 +495,8 @@ taken** - but the space a swap reclaimed **does not come back until the window c
 first library pass means holding every original it replaced, so the API reports
 `bytes_held_by_undo_window` **separately** from the reclaimed totals. A source whose original cannot be
 retained is **skipped, not swapped**, and a restore refuses rather than overwrite a file that has
-changed since the swap. `holdfast restore` lists what is held and puts an original back; how to turn the
+changed since the swap. `holdfast restore` lists what is held and puts an original back, and with
+`--unrecorded` it does so for an original whose record was lost, after a killed run say; how to turn the
 window on and off, what it costs, when it closes and what it deliberately does not offer:
 **[docs/undo.md](docs/undo.md)**.
 

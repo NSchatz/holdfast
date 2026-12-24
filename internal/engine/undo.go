@@ -1214,6 +1214,14 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		return res, fmt.Errorf("%w: %s (recorded at %s; the record has been dropped and 0 bytes were returned)",
 			ErrUnrestorable, r.RetainedPath, r.SourcePath)
 	}
+	return u.putBack(ctx, r, kept, true)
+}
+
+// putBack looks at what is at the path of r's original, whose stat is kept, and moves the original
+// there. It is the one put-back there is. recorded says that the ledger holds r, which it does not
+// for RestoreUnrecorded: r.SwappedPath is then "" where nothing shows that holdfast made a file from it.
+func (u *UndoWindow) putBack(ctx context.Context, r store.Retained, kept os.FileInfo, recorded bool) (RestoreResult, error) {
+	res := RestoreResult{Record: r}
 
 	// The file at the restore target must be the one the swap left there. A moved
 	// size:mtime means something else wrote it - a re-download, an *arr upgrade, a
@@ -1221,7 +1229,7 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// exactly as a swap over a rewritten source would. Both fingerprints are named,
 	// because "it changed" without saying from what to what is not something an
 	// operator can act on.
-	if cur := probe.Fingerprint(r.SwappedPath); cur != r.SwappedFingerprint {
+	if cur := probe.Fingerprint(r.SwappedPath); r.SwappedPath != "" && cur != r.SwappedFingerprint {
 		return res, fmt.Errorf("%w: %s (holdfast swapped in fingerprint %s, it is now %s) - refusing to overwrite the newer content",
 			ErrSwappedFileMoved, r.SwappedPath, r.SwappedFingerprint, cur)
 	}
@@ -1237,7 +1245,7 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 
 	// A window that closes about now must not take the original away from under the restore. Where a
 	// sweep has claimed it already, the rename settles it: one of the two finds the file gone.
-	if !r.BeingReleased() {
+	if recorded && !r.BeingReleased() {
 		switch ok, err := u.outlastSweeps(ctx, &r, releaseClaimFor, releaseClaimFor); {
 		case err != nil:
 			return res, fmt.Errorf("the ledger could not hold back the release of %s, so nothing was moved - "+
@@ -1276,7 +1284,8 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 		// says nothing: the row then stays, since without it a restored file is encoded again.
 		// What the row replaced is not put back. It spoke of a file that is not at that path, so
 		// no scan would have met it, and a copy put there later is judged like any new file.
-		if fi, serr := os.Lstat(r.RetainedPath); serr == nil && probe.AttributesOf(fi).String() == key &&
+		// Where no record names the original the row stays too: it is then what the ledger knows it by.
+		if fi, serr := os.Lstat(r.RetainedPath); recorded && serr == nil && probe.AttributesOf(fi).String() == key &&
 			probe.Fingerprint(r.SourcePath) != key {
 			if derr := u.Store.ClearSkip(ctx, r.SourcePath, key, SkipRestoredOriginal); derr != nil {
 				u.Log.Warn("a restore failed, and the row that says it happened could not be removed",
@@ -1292,7 +1301,7 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	}
 	pruneUndoDir(undoDirFor(dir))
 
-	if r.SourcePath != r.SwappedPath {
+	if r.SwappedPath != "" && r.SourcePath != r.SwappedPath {
 		if err := os.Remove(r.SwappedPath); err != nil {
 			u.Log.Warn("restored the original but could not remove the encode it replaced (a duplicate, never a loss)",
 				"path", r.SwappedPath, "err", err)
@@ -1305,12 +1314,14 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	}
 
 	res.RestoredAt = u.clock().Unix()
-	if err := u.Store.MarkRestored(ctx, r.SourcePath, res.RestoredAt); err != nil {
-		// The bytes are already back, which is the operator's actual goal; the ledger
-		// is behind. Say so loudly rather than reporting a failure that would send
-		// them looking for a file that is already restored.
-		u.Log.Warn("restored the original but could not record the restore in the ledger",
-			"path", r.SourcePath, "err", err)
+	if recorded {
+		if err := u.Store.MarkRestored(ctx, r.SourcePath, res.RestoredAt); err != nil {
+			// The bytes are already back, which is the operator's actual goal; the ledger
+			// is behind. Say so loudly rather than reporting a failure that would send
+			// them looking for a file that is already restored.
+			u.Log.Warn("restored the original but could not record the restore in the ledger",
+				"path", r.SourcePath, "err", err)
+		}
 	}
 	if err := u.Store.Delete(ctx, r.SwappedPath, r.SwappedFingerprint); err != nil {
 		u.Log.Warn("could not prune the done row of the encode a restore removed", "path", r.SwappedPath, "err", err)

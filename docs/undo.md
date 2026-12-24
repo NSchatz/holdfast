@@ -171,10 +171,13 @@ link. So a leftover link is kept and the file is not swapped, with the window on
 record under no configured library root has no such end: the file waits, and counts towards `--limit`
 on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
 
+<a id="no-record"></a>
+
 What this does not cover is an original with no record. A shutdown waits for the record of a swap
 that has happened, and a rename that reported an error but is seen to have taken effect
 (`applied-despite-error`) gets its record like any other. Five things still leave an original in
-`.holdfast-undo` that no command restores or releases ([one lists them](#originals-with-no-record)):
+`.holdfast-undo` that nothing releases. [`holdfast restore --unrecorded`](#originals-with-no-record)
+lists them, and puts one back:
 
 - a run that is killed between the swap and its record;
 - a run that is killed between taking its link and the swap, where another program then replaces the
@@ -367,53 +370,35 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 
 ## Originals with no record
 
-The record is written after the swap. A run killed in between, a ledger that could not be written
-or a swap whose outcome is unknown leaves an original in `.holdfast-undo` that no record names, and
-nothing restores or releases it. So does another program that replaces or removes the file just before
-the swap: holdfast then swaps nothing, the job ends as failed, and the link in `.holdfast-undo` may be
-the last copy of the earlier file. Earlier builds could leave one in two more ways: a rename that
-reported an error and took effect, and a leftover undo link once the window was turned off. A
-leftover that is still a second name of the file in place is no loss, and holdfast deals with it
-before it next swaps that file. To find them all:
+Nothing releases an original in `.holdfast-undo` that no record names, so its space does not come
+back. [Five things](#no-record) can leave one there. Earlier builds could in two more ways: a rename
+that reported an error and took effect, and a leftover link once the window was turned off.
 
 ```bash
-holdfast restore --config config.yaml --unrecorded
+holdfast restore --config config.yaml --unrecorded           # list them
+holdfast restore --config config.yaml --unrecorded <path>    # put that one back
 ```
 
-It works beside a running daemon and changes nothing: no file, no record. SQLite may make its own
-`jobs.db-wal` and `jobs.db-shm` beside the ledger, as for any reader. For each file it shows the
-size, the path it came from, what is there now (nothing, holdfast's own output made from it,
-another file, or the same file), and whether it is only a second name (hard link) that holds no
-space of its own.
+The list changes nothing, and can be made while holdfast runs. (SQLite may create its own
+`jobs.db-wal` and `jobs.db-shm` beside the ledger, as for any reader.) It gives the size of each
+file, the path it came from, and what is there now:
 
-**Steps** are printed only for a file it is certain about. Stop holdfast before you use them, run
-the report again, and act on what it still lists. Each step is one command of several lines for `sh`
-or `bash`: copy it whole, from its `(` to its `)`. If whole lines or the ends of lines are lost on the
-way, the shell reports a syntax error or waits for more, and does nothing (Ctrl-C ends the wait). With
-a part lost inside a line it can run, but overwrites nothing and claims nothing it has not seen. The
-command looks again before it acts and never overwrites a file. It says `put back` only once it has
-seen the files where they belong. Otherwise it says that nothing, or not everything, was put back, or
-that the put-back is not confirmed, and where each file is or may be. Delete nothing then.
+| There now | What to do |
+|---|---|
+| the file holdfast made from it | Check that it plays, and delete the original by hand. Or put the original back over it |
+| nothing | Put it back: it may be the only copy |
+| another file | Check what it is. A killed run leaves its own finished encode, but another program may have put that file there. To put the original back, move that file away first |
+| the same file | Nothing: this is only a second name (hard link) for it. holdfast uses or removes it when it next swaps that file |
 
-- **To put it back**, the file that is there now is first moved aside, to a free name ending in
-  `.replaced`. The next scan may encode the original again, unless `exclude_paths` covers it. Where a
-  move has to copy and fails, on a full disk say, an incomplete copy can stay at the new path. The
-  message says where, and the original is still in `.holdfast-undo`.
-- **To remove it**, a command is given in two cases only: holdfast's own output from that very
-  original is in place, with the size it had in the report (it asks first), or the file is a second
-  name of the one in place.
+**Putting one back** does what `holdfast restore <path>` does for one with a record: no scan
+[encodes it again](#after-a-restore), and no file is overwritten but the one holdfast made from that
+very original. `<path>` is the original's own path, or the one it came from. Every refusal changes
+nothing.
 
-No removal is offered where nothing is at the path it came from: the original may be the only copy.
-Nor where another file is there, which is what a killed run leaves. The ledger then shows an
-interrupted job and not what that file is. It may be cut short, or somebody else's, and the
-original the only whole copy. Nor where two files of the report are names of the same data, since
-removing both could remove the original.
+**holdfast deletes none of them.** Make the list again right before you delete one yourself.
 
-A prompt can drop the end of a long line: BusyBox takes about 1,023 bytes. No line of a command is
-over 1,000. Where a path is too long for that, or holds `$(`, `<(`, `>(` or a backquote, which a
-shell could run if a quote were lost on the way, the report gives the moves in words and no removal.
-
-**It says `cannot tell`**, and prints no steps, where
+**`cannot tell`** means that holdfast does not know whether the file is still needed. It does not put
+it back either. Leave it where it is, unless you know more than the ledger does. It says so where
 
 - the ledger is missing or cannot be read, or was written by another version of holdfast;
 - the ledger has no trace of the job that kept the file: no finished swap of a source of that size
@@ -423,10 +408,10 @@ shell could run if a quote were lost on the way, the report gives the moves in w
   replaced or removed the file just before the swap, and the original be the last copy of it;
 - a job is at work on that path, or a swap there is waiting for `holdfast resolve`. A killed run
   looks like a job at work until holdfast has started again and begun a scan;
-- the file was put there, or changed in any way, less than an hour ago;
-- a live record holds another original for the same path;
 - a swap of it was settled with `holdfast resolve`, which does not say whether the original is still
   needed;
+- the file was put there, or changed in any way, less than an hour ago;
+- a live record holds another original for the same path;
 - a live record names a file with the same name in another place: the folder may have moved, see
   [`holdfast reroot`](reroot.md);
 - a record says the file was restored;
@@ -438,10 +423,9 @@ shell could run if a quote were lost on the way, the report gives the moves in w
 could not read, and a library root that is missing or holds no media, which is what storage that
 is not mounted looks like. Storage missing further down is not noticed.
 
-It exits 0 when it could look, whatever it found, and 1 when the ledger or a library root could
+The list exits 0 when it could look, whatever it found, and 1 when the ledger or a library root could
 not be read. If two holdfast installs work on one library, each knows only its own records, and what
-one holds looks unrecorded to the other. Run it for both, and remove nothing the other one lists as
-retained.
+one holds looks unrecorded to the other. Ask both before you delete anything.
 
 ## After a restore
 

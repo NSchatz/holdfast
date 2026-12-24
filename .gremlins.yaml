@@ -310,17 +310,20 @@ holdfast-slices:
       - TestStorage_AFilmWithADotCountsWithoutAStartupWalk
       - TestStorage_APipeNamedLikeALeftoverHoldsNothingUp
       - TestStorage_AFilmNamedLikeAMacsLeftoverEndsItsOwnWait
-      # unrecorded.go: which originals no record names, and when that cannot be told.
+      # unrecorded.go: which originals no record names, when that cannot be told, and putting one back.
       - TestFindUnrecorded_SaysWhatIsAtThePathItCameFrom
       - TestFindUnrecorded_LeavesOutWhatALiveRecordNames
       - TestFindUnrecorded_LeavesOutWhatIsSettledDuringTheReport
       - TestFindUnrecorded_ReadsTheNameOfAnEarlierBuild
       - TestFindUnrecorded_CannotTell
       - TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne
-      - TestFindUnrecorded_PairsTwoNamesOfOneFile
       - TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure
       - TestFindUnrecorded_CoversWhatAScanCovers
       - TestOriginOf_RefusesANameThatCanHaveComeFromTwoPaths
+      - TestRestoreUnrecorded_PutsTheOriginalBackForGood
+      - TestRestoreUnrecorded_ARefusalChangesNothing
+      - TestRestoreUnrecorded_CanBeTriedAgainAfterAFailedMove
+      - TestRestoreUnrecorded_StampsNoRecordAsRestored
       # source_room.go: free-space admission, the margin and the other jobs' reservations.
       - FuzzReserveRoom
       - TestReserveRoom_OverflowedNeedRefusesEvenAtMaxUint64Free

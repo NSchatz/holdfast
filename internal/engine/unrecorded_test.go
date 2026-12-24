@@ -1,13 +1,17 @@
 package engine
 
 // FindUnrecorded: which originals it calls unrecorded, and every case in which it must say it
-// cannot tell. The fixtures are plain files over a real ledger: nothing here opens the media.
+// cannot tell. RestoreUnrecorded: what it puts back, and that a refusal changes nothing. The
+// fixtures are plain files over a real ledger: nothing here opens the media.
 
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -74,13 +78,26 @@ func (l *keptLibrary) finish(path, key string, s store.Status, sourceBytes int64
 	l.must(l.st.Finish(context.Background(), path, key, s, &store.Outcome{SourceBytes: &sourceBytes}, 3))
 }
 
-// killedAfterSwap puts an encode over the source and leaves the row as the next start does.
-func (l *keptLibrary) killedAfterSwap() {
+// killed leaves the row of a job that was killed as the next start does.
+func (l *keptLibrary) killed() {
 	l.t.Helper()
 	l.claim(l.src, l.key)
 	_, err := l.st.RecoverStale(context.Background())
 	l.must(err)
+}
+
+// killedAfterSwap is killed with an encode over the source.
+func (l *keptLibrary) killedAfterSwap() {
+	l.t.Helper()
+	l.killed()
 	l.replace(l.src, "the encode")
+}
+
+// lost is killedAfterSwap, and then the encode was removed: the original is the only copy.
+func (l *keptLibrary) lost() {
+	l.t.Helper()
+	l.killedAfterSwap()
+	l.must(os.Remove(l.src))
 }
 
 // replace swaps body in over path with a rename, as a swap does.
@@ -102,8 +119,52 @@ func (l *keptLibrary) swapped(output string) {
 
 func (l *keptLibrary) record(source, retained string) {
 	l.t.Helper()
+	l.recordUntil(source, retained, 2)
+}
+
+func (l *keptLibrary) recordUntil(source, retained string, expires int64) {
+	l.t.Helper()
 	l.must(l.st.Retain(context.Background(), store.Retained{SourcePath: source, SwappedPath: source,
-		RetainedPath: retained, SourceBytes: int64(len(originalBytes)), SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: 2}))
+		RetainedPath: retained, SourceBytes: int64(len(originalBytes)), SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: expires}))
+}
+
+// files is everything under the library but its folders: what each file holds, and where a link leads.
+func (l *keptLibrary) files() map[string]string {
+	l.t.Helper()
+	found := map[string]string{}
+	l.must(filepath.WalkDir(l.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			to, err := os.Readlink(p)
+			found[p] = "a link to " + to
+			return err
+		}
+		b, err := os.ReadFile(p)
+		found[p] = string(b)
+		return err
+	}))
+	return found
+}
+
+func (l *keptLibrary) wantFiles(want map[string]string) {
+	l.t.Helper()
+	if got := l.files(); !maps.Equal(got, want) {
+		l.t.Errorf("the library holds %q, want %q", got, want)
+	}
+}
+
+// ledger is everything the ledger says about the original.
+func (l *keptLibrary) ledger() store.UndoEvidence {
+	l.t.Helper()
+	ev, err := l.st.UndoEvidence(context.Background(), []string{stemOf(l.src)})
+	l.must(err)
+	return ev
+}
+
+func (l *keptLibrary) undo() *UndoWindow {
+	return NewUndoWindow(config.Config{LibraryRoots: []string{l.root}}, l.st, discardLogger())
 }
 
 // unclear is a swap whose outcome could not be established, as the engine records it.
@@ -177,11 +238,11 @@ func TestFindUnrecorded_SaysWhatIsAtThePathItCameFrom(t *testing.T) {
 			l.swapped(l.src)
 			l.must(os.Remove(l.src))
 		}, AtNothing, "", 1},
-		"the same file, never swapped": {"film.mkv", func(l *keptLibrary) {
-			l.claim(l.src, l.key)
-			_, err := l.st.RecoverStale(context.Background())
-			l.must(err)
-		}, AtSame, "", 2},
+		"the same file, never swapped": {"film.mkv", func(l *keptLibrary) { l.killed() }, AtSame, "", 2},
+		"nothing, where a restore ended before its move": {"film.mkv", func(l *keptLibrary) {
+			l.lost()
+			l.must(l.st.RecordRestored(context.Background(), l.src, l.key))
+		}, AtNothing, "", 1},
 		"a rename that reported an error": {"film.mkv", func(l *keptLibrary) {
 			l.finish(l.src, l.key, store.AppliedDespiteError, 0)
 			l.replace(l.src, "the encode")
@@ -200,19 +261,34 @@ func TestFindUnrecorded_SaysWhatIsAtThePathItCameFrom(t *testing.T) {
 			if u.At != tc.at || filepath.Ext(u.Output) != tc.output {
 				t.Errorf("at the source: %s (%s), want %s (%s)", u.At, u.Output, tc.at, tc.output)
 			}
-			if fi, err := os.Stat(u.Output); tc.output != "" && (err != nil || u.OutputBytes != fi.Size()) {
-				t.Errorf("the output's size is given as %d: %v, %v", u.OutputBytes, fi, err)
+			if tc.output != "" && u.OutputFingerprint != probe.Fingerprint(u.Output) {
+				t.Errorf("the output has fingerprint %s, and %s is given", probe.Fingerprint(u.Output), u.OutputFingerprint)
 			}
 		})
 	}
 }
 
+// A live record is one whatever its expiry says, and by whatever name it knows the folder.
 func TestFindUnrecorded_LeavesOutWhatALiveRecordNames(t *testing.T) {
-	l := newKeptLibrary(t, "film.mkv")
-	l.swapped(l.src)
-	l.record(l.src, l.kept)
-	if got := l.find(); len(got) != 0 {
-		t.Errorf("a recorded original is reported: %+v", got)
+	for name, record := range map[string]func(l *keptLibrary){
+		"its window has closed":     func(l *keptLibrary) { l.recordUntil(l.src, l.kept, 2) },
+		"it is being released":      func(l *keptLibrary) { l.recordUntil(l.src, l.kept, -2) },
+		"kept for want of its copy": func(l *keptLibrary) { l.recordUntil(l.src, l.kept, 1<<41) },
+		"by another name of its folder": func(l *keptLibrary) {
+			alias := filepath.Join(filepath.Dir(l.root), "alias")
+			l.must(os.Symlink(l.root, alias))
+			src := filepath.Join(alias, "Film (2001)", "film.mkv")
+			l.record(src, retainedPathFor(src, l.key))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newKeptLibrary(t, "film.mkv")
+			l.swapped(l.src)
+			record(l)
+			if got := l.find(); len(got) != 0 {
+				t.Errorf("a recorded original is reported: %+v", got)
+			}
+		})
 	}
 }
 
@@ -272,11 +348,6 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Indeterminate, 0)
 			l.replace(l.src, "the encode")
 		}, "holdfast resolve"},
-		"a swap an operator has settled": {func(l *keptLibrary) {
-			l.unclear()
-			l.settle()
-			l.replace(l.src, "the encode")
-		}, "settled with `holdfast resolve` as swap-was-applied"},
 		"a settled swap and one that is not": {func(l *keptLibrary) {
 			l.unclear()
 			l.settle()
@@ -287,6 +358,13 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 		"a live record holds another original of that path": {func(l *keptLibrary) {
 			l.swapped(l.src)
 			l.record(l.src, l.kept+"-another")
+		}, "holds another original"},
+		"a live record holds another original of that path by another name": {func(l *keptLibrary) {
+			l.swapped(l.src)
+			alias := filepath.Join(filepath.Dir(l.root), "alias")
+			l.must(os.Symlink(l.root, alias))
+			src := filepath.Join(alias, "Film (2001)", "film.mkv")
+			l.record(src, retainedPathFor(src, l.key)+"-another")
 		}, "holds another original"},
 		"a ledger that never saw the file": {func(l *keptLibrary) {
 			l.replace(l.src, "the encode")
@@ -304,10 +382,6 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			l.finish(l.src, l.key, store.Skipped, 0)
 			l.replace(l.src, "the encode")
 		}, "another ledger"},
-		"a job that failed because another program replaced the file": {func(l *keptLibrary) {
-			l.finish(l.src, l.key, store.Failed, 0)
-			l.replace(l.src, "somebody else's")
-		}, "the last job on this very file failed"},
 		"a link made since the swap gives the scan another path": {func(l *keptLibrary) {
 			l.swapped(l.src)
 			l.must(os.Symlink(filepath.Dir(l.src), filepath.Join(l.root, "A link")))
@@ -322,12 +396,13 @@ func TestFindUnrecorded_CannotTell(t *testing.T) {
 			old := filepath.Join(filepath.Dir(l.root), "old", "film.mkv")
 			l.record(old, retainedPathFor(old, l.key))
 		}, "holdfast reroot"},
-		"the record names it by another path": {func(l *keptLibrary) {
+		"a copy of the folder made of hard links has the record": {func(l *keptLibrary) {
 			l.swapped(l.src)
-			alias := filepath.Join(filepath.Dir(l.root), "alias")
-			l.must(os.Symlink(l.root, alias))
-			src := filepath.Join(alias, "Film (2001)", "film.mkv")
-			l.record(src, retainedPathFor(src, l.key))
+			copied := filepath.Join(filepath.Dir(l.root), "copy", "film.mkv")
+			kept := retainedPathFor(copied, l.key)
+			l.must(os.MkdirAll(filepath.Dir(kept), 0o755))
+			l.must(os.Link(l.kept, kept))
+			l.record(copied, kept)
 		}, "another path"},
 		"the folder is a mount": {func(l *keptLibrary) {
 			l.swapped(l.src)
@@ -377,23 +452,6 @@ func TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne(t *
 	l.record(copied, kept)
 	if u := l.one(); u.Unsure != "" {
 		t.Errorf("it cannot tell: %s", u.Unsure)
-	}
-}
-
-// An earlier build's name and this one's can both be left for one original.
-func TestFindUnrecorded_PairsTwoNamesOfOneFile(t *testing.T) {
-	l := newKeptLibrary(t, "film.mkv")
-	earlier := legacyRetainedPathFor(l.src, l.key)
-	l.must(os.Link(l.src, earlier))
-	l.swapped(l.src)
-	got := l.find()
-	if len(got) != 2 || got[0].Twin != got[1].Path || got[1].Twin != got[0].Path {
-		t.Errorf("got %+v, want each to name the other", got)
-	}
-	l.must(os.Remove(earlier))
-	l.must(os.Link(l.kept, filepath.Join(l.root, "a link of somebody else's")))
-	if u := l.one(); u.Twin != "" || u.Links != 2 {
-		t.Errorf("got %+v, want no twin", u)
 	}
 }
 
@@ -450,5 +508,116 @@ func TestOriginOf_RefusesANameThatCanHaveComeFromTwoPaths(t *testing.T) {
 				t.Errorf("%s was read as %q, %v; want %s", p, from, ok, src)
 			}
 		}
+	}
+}
+
+func TestRestoreUnrecorded_PutsTheOriginalBackForGood(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source string
+		make   func(l *keptLibrary)
+	}{
+		"nothing is there":                       {"film.mkv", func(l *keptLibrary) { l.lost() }},
+		"holdfast's output is there":             {"film.mkv", func(l *keptLibrary) { l.swapped(l.src) }},
+		"holdfast's output in another container": {"film.avi", func(l *keptLibrary) { l.swapped(stemOf(l.src) + ".mkv") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, l := context.Background(), newKeptLibrary(t, tc.source)
+			tc.make(l)
+			found := l.one()
+			res, err := l.undo().RestoreUnrecorded(ctx, found)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.wantFiles(map[string]string{l.src: originalBytes})
+			if exists(filepath.Dir(l.kept)) {
+				t.Error("the empty folder is left")
+			}
+			if r := res.Record; r.SourcePath != l.src || r.RetainedPath != l.kept || r.SourceBytes != int64(len(originalBytes)) {
+				t.Errorf("it says it restored %+v", r)
+			}
+			// The next scan leaves it as it is, and nothing speaks for the encode any more.
+			if ok, err := l.st.Claim(ctx, l.src, l.key, "w", 3, store.DecisionInputs{}); err != nil || ok {
+				t.Errorf("the next scan would encode it again: %v, %v", ok, err)
+			}
+			if jobs := l.ledger().Jobs; len(jobs) != 1 {
+				t.Errorf("the ledger holds %+v, want the restore alone", jobs)
+			}
+		})
+	}
+}
+
+func TestRestoreUnrecorded_ARefusalChangesNothing(t *testing.T) {
+	inPlace := func(l *keptLibrary) { l.swapped(l.src) }
+	container := func(l *keptLibrary) { l.swapped(stemOf(l.src) + ".mkv") }
+	for name, tc := range map[string]struct {
+		source string
+		make   func(l *keptLibrary)
+		since  func(l *keptLibrary) // after the look
+		want   error
+	}{
+		"another file is there": {"film.mkv", (*keptLibrary).killedAfterSwap, nil, ErrOriginalPathOccupied},
+		"it is still in place":  {"film.mkv", (*keptLibrary).killed, nil, ErrOriginalPathOccupied},
+		"a job is at work":      {"film.mkv", func(l *keptLibrary) { l.claim(l.src, l.key); l.must(os.Remove(l.src)) }, nil, ErrCannotTell},
+		"a file came there since": {"film.mkv", (*keptLibrary).lost,
+			func(l *keptLibrary) { l.write(l.src, "a new download") }, ErrOriginalPathOccupied},
+		"a link that leads nowhere came there since": {"film.mkv", (*keptLibrary).lost,
+			func(l *keptLibrary) { l.must(os.Symlink("nowhere", l.src)) }, ErrOriginalPathOccupied},
+		"a file came there since, and the output is elsewhere": {"film.avi", container,
+			func(l *keptLibrary) { l.write(l.src, "a new download") }, ErrOriginalPathOccupied},
+		"the output was replaced since": {"film.mkv", inPlace,
+			func(l *keptLibrary) { l.replace(l.src, "a new download") }, ErrSwappedFileMoved},
+		"the output elsewhere was replaced since": {"film.avi", container,
+			func(l *keptLibrary) { l.replace(stemOf(l.src)+".mkv", "a new download") }, ErrSwappedFileMoved},
+		"the original went since": {"film.mkv", inPlace,
+			func(l *keptLibrary) { l.must(os.Remove(l.kept)) }, ErrRetentionUnreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newKeptLibrary(t, tc.source)
+			tc.make(l)
+			found := l.one()
+			if tc.since != nil {
+				tc.since(l)
+			}
+			files, ledger := l.files(), l.ledger()
+			if _, err := l.undo().RestoreUnrecorded(context.Background(), found); !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+			l.wantFiles(files)
+			if now := l.ledger(); !reflect.DeepEqual(now, ledger) {
+				t.Errorf("the ledger holds %+v, want %+v", now, ledger)
+			}
+		})
+	}
+}
+
+// The row written first replaces the one the ledger knew the original by. Where the move then fails,
+// the original can still be found and put back.
+func TestRestoreUnrecorded_CanBeTriedAgainAfterAFailedMove(t *testing.T) {
+	ctx, l := context.Background(), newKeptLibrary(t, "film.mkv")
+	l.lost()
+	u := l.undo()
+	u.renameFn = failingRename(errSwap)
+	if _, err := u.RestoreUnrecorded(ctx, l.one()); !errors.Is(err, errSwap) {
+		t.Fatalf("got %v, want the move's own error", err)
+	}
+	l.wantFiles(map[string]string{l.kept: originalBytes})
+	u.renameFn = nil
+	if _, err := u.RestoreUnrecorded(ctx, l.one()); err != nil {
+		t.Fatal(err)
+	}
+	l.wantFiles(map[string]string{l.src: originalBytes})
+}
+
+// A record written meanwhile for another original of that path still leads to it.
+func TestRestoreUnrecorded_StampsNoRecordAsRestored(t *testing.T) {
+	ctx, l := context.Background(), newKeptLibrary(t, "film.mkv")
+	l.lost()
+	found := l.one()
+	l.record(l.src, l.kept+"-another")
+	if _, err := l.undo().RestoreUnrecorded(ctx, found); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := l.st.ListRetained(ctx); err != nil || len(live) != 1 {
+		t.Errorf("the live records are %+v, %v; want the other original's", live, err)
 	}
 }

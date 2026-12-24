@@ -84,7 +84,7 @@ Run "holdfast <command> -h" for command flags.
   holdfast plan --config config.yaml --json        # the same plan as one JSON document
   holdfast restore --config config.yaml            # what is retained, and for how long
   holdfast restore --config config.yaml <path>     # put that original back
-  holdfast restore --config config.yaml --unrecorded   # originals kept on disk that no undo record names
+  holdfast restore --config config.yaml --unrecorded   # originals kept on disk that no undo record names (<path> puts one back)
   holdfast requeue --config config.yaml <path>     # re-open that file's terminal row
   holdfast requeue --config config.yaml --failed   # re-open every row parked at max_failures
   holdfast reroot --config config.yaml --from /media/old --to /media/new   # what a root move would rewrite
@@ -510,8 +510,7 @@ func validateScratch(cfg *config.Config, stderr io.Writer) int {
 func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	unrecorded := fs.Bool("unrecorded", false,
-		"report the originals in "+engine.UndoDirName+" folders that no live undo record names, with the steps to put "+
-			"each back or remove it by hand; changes nothing")
+		"list the originals in "+engine.UndoDirName+" folders that no undo record names; with a path, put that one back")
 	cfg, code := loadConfig(fs, args, stderr)
 	if cfg == nil {
 		return code
@@ -522,12 +521,8 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *unrecorded {
-		if len(rest) > 0 {
-			fmt.Fprintf(stderr, "holdfast: restore --unrecorded takes no path (got %q): it reports, and restores nothing\n", rest[0])
-			return 2
-		}
 		// Before the store is opened: that door writes, and creates a ledger where there is none.
-		return reportUnrecorded(cfg, stdout, stderr)
+		return restoreUnrecorded(cfg, fs.Arg(0), stdout, stderr)
 	}
 
 	log := logging.New(cfg.LogLevel)
@@ -542,7 +537,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	if len(rest) == 0 {
 		code := listRetained(context.Background(), undo, cfg, stdout, stderr)
 		if code == 0 {
-			fmt.Fprintln(stdout, "an original with no undo record is not in this list: holdfast restore --config <file> --unrecorded looks for those")
+			fmt.Fprintln(stdout, "an original that no undo record names is not in this list: holdfast restore --config <file> --unrecorded looks for those")
 		}
 		return code
 	}
@@ -626,8 +621,16 @@ func heldPastWindow(retainedAt int64, cfg *config.Config, now int64) string {
 // would be worse than one that never existed.
 func restoreOne(ctx context.Context, undo *engine.UndoWindow, path string, stdout, stderr io.Writer) int {
 	res, err := undo.Restore(ctx, absoluteLedgerPath(path))
+	return reportRestore(path, res, err, stdout, stderr)
+}
+
+// reportRestore says what a restore of path did, or why it did nothing.
+func reportRestore(path string, res engine.RestoreResult, err error, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "holdfast: cannot restore %s: %v\n", path, err)
+		if errors.Is(err, engine.ErrNothingRetained) {
+			fmt.Fprintln(stderr, "an original that no undo record names is found with: holdfast restore --config <file> --unrecorded")
+		}
 		return 1
 	}
 	fmt.Fprintf(stdout, "restored %s (%d bytes) from %s\n", res.Record.SourcePath, res.Record.SourceBytes, res.Record.RetainedPath)

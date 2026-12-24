@@ -3,15 +3,17 @@ package engine
 // Originals no record names (docs/undo.md#originals-with-no-record).
 //
 // The undo window writes its record after the swap, so a run that ends in between leaves an
-// original in the retention area that nothing lists, restores or releases. This finds them. It
-// only reads: it opens no media file, and changes nothing on disk or in the ledger.
+// original in the retention area that nothing lists, restores or releases. FindUnrecorded finds
+// them. It only reads: it opens no media file, and changes nothing on disk or in the ledger.
+// RestoreUnrecorded puts one back.
 //
-// What it says can lead somebody to delete the last copy of a film, so everything here leans one
-// way: an original is called unrecorded only when every question below had an answer, and each
+// What the first says can lead somebody to delete the last copy of a film, so everything here leans
+// one way: an original is called unrecorded only when every question below had an answer, and each
 // one that did not is given as the reason (UnrecordedOriginal.Unsure).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,8 +21,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/startup"
@@ -52,18 +52,13 @@ type UnrecordedOriginal struct {
 	// From is the path it came from, "" where that is not certain.
 	From string
 	At   AtSource
-	// Output is where the file holdfast made from it is, with AtOutput. It is not From after a
-	// swap that changed the container. OutputBytes is its size.
-	Output      string
-	OutputBytes int64
+	// Output is where the file holdfast made from it is, with AtOutput, and OutputFingerprint is
+	// what the ledger knows that file by. It is not at From after a swap that changed the container.
+	Output            string
+	OutputFingerprint string
 	// Unsure is why it cannot be told whether anything still needs this file, "" when it can.
 	// With it set nothing here licenses moving or removing the file.
 	Unsure string
-	// Twin is another file of the same report that is a second name for the same data, "" when
-	// there is none. Removing both removes the data, where removing either looks harmless.
-	Twin string
-
-	fi os.FileInfo
 }
 
 // UndoLedger reads the ledger's side, for the stems of the paths the originals came from.
@@ -112,14 +107,14 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 
 	var out []UnrecordedOriginal
 	for _, p := range paths {
-		if live[p] {
-			continue
+		if live[p] || slices.ContainsFunc(ev.Retained, func(r store.Retained) bool { return r.RestoredAt == nil && sameEntry(r.RetainedPath, p) }) {
+			continue // by this name, or by another one of its folder
 		}
 		fi, statErr := os.Lstat(p)
 		if notThere(statErr) {
 			continue
 		}
-		u := UnrecordedOriginal{Path: p, At: AtUnknown, fi: fi}
+		u := UnrecordedOriginal{Path: p, At: AtUnknown}
 		if statErr != nil {
 			u.Unsure = "it could not be read: " + statErr.Error()
 			out = append(out, u)
@@ -146,23 +141,7 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 		u.Unsure = why
 		out = append(out, u)
 	}
-	pairTwins(out)
 	return out, err
-}
-
-// pairTwins names, for each file, another of the report that holds the same data.
-func pairTwins(found []UnrecordedOriginal) {
-	for i := range found {
-		if found[i].Links < 2 {
-			continue
-		}
-		for j := range found {
-			if i != j && os.SameFile(found[i].fi, found[j].fi) {
-				found[i].Twin = found[j].Path
-				break
-			}
-		}
-	}
 }
 
 // retainedFingerprint is a fingerprint as a retained name spells it: probe.Attributes with its
@@ -206,9 +185,6 @@ func (u *UnrecordedOriginal) identify(fi os.FileInfo, mounted bool) (why string)
 	if !fi.Mode().IsRegular() {
 		return "it is not a regular file, and holdfast keeps nothing else there"
 	}
-	if !printable(u.Path) {
-		return "its path has characters that cannot be shown or typed safely"
-	}
 	area := filepath.Dir(u.Path)
 	if ai, err := os.Lstat(area); err != nil {
 		return "its folder could not be read: " + err.Error()
@@ -224,11 +200,6 @@ func (u *UnrecordedOriginal) identify(fi os.FileInfo, mounted bool) (why string)
 	}
 	u.From = from
 	return ""
-}
-
-// printable reports whether p can be printed to a terminal and pasted back as itself.
-func printable(p string) bool {
-	return utf8.ValidString(p) && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // look establishes what is at the path the original came from.
@@ -271,7 +242,7 @@ func (u *UnrecordedOriginal) lookForOutput(j store.UndoJob) {
 	}
 	at, err := os.Lstat(j.Path)
 	if err == nil && at.Mode().IsRegular() && probe.AttributesOf(at).String() == j.Fingerprint {
-		u.At, u.Output, u.OutputBytes = AtOutput, j.Path, at.Size()
+		u.At, u.Output, u.OutputFingerprint = AtOutput, j.Path, j.Fingerprint
 	}
 }
 
@@ -294,7 +265,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		// The name carries size and time, so a live record with the same one is about this file
 		// unless its own is there too. Its folder may have moved, or be reached another way.
 		if at, err := os.Stat(r.RetainedPath); err != nil || os.SameFile(at, fi) {
-			return "a live record names a file with this very name at " + printed(r.RetainedPath) +
+			return "a live record names a file with this very name at " + r.RetainedPath +
 				": the folder may have moved (see `holdfast reroot`), or be reached by another path"
 		}
 	}
@@ -304,8 +275,8 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		}
 		// Moving anything at either path would break the restore that record promises.
 		for _, p := range []string{r.SourcePath, r.SwappedPath} {
-			if p == u.From || p == u.Output {
-				return "a live record holds another original for " + printed(p) + ", at " + printed(r.RetainedPath) +
+			if sameEntry(p, u.From) || sameEntry(p, u.Output) {
+				return "a live record holds another original for " + p + ", at " + r.RetainedPath +
 					". Ask again once that one is restored or released"
 			}
 		}
@@ -326,7 +297,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 	for _, j := range rows {
 		switch j.Status {
 		case store.Probing, store.Encoding, store.Verifying:
-			return "the ledger shows a job at work on " + printed(j.Path) + ", which may be about to record it. " +
+			return "the ledger shows a job at work on " + j.Path + ", which may be about to record it. " +
 				"If holdfast was stopped or killed, start it, let one scan finish and ask again"
 		case store.Indeterminate:
 			return unclearSwap(j.Path)
@@ -337,7 +308,8 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 		thisFile := j.Path == u.From && j.Fingerprint == key
 		failed = failed || thisFile && j.Status == store.Failed
 		known = known || u.swappedHere(j) ||
-			thisFile && (u.At == AtSame || j.Status == store.Pending || j.Status == store.AppliedDespiteError)
+			thisFile && (u.At == AtSame || j.Status == store.Pending || j.Status == store.AppliedDespiteError ||
+				j.Reason == SkipRestoredOriginal) // the row RestoreUnrecorded writes first, and here it got no further
 	}
 	switch {
 	case known:
@@ -354,15 +326,7 @@ func (u *UnrecordedOriginal) claimed(fi os.FileInfo, ev store.UndoEvidence, rows
 }
 
 func unclearSwap(path string) string {
-	return "the outcome of a swap of " + printed(path) + " is not known yet: settle that first with `holdfast resolve`"
-}
-
-// printed is a path from the ledger as a message may carry it.
-func printed(p string) string {
-	if printable(p) {
-		return p
-	}
-	return fmt.Sprintf("%q", p)
+	return "the outcome of a swap of " + path + " is not known yet: settle that first with `holdfast resolve`"
 }
 
 // unsettled says why the file may still be in the middle of a swap, going by its inode alone.
@@ -375,4 +339,33 @@ func unsettled(fi os.FileInfo, now time.Time) (why string) {
 		return fmt.Sprintf("it was put there or changed less than %s ago, so a swap may still be under way", UnrecordedSettle)
 	}
 	return ""
+}
+
+// ErrCannotTell means it is not certain that nothing else needs the original (Unsure).
+var ErrCannotTell = errors.New("holdfast cannot tell whether that original is still needed where it is")
+
+// RestoreUnrecorded puts back an original FindUnrecorded has just found, through the code Restore
+// uses for one that has a record: in one rename, with the row that keeps the next scan from encoding
+// it again. It overwrites no file but the one holdfast made from that very original.
+//
+// No record vouches for the original, so whatever the report could not settle is a refusal here.
+// Every refusal comes before anything is moved or written.
+func (u *UndoWindow) RestoreUnrecorded(ctx context.Context, o UnrecordedOriginal) (RestoreResult, error) {
+	switch {
+	case o.Unsure != "":
+		return RestoreResult{}, fmt.Errorf("%w: %s", ErrCannotTell, o.Unsure)
+	case o.At == AtSame:
+		return RestoreResult{}, fmt.Errorf("%w: %s is that very original, and nothing needs to be put back", ErrOriginalPathOccupied, o.From)
+	case o.At != AtNothing && o.At != AtOutput:
+		return RestoreResult{}, fmt.Errorf("%w: %s. Nothing shows that holdfast made that file from this original, so it is not "+
+			"overwritten: move it out of the way and restore again", ErrOriginalPathOccupied, o.From)
+	}
+	kept, err := os.Lstat(o.Path)
+	if err != nil {
+		return RestoreResult{}, fmt.Errorf("%w: %w", ErrRetentionUnreadable, err)
+	}
+	return u.putBack(ctx, store.Retained{
+		SourcePath: o.From, SwappedPath: o.Output, SwappedFingerprint: o.OutputFingerprint,
+		RetainedPath: o.Path, SourceBytes: o.Bytes,
+	}, kept, false)
 }

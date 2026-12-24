@@ -34,6 +34,7 @@ type UndoJob struct {
 	Path        string
 	Fingerprint string
 	Status      Status
+	Reason      string // "" for a row that has none
 	SourceBytes *int64
 }
 
@@ -63,14 +64,14 @@ func (s *SQLite) UndoEvidence(ctx context.Context, stems []string) (UndoEvidence
 		// Every path that begins with "<stem>.": '/' is the byte after '.', so the range is
 		// exact, and it is a lookup on the primary key where a LIKE would read the whole table.
 		rows, err := tx.QueryContext(ctx,
-			`SELECT path, fingerprint, status, source_bytes FROM jobs WHERE path >= ? AND path < ?`,
+			`SELECT path, fingerprint, status, COALESCE(reason, ''), source_bytes FROM jobs WHERE path >= ? AND path < ?`,
 			stem+".", stem+"/")
 		if err != nil {
 			return UndoEvidence{}, fmt.Errorf("store: undo evidence: %w", err)
 		}
 		if err := eachRow(rows, func() error {
 			var j UndoJob
-			err := rows.Scan(&j.Path, &j.Fingerprint, &j.Status, &j.SourceBytes)
+			err := rows.Scan(&j.Path, &j.Fingerprint, &j.Status, &j.Reason, &j.SourceBytes)
 			ev.Jobs = append(ev.Jobs, j)
 			return err
 		}); err != nil {
