@@ -19,6 +19,10 @@
 #         including the guard that decides whether it fires at all, is graded here.
 #   AC-6  a runner that cannot be obtained, or cannot execute, exits non-zero naming the
 #         module path, the pin and the command - and reports NO number in place of a score.
+#   AC-7  a mutant is KILLED only when a test ran against it and failed. The pinned runner is
+#         driven end to end over a tiny module whose answer is known: the mutant a test asserts on
+#         is killed, the one no test can catch LIVES, and a mutant whose test binary cannot be
+#         linked is no kill but a red run.
 #   AC-8  the floor, the exclusion list and the slice files in .gremlins.yaml and
 #         docs/mutation-testing.md must agree; either one drifting is red, and the message
 #         names both files. A slice that names a test its package does not have is refused
@@ -32,7 +36,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)" || { echo "::error::mutation selftest: mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
 
-declared=26
+declared=27
 pass=0; failed=0
 repo="$work/repo"
 out=""
@@ -55,6 +59,10 @@ cmp -s "$here/scripts/mutation-gate/main.go" "$repo/scripts/mutation-gate/main.g
 git -C "$repo" add -A >/dev/null 2>&1 || true
 git -C "$repo" -c user.email=selftest@invalid -c user.name=selftest commit -q --no-verify -m "selftest baseline" >/dev/null 2>&1 || true
 base_ref="$(git -C "$repo" rev-parse HEAD)"
+
+# The runner's version is the Makefile's, as in every real run.
+pin="$(sed -n 's/^GREMLINS_VERSION ?= *//p' "$repo/Makefile")"
+[ -n "$pin" ] || { echo "::error::mutation selftest: the Makefile names no GREMLINS_VERSION - it did NOT run" >&2; exit 1; }
 
 gate="$work/mutation-gate"
 ( cd "$repo" && go build -o "$gate" ./scripts/mutation-gate ) \
@@ -141,6 +149,52 @@ narrow_domain() {
 
 echo "mutation selftest: defeating the gate inside $repo"
 
+# --- 0. a mutant that no test can catch LIVES (AC-7) ----------------------------------
+# Every other case hands the gate a report somebody wrote, or stops before the runner starts, so
+# none of them can tell a runner that runs the tests from one whose every test run fails: a test
+# run that fails is a kill, whatever made it fail. This one drives the PINNED runner through the
+# gate's own script, code and configuration over a module small enough to know the answer.
+#
+# The probe is a `package main` in a folder of another name, and one of its operators has a mutant
+# that does not compile: a runner that tests the wrong package, or that reads a failed build as a
+# failed test, counts more than the one kill there is.
+tiny="$work/tiny"
+tiny_git() { git -C "$tiny" -c user.email=selftest@invalid -c user.name=selftest "$@"; }
+mkdir -p "$tiny/scripts/probe"
+cp "$repo/go.mod" "$repo/go.sum" "$repo/.gremlins.yaml" "$tiny/"
+cp -r "$repo/scripts/mutation" "$repo/scripts/mutation-gate" "$repo/scripts/mutation.sh" "$tiny/scripts/"
+tiny_git init -q && tiny_git add -A && tiny_git commit -q --no-verify -m "the gate" \
+  || { echo "::error::mutation selftest: could not make the tiny module - it did NOT run" >&2; exit 1; }
+cat > "$tiny/scripts/probe/main.go" <<'PROBE'
+package main
+
+func main() { println(sum(2, 3), same(7), greet("you")) }
+
+// sum is asserted on: a test catches a - b.
+func sum(a, b int) int { return a + b }
+
+// same is asserted on, and a - 0 is what a + 0 is: no test can catch it.
+func same(a int) int { return a + 0 }
+
+// greet is asserted on, and "hello " - s is not Go: no test ever runs against it.
+func greet(s string) string { return "hello " + s }
+PROBE
+cat > "$tiny/scripts/probe/main_test.go" <<'PROBETEST'
+package main
+
+import "testing"
+
+func TestProbe(t *testing.T) {
+	if sum(2, 3) != 5 || same(7) != 7 || greet("you") != "hello you" {
+		t.Fatal("the probe does not compute what it says")
+	}
+}
+PROBETEST
+tiny_git add -A && tiny_git commit -q --no-verify -m "the probe"
+cmd=("$tiny/scripts/mutation.sh" --version "$pin" --mode diff --ref HEAD~1 --out "$tiny/mutation-report.json")
+run_expect 3 AC-7 "the mutant a test asserts on is killed, and the one no test can catch lives" \
+  'killed 1, lived 1,' '50\.00%' 'BELOW the floor'
+
 # --- 1-4. the floor still bites, in both modes (AC-2) ---------------------------------
 # 60% against a floor of 70% is the whole point of the gate. It has to name both numbers:
 # a gate that says "failed" and not "62.50% against 70%" sends its reader to a log.
@@ -179,7 +233,7 @@ printf 'a selftest line\n' >> "$repo/README.md"
 git -C "$repo" add -A >/dev/null
 git -C "$repo" -c user.email=selftest@invalid -c user.name=selftest commit -q --no-verify -m "selftest: out-of-domain change" >/dev/null
 rm -f "$repo/mutation-runner-report.json"
-cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
+cmd=("$repo/scripts/mutation.sh" --version "$pin" --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
 run_expect 0 AC-3 "a change touching no file in the domain passes, reporting NO MUTANT IN SCOPE" 'NO MUTANT IN SCOPE'
 if [ -f "$repo/mutation-runner-report.json" ]; then
   echo "::error::mutation selftest AC-3: the runner was invoked for an empty scope" >&2
@@ -234,7 +288,7 @@ var _ = selftestProbeOutside
 OUTPROBE
 git -C "$repo" add -A >/dev/null
 git -C "$repo" -c user.email=selftest@invalid -c user.name=selftest commit -q --no-verify -m "selftest: in-domain change" >/dev/null
-cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
+cmd=("$repo/scripts/mutation.sh" --version "$pin" --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
 run_expect 0 AC-1 "a diff-scoped run scores the changed in-domain file" 'internal/schedule/selftest_probe.go' 'mutation score'
 if grep -q 'selftest_probe.go' "$repo/mutation-report.json" \
    && ! grep -q 'internal/store/selftest_probe.go' "$repo/mutation-report.json" \
@@ -269,7 +323,7 @@ import "testing"
 
 func TestSelftestRed(t *testing.T) { t.Fatal("the selftest makes this suite red on purpose") }
 REDTEST
-cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode full --out "$repo/mutation-report.json")
+cmd=("$repo/scripts/mutation.sh" --version "$pin" --mode full --out "$repo/mutation-report.json")
 run_expect 9 AC-2 "a RED suite is refused rather than scored at 100%" 'SUITE IS NOT GREEN' 'STOPPING'
 refute_output AC-2 "a red suite produces no score at all" 'mutation score [0-9]'
 rm -f "$repo/internal/schedule/selftest_red_test.go"
@@ -355,7 +409,7 @@ restore_clone
 # run reaches it, and it has to stop before the runner is ever asked for.
 sed -i 's|^    tests:$|    tests:\n      - TestSelftestNoSuchTest|' "$repo/.gremlins.yaml"
 printf '\n// selftest: a change inside the slice\n' >> "$repo/internal/engine/source_room.go"
-cmd=("$repo/scripts/mutation.sh" --version v0.6.0 --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
+cmd=("$repo/scripts/mutation.sh" --version "$pin" --mode diff --ref "$base_ref" --out "$repo/mutation-report.json")
 run_expect 6 AC-8 "a slice naming a test its package does not have is refused" \
   'does not have' 'TestSelftestNoSuchTest'
 git -C "$repo" checkout -q -- internal/engine/source_room.go
