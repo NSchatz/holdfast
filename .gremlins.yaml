@@ -53,45 +53,30 @@ unleash:
     - '^internal/metrics/'
 
   # AT MOST FOUR WORKERS, whatever the machine has. The runner's default is one worker per
-  # core, and each worker copies the module into the temp dir and links a test binary there:
-  # on a 56-core host shared with other work that was 56 copied trees and about twenty
-  # links at once, 878 MB written to one disk in a minute (measured 2026-10-03), which
-  # starved every other job on the host. Four is the gate's own `-p`, and it is what a
-  # hosted CI runner's four cores gave this run already, so the pull-request and scheduled
-  # runs are unchanged. The number is restated in CLAUDE.md.
+  # core, and each worker compiles a package and links a test binary: on a shared host with
+  # many cores that starves every other job there. Four is the gate's own `-p`, and a hosted
+  # CI runner has four cores.
   workers: 4
 
-  # Each mutated test process gets ONE CPU, and this is measured rather than tidy. Gremlins
-  # runs one worker per core; letting each of those workers also take every core is 56
-  # times 56 on the machine this was written on, and the oversubscription turns
-  # slow-but-passing packages into TIMED OUT mutants - verdicts about scheduling rather
-  # than about an assertion. On this domain the same run reported 618 timed-out mutants
-  # without this line and 53 with it, which is the difference between measuring 496 mutants
-  # and measuring 1061 of them.
+  # Each mutated test process gets ONE CPU. Four workers are already one per core on a hosted
+  # runner, and a test that takes every core for itself makes its neighbours time out: a
+  # verdict about scheduling rather than about an assertion.
   test-cpu: 1
 
-  # Each mutant's test run is allowed two hundred times the time the package's coverage
-  # run took. That multiple looks enormous and is not, because of what it multiplies: the
-  # coverage run is ONE process against a warm build cache and takes well under a second
-  # on most packages here, while a MUTANT costs a fresh link of the test binary plus a run
-  # that is competing with every other worker. The budget is therefore proportional to the
-  # cheapest thing in the run and is spent on the most expensive, and at the default
-  # multiple this domain reported more TIMED OUT mutants than KILLED ones - every one of
-  # them a verdict about scheduling rather than about an assertion.
-  #
-  # That matters beyond tidiness: a timed-out mutant is in neither the numerator nor the
-  # denominator of the score, and the runner's JSON does not carry the count, so a timeout
-  # budget too small to tell a hung mutant from a busy machine is the cheap way for this
-  # gate to measure a fraction of the domain and report a number as if it had measured all
-  # of it. scripts/mutation-gate counts the timed-out mutants off the runner's own output
-  # and puts the total in the report, so a reader can see how much of the run was decided
-  # by a clock.
-  timeout-coefficient: 200
+  # A mutant's tests may take ten times what the package's tests took in the coverage run, and
+  # never less than a minute or more than five. The build is not in it: the runner gives that
+  # two minutes of its own. Ten times leaves room for one CPU instead of four and for three
+  # neighbours; the ceiling is what a mutant that hangs costs. A timed-out mutant is in neither
+  # side of the score, so the report carries how many there were.
+  timeout-coefficient: 10
+  timeout-min: 1m
+  timeout-max: 5m
 
 # THE SLICES: named files of an EXCLUDED package brought back into the domain, judged by
 # NAMED tests of that package rather than its whole suite. Read by scripts/mutation-gate
-# only; the runner ignores a top-level key it does not know. docs/mutation-testing.md lists
-# the same files, held equal by `make mutation-shape`, and says how a slice runs.
+# only: the runner refuses a key it does not know, so the gate hands it this file without
+# this one. docs/mutation-testing.md lists the same files, held equal by `make
+# mutation-shape`, and says how a slice runs.
 #
 # The tests are named, not matched: the gate lists the package's tests and refuses a name
 # that matches nothing, so a renamed test cannot silently shrink the slice. They are the

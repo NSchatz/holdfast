@@ -41,10 +41,12 @@ type Config struct {
 		} `yaml:"threshold"`
 		ExcludeFiles []string `yaml:"exclude-files"`
 	} `yaml:"unleash"`
-	// Slices is read by this gate only; the runner ignores a top-level key it does not
-	// know. See Slice.
+	// Slices is read by this gate only. See Slice, and RunnerConfig.
 	Slices []Slice `yaml:"holdfast-slices"`
 }
+
+// slicesKey is the top-level key of ConfigName that is this gate's and not the runner's.
+const slicesKey = "holdfast-slices"
 
 // A Slice brings named files of an EXCLUDED package back into the mutation domain, and
 // re-runs only the named tests of that package per mutant.
@@ -190,6 +192,22 @@ func ReadConfig(root string) (Config, error) {
 	return c, nil
 }
 
+// RunnerConfig returns the committed configuration as the runner may read it: without the key
+// that is this gate's own, because the runner refuses a file with a key it does not know.
+func RunnerConfig(root string) ([]byte, error) {
+	path := filepath.Join(root, ConfigName)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var all map[string]any
+	if err := yaml.Unmarshal(b, &all); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	delete(all, slicesKey)
+	return yaml.Marshal(all)
+}
+
 // The modes a run can be in. A diff-scoped run mutates only what a change touched; an
 // unscoped run mutates the whole domain.
 const (
@@ -203,19 +221,33 @@ const (
 	VerdictPass       = "pass"
 	VerdictBelowFloor = "below-floor"
 	VerdictNoMutants  = "no-mutants-in-scope"
+	// VerdictNotMeasured is a run in which a mutant that should have been judged was not.
+	VerdictNotMeasured = "not-measured"
 )
 
-// MutantCounts is how the run's mutants ended up. TimedOut is counted off the runner's
-// own output rather than read from its report, which does not carry the figure: the
-// runner treats a timeout as caught, so a run measured with timeouts in it is partly a
-// measurement of the machine and a reader is owed the number.
+// MutantCounts is how the run's mutants ended up. TimedOut is in neither side of the score: a
+// test run that did not finish caught nothing and missed nothing. Unjudged is every mutant no
+// test reached a verdict on for any other reason, and one is enough to red the run.
 type MutantCounts struct {
 	Total      int `json:"total"`
 	Killed     int `json:"killed"`
 	Lived      int `json:"lived"`
 	NotCovered int `json:"not_covered"`
-	NotViable  int `json:"not_viable"`
 	TimedOut   int `json:"timed_out"`
+	Unjudged   int `json:"unjudged"`
+}
+
+// A Mutant is one that somebody has to look at: a survivor, or one no test judged.
+type Mutant struct {
+	FileName string `json:"file_name"`
+	Line     int    `json:"line"`
+	Column   int    `json:"column"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
+	// Original and Mutated are the code before and after; Reason is why there is no verdict.
+	Original string `json:"original,omitempty"`
+	Mutated  string `json:"mutated,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // FileReport is one mutated file and what became of its mutants.
@@ -224,8 +256,8 @@ type FileReport struct {
 	Killed     int    `json:"killed"`
 	Lived      int    `json:"lived"`
 	NotCovered int    `json:"not_covered"`
-	NotViable  int    `json:"not_viable"`
 	TimedOut   int    `json:"timed_out"`
+	Unjudged   int    `json:"unjudged"`
 }
 
 // RunnerInfo records which runner produced the measurement, and what it said the figures
@@ -254,6 +286,10 @@ type Report struct {
 	// Slices carries each slice's own figure. The floor applies to every slice on its own
 	// as well as to the domain, so a weak slice cannot hide inside a strong domain.
 	Slices []SliceReport `json:"slices"`
+	// Survivors are the mutants that LIVED, whatever the score is. Unjudged are the ones the
+	// run has no verdict on.
+	Survivors []Mutant `json:"survivors"`
+	Unjudged  []Mutant `json:"unjudged"`
 }
 
 // SliceReport is one slice's mutants and its own score. Score is null when the slice ran
@@ -263,8 +299,8 @@ type SliceReport struct {
 	Killed     int      `json:"killed"`
 	Lived      int      `json:"lived"`
 	NotCovered int      `json:"not_covered"`
-	NotViable  int      `json:"not_viable"`
 	TimedOut   int      `json:"timed_out"`
+	Unjudged   int      `json:"unjudged"`
 	Score      *float64 `json:"score"`
 	Verdict    string   `json:"verdict"`
 }
@@ -295,6 +331,12 @@ func WriteReport(path string, r Report) error {
 	}
 	if r.Slices == nil {
 		r.Slices = []SliceReport{}
+	}
+	if r.Survivors == nil {
+		r.Survivors = []Mutant{}
+	}
+	if r.Unjudged == nil {
+		r.Unjudged = []Mutant{}
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

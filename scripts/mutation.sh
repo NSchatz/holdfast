@@ -16,7 +16,8 @@
 #   2  bad invocation
 #   3  BELOW the floor
 #   4  the pinned runner could not be obtained or could not execute
-#   5  the runner ran but its report cannot be believed
+#   5  the runner ran but nothing can be said from it: a report that cannot be read, a mutant
+#      no test reached a verdict on, or a disk that ran low while the mutants were judged
 #   6  .gremlins.yaml could not be read
 #   7  the diff reference could not be resolved to a merge base
 #   9  the domain's own suite is red, so a mutation score would be meaningless
@@ -71,9 +72,8 @@ case "$mode" in
   *) die_usage "--mode must be 'diff' or 'full'" ;;
 esac
 
-# WHERE THE RUN'S TEMP FILES GO. The runner copies the module once per worker into the temp
-# dir and every mutant links a test binary there, so the temp dir takes almost all of this
-# run's writes, and the build cache takes the rest. Where the host has a RAM-backed scratch
+# WHERE THE RUN'S TEMP FILES GO. Every mutant links a test binary in the temp dir and leaves
+# its compiled package in the build cache. Where the host has a RAM-backed scratch
 # directory with room, the run uses it for both: nothing in there outlives the run, and on a shared disk those writes are what every
 # other job waits behind. It is used only when it is a tmpfs, writable and has
 # MUTATION_SCRATCH_MIN_KB free; otherwise the caller's TMPDIR stands, and the line below
@@ -83,6 +83,10 @@ MUTATION_SCRATCH_MIN_KB=3145728
 scratch="${HOLDFAST_MUTATION_SCRATCH-/scratch}"
 scratch_tmp=""
 bin=""
+# The gate removes each compiled mutant from the build cache once it is judged, or a long run
+# fills the disk with them - but only from a cache that is this run's alone: the one below, and
+# the one of a CI machine that is thrown away after the job.
+own_cache="${GITHUB_ACTIONS:-}"
 cleanup() {
   [ -z "$bin" ] || rm -f "$bin"
   [ -z "$scratch_tmp" ] || rm -rf "$scratch_tmp"
@@ -94,11 +98,10 @@ if [ -n "$scratch" ] && [ -d "$scratch" ] && [ -w "$scratch" ] \
    && scratch_tmp="$(mktemp -d "$scratch/holdfast-mutation.XXXXXX")"; then
   export TMPDIR="$scratch_tmp"
   # The build cache goes there too. Every mutant is a package compiled once and never
-  # again, and the shared cache keeps each of them: measured, a diff-scoped run with only
-  # its temp files moved still wrote 545 MB to the disk in 89 seconds, all of it cache
-  # entries nothing will ever read. The price is that this run compiles the module from
-  # cold, in memory.
+  # again, 40 MB of it for one of internal/engine, and a shared cache would keep each of
+  # them. The price is that this run compiles the module from cold, in memory.
   export GOCACHE="$scratch_tmp/go-build"
+  own_cache=true
   echo "mutation: temp files and the build cache go to $TMPDIR (a tmpfs with room; removed when the run ends)"
 else
   scratch_tmp=""
@@ -129,6 +132,9 @@ fi
 args=(run --root "$here" --mode "$mode" --runner-version "$version" --out "$out")
 if [ "$mode" = "diff" ]; then
   args+=(--ref "$ref")
+fi
+if [ "$own_cache" = "true" ]; then
+  args+=(--sweep-cache)
 fi
 
 # NOT `exec`: exec replaces this shell and the EXIT trap never runs, which would leak the

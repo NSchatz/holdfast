@@ -135,8 +135,9 @@ jobs:
           path: mutation-report.json
           if-no-files-found: warn
 
-      # A red pull-request run reds the pull request and someone is already looking. A red
-      # SCHEDULED run happens where nobody is, so it says so where the work is tracked.
+      # A red pull-request run reds the pull request, and a run started by hand has whoever
+      # started it: someone is already looking, and a run of a branch says nothing about main. A
+      # red SCHEDULED run happens where nobody is, so it says so where the work is tracked.
       # This does not rescue the job: the gate step above has already failed and the run
       # stays red whatever happens here.
       #
@@ -146,7 +147,7 @@ jobs:
       # install told nobody, which is exactly the run nobody is watching. A failure for any
       # reason has to reach a human.
       - name: file the tracking issue
-        if: failure() && github.event_name != 'pull_request'
+        if: failure() && github.event_name == 'schedule'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}

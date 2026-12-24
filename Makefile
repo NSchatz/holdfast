@@ -7,7 +7,7 @@
 # image smoke gate - scripts/smoke-image.sh - which needs Docker.)
 STATICCHECK_VERSION ?= 2026.2.2
 GOVULNCHECK_VERSION ?= v1.10.0
-GREMLINS_VERSION ?= v0.6.0
+GREMLINS_VERSION ?= v0.9.2
 
 # Where a mutation run publishes its machine-readable result. The workflow uploads this
 # exact path as the run's artifact, and scripts/mutation-shape refuses a workflow that

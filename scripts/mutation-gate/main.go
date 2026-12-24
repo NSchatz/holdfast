@@ -25,6 +25,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -72,10 +73,10 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `mutation-gate - run the pinned mutation runner and apply the committed floor
 
   mutation-gate run    --root <dir> --mode diff|full [--ref <git ref>]
-                       --runner-version <vX.Y.Z> --out <report.json>
+                       --runner-version <vX.Y.Z> --out <report.json> [--sweep-cache]
   mutation-gate grade  --root <dir> --mode diff|full [--ref <git ref>]
                        --raw <runner report.json> --out <report.json>
-                       [--timed-out <n>] [--runner-version <vX.Y.Z>]
+                       [--runner-version <vX.Y.Z>]
   mutation-gate notify --root <dir> --repo <owner/name> --assignee <login>
                        --run-url <url> [--report <report.json>] [--failure <text>]
                        [--api <base url>]
@@ -123,28 +124,62 @@ func run(args []string, stdout, stderr io.Writer) int {
 // --- the runner's own report -------------------------------------------------------
 
 type runnerReport struct {
-	GoModule          string   `json:"go_module"`
-	TestEfficacy      *float64 `json:"test_efficacy"`
-	MutationsCoverage *float64 `json:"mutations_coverage"`
-	MutantsTotal      int      `json:"mutants_total"`
-	MutantsKilled     int      `json:"mutants_killed"`
-	MutantsLived      int      `json:"mutants_lived"`
-	MutantsNotViable  int      `json:"mutants_not_viable"`
-	MutantsNotCovered int      `json:"mutants_not_covered"`
-	// The runner does not report this one. It is counted from the per-mutant statuses,
-	// because a timed-out mutant is in neither side of the score and a reader is owed the
-	// number.
-	MutantsTimedOut int     `json:"mutants_timed_out,omitempty"`
-	ElapsedTime     float64 `json:"elapsed_time"`
-	Files           []struct {
-		FileName  string `json:"file_name"`
-		Mutations []struct {
-			Line   int    `json:"line"`
-			Column int    `json:"column"`
-			Type   string `json:"type"`
-			Status string `json:"status"`
-		} `json:"mutations"`
-	} `json:"files"`
+	GoModule          string       `json:"go_module"`
+	TestEfficacy      *float64     `json:"test_efficacy"`
+	MutationsCoverage *float64     `json:"mutations_coverage"`
+	MutantsTotal      int          `json:"mutants_total"`
+	MutantsKilled     int          `json:"mutants_killed"`
+	MutantsLived      int          `json:"mutants_lived"`
+	MutantsNotCovered int          `json:"mutants_not_covered"`
+	MutantsTimedOut   int          `json:"mutants_timed_out"`
+	ElapsedTime       float64      `json:"elapsed_time"`
+	Files             []runnerFile `json:"files"`
+}
+
+type runnerFile struct {
+	FileName  string         `json:"file_name"`
+	Mutations []runnerMutant `json:"mutations"`
+}
+
+type runnerMutant struct {
+	Line     int    `json:"line"`
+	Column   int    `json:"column"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
+	Original string `json:"original"`
+	Mutated  string `json:"mutated"`
+	Reason   string `json:"reason"`
+	Detail   string `json:"reason_detail"`
+}
+
+// verdict is what a mutant's status says about the tests.
+type verdict int
+
+const (
+	killed verdict = iota
+	lived
+	notCovered
+	timedOut
+	// unjudged is every other status, one the gate has never heard of included: the build
+	// failed, the test binary was ended by a signal, a comment told the runner to skip it. No
+	// test failed on that mutant, so it is not caught, and no run of the tests passed, so it is
+	// not missed either.
+	unjudged
+)
+
+func (m runnerMutant) verdict() verdict {
+	switch m.Status {
+	case "KILLED":
+		return killed
+	case "LIVED":
+		return lived
+	case "NOT COVERED":
+		return notCovered
+	case "TIMED OUT", "RUN TIMED OUT":
+		return timedOut
+	default:
+		return unjudged
+	}
 }
 
 func readRunnerReport(path string) (runnerReport, error) {
@@ -170,7 +205,6 @@ type gradeInput struct {
 	ref       string
 	rawPath   string
 	outPath   string
-	timedOut  int
 	runnerVer string
 	scoped    []string // the in-domain files the diff touched; empty in full mode
 }
@@ -208,8 +242,7 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 			Killed:     rr.MutantsKilled,
 			Lived:      rr.MutantsLived,
 			NotCovered: rr.MutantsNotCovered,
-			NotViable:  rr.MutantsNotViable,
-			TimedOut:   in.timedOut,
+			TimedOut:   rr.MutantsTimedOut,
 		},
 		Runner: mutation.RunnerInfo{
 			Module:                    mutation.RunnerModule,
@@ -217,14 +250,31 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 			ReportedEfficacy:          rr.TestEfficacy,
 			ReportedMutationsCoverage: rr.MutationsCoverage,
 		},
-		Files: fileReports(rr),
+		Files:     fileReports(rr),
+		Survivors: mutantsWith(rr, lived),
+		Unjudged:  mutantsWith(rr, unjudged),
 		Domain: mutation.Domain{
 			Config:       mutation.ConfigName,
 			ExcludeFiles: cfg.ExcludeFiles(),
 			SliceFiles:   cfg.SliceFiles(),
 		},
 	}
+	rep.Mutants.Unjudged = len(rep.Unjudged)
 	rep.Slices = sliceReports(cfg, rep.Files, floor)
+
+	if len(rep.Unjudged) > 0 {
+		rep.Verdict = mutation.VerdictNotMeasured
+		if err := mutation.WriteReport(in.outPath, rep); err != nil {
+			fmt.Fprintf(stderr, "::error::mutation gate: could not write %s: %v\n", in.outPath, err)
+			return exitReport
+		}
+		fmt.Fprintf(stderr, "::error::mutation gate: NOT MEASURED. No test reached a verdict on %d mutant(s), so no score is being reported:\n", len(rep.Unjudged))
+		for _, m := range rep.Unjudged {
+			fmt.Fprintf(stderr, "       %s\n", mutantLine(m))
+		}
+		fmt.Fprintf(stderr, "       A build that failed or a test ended by a signal is the machine and not the tests, a disk or a memory that ran full most often: it is neither a kill nor a survivor. A mutant a source comment skips is an exclusion, and %s is the one place for those.\n", mutation.ConfigName)
+		return exitReport
+	}
 
 	ran := rr.MutantsKilled + rr.MutantsLived
 	if ran == 0 {
@@ -241,6 +291,11 @@ func gradeReport(cfg mutation.Config, rr runnerReport, in gradeInput, stdout, st
 		if in.mode == mutation.ModeFull {
 			fmt.Fprintf(stderr, "::error::mutation gate: the runner ran over the whole domain and produced NO runnable mutant (killed 0, lived 0, not covered %d). The gate measured nothing; refusing to report that as a pass.\n", rr.MutantsNotCovered)
 			return exitReport
+		}
+		if out := rr.MutantsNotCovered + rr.MutantsTimedOut; out > 0 {
+			fmt.Fprintf(stdout, "mutation gate: NOT MEASURED - no test reached a verdict on any of the %d mutant(s) of the changed lines: %d on lines no test runs, %d timed out. The floor is about the mutants that were run, so this passes. Report: %s\n",
+				out, rr.MutantsNotCovered, rr.MutantsTimedOut, in.outPath)
+			return exitOK
 		}
 		fmt.Fprintf(stdout, "mutation gate: no mutant was in scope - the changed lines inside the domain carry no mutable construct. Report: %s\n", in.outPath)
 		return exitOK
@@ -307,8 +362,8 @@ func sliceReports(cfg mutation.Config, files []mutation.FileReport, floor float6
 			sr.Killed += f.Killed
 			sr.Lived += f.Lived
 			sr.NotCovered += f.NotCovered
-			sr.NotViable += f.NotViable
 			sr.TimedOut += f.TimedOut
+			sr.Unjudged += f.Unjudged
 		}
 		if ran := sr.Killed + sr.Lived; ran > 0 {
 			score := 100 * float64(sr.Killed) / float64(ran)
@@ -329,8 +384,8 @@ func printSummary(w io.Writer, rep mutation.Report, outPath string) {
 		score = fmt.Sprintf("%.2f%%", *rep.Score)
 	}
 	fmt.Fprintf(w, "mutation score %s against a floor of %.2f%% (%s mode)\n", score, rep.Floor, rep.Mode)
-	fmt.Fprintf(w, "  killed %d, lived %d, not covered %d, not viable %d, timed out %d, files mutated %d\n",
-		rep.Mutants.Killed, rep.Mutants.Lived, rep.Mutants.NotCovered, rep.Mutants.NotViable, rep.Mutants.TimedOut, len(rep.Files))
+	fmt.Fprintf(w, "  killed %d, lived %d, not covered %d, timed out %d, files mutated %d\n",
+		rep.Mutants.Killed, rep.Mutants.Lived, rep.Mutants.NotCovered, rep.Mutants.TimedOut, len(rep.Files))
 	if rep.Mutants.TimedOut > 0 {
 		fmt.Fprintf(w, "  note: %d mutant(s) TIMED OUT and are in neither figure. A run with many of those measured the machine as much as the suite; %s carries the timeout budget.\n", rep.Mutants.TimedOut, mutation.ConfigName)
 	}
@@ -339,10 +394,61 @@ func printSummary(w io.Writer, rep mutation.Report, outPath string) {
 		if sr.Score != nil {
 			score = fmt.Sprintf("%.2f%%", *sr.Score)
 		}
-		fmt.Fprintf(w, "  slice %s: score %s - killed %d, lived %d, not covered %d, not viable %d, timed out %d\n",
-			sr.Package, score, sr.Killed, sr.Lived, sr.NotCovered, sr.NotViable, sr.TimedOut)
+		fmt.Fprintf(w, "  slice %s: score %s - killed %d, lived %d, not covered %d, timed out %d\n",
+			sr.Package, score, sr.Killed, sr.Lived, sr.NotCovered, sr.TimedOut)
+	}
+	if len(rep.Survivors) > 0 {
+		fmt.Fprintf(w, "  survivors, each a fault the tests ran past:\n")
+	}
+	for _, m := range rep.Survivors {
+		fmt.Fprintf(w, "    %s\n", mutantLine(m))
 	}
 	fmt.Fprintf(w, "  report: %s\n", outPath)
+}
+
+// mutantLine is one mutant on one line: where it is, what it is, and what it changed or why it
+// has no verdict.
+func mutantLine(m mutation.Mutant) string {
+	line := fmt.Sprintf("%s:%d:%d %s", m.FileName, m.Line, m.Column, m.Type)
+	if m.Mutated != "" {
+		line += fmt.Sprintf(": %s => %s", m.Original, m.Mutated)
+	}
+	if m.Status != "LIVED" {
+		line += fmt.Sprintf(" [%s] %s", m.Status, m.Reason)
+	}
+	return strings.TrimSpace(line)
+}
+
+// mutantsWith lists the mutants that ended with the verdict, by file and position.
+func mutantsWith(rr runnerReport, want verdict) []mutation.Mutant {
+	var out []mutation.Mutant
+	for _, f := range rr.Files {
+		for _, m := range f.Mutations {
+			if m.verdict() != want {
+				continue
+			}
+			out = append(out, mutation.Mutant{
+				FileName: f.FileName, Line: m.Line, Column: m.Column, Type: m.Type, Status: m.Status,
+				Original: oneLine(m.Original), Mutated: oneLine(m.Mutated),
+				Reason: oneLine(m.Reason + " " + m.Detail),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return cmp.Or(cmp.Compare(a.FileName, b.FileName), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column)) < 0
+	})
+	return out
+}
+
+// oneLine folds code or a tool's output onto one line of a length a log can carry.
+func oneLine(s string) string {
+	const most = 160
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > most {
+		return string(r[:most]) + "..."
+	}
+	return string(r)
 }
 
 func fileReports(rr runnerReport) []mutation.FileReport {
@@ -350,17 +456,17 @@ func fileReports(rr runnerReport) []mutation.FileReport {
 	for _, f := range rr.Files {
 		fr := mutation.FileReport{FileName: f.FileName}
 		for _, m := range f.Mutations {
-			switch strings.ToUpper(strings.ReplaceAll(m.Status, " ", "_")) {
-			case "KILLED":
+			switch m.verdict() {
+			case killed:
 				fr.Killed++
-			case "LIVED":
+			case lived:
 				fr.Lived++
-			case "NOT_COVERED":
+			case notCovered:
 				fr.NotCovered++
-			case "NOT_VIABLE":
-				fr.NotViable++
-			case "TIMED_OUT":
+			case timedOut:
 				fr.TimedOut++
+			case unjudged:
+				fr.Unjudged++
 			}
 		}
 		out = append(out, fr)
@@ -379,7 +485,6 @@ func cmdGrade(args []string, stdout, stderr io.Writer) int {
 	ref := fs.String("ref", "", "the git reference a diff-scoped run was taken against")
 	raw := fs.String("raw", "", "the runner's own JSON report")
 	out := fs.String("out", "", "where to write the machine-readable report")
-	timedOut := fs.Int("timed-out", 0, "how many mutants timed out, counted off the runner's output")
 	version := fs.String("runner-version", "", "the pinned runner version this report came from")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -393,8 +498,7 @@ func cmdGrade(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	return grade(gradeInput{
-		root: *root, mode: *mode, ref: *ref, rawPath: *raw, outPath: *out,
-		timedOut: *timedOut, runnerVer: *version,
+		root: *root, mode: *mode, ref: *ref, rawPath: *raw, outPath: *out, runnerVer: *version,
 	}, stdout, stderr)
 }
 
@@ -406,6 +510,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	ref := fs.String("ref", "", "the git reference to take the diff scope against (diff mode)")
 	version := fs.String("runner-version", "", "the pinned runner version; the Makefile owns it")
 	out := fs.String("out", "", "where to write the machine-readable report")
+	sweep := fs.Bool("sweep-cache", false, "remove each compiled mutant from the Go build cache once it is judged; only for a cache nothing else is using")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -442,8 +547,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 
 	var scoped []string
+	var changed map[string][]lineRange
 	if *mode == mutation.ModeDiff {
-		scoped, err = scopeFiles(absRoot, *ref, excludes, cfg)
+		scoped, changed, err = diffScope(absRoot, *ref, excludes, cfg)
 		if err != nil {
 			fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
 			fmt.Fprintf(stderr, "       A diff-scoped run cannot decide what changed without it. In a pull request that reference is the base branch, and resolving it needs the full history (actions/checkout with fetch-depth: 0).\n")
@@ -460,7 +566,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "::error::mutation gate: could not write %s: %v\n", *out, err)
 				return exitReport
 			}
-			fmt.Fprintf(stdout, "mutation gate: NO MUTANT IN SCOPE - this change touches no Go file inside the mutation domain, measured against %s. Nothing to mutate is not a score of zero, so this passes. Report: %s\n", *ref, *out)
+			fmt.Fprintf(stdout, "mutation gate: NO MUTANT IN SCOPE - this change adds no line to a Go file inside the mutation domain, measured against %s. Nothing to mutate is not a score of zero, so this passes. Report: %s\n", *ref, *out)
 			return exitOK
 		}
 		fmt.Fprintf(stdout, "mutation gate: %d file(s) inside the mutation domain changed against %s:\n", len(scoped), *ref)
@@ -494,25 +600,48 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = os.RemoveAll(filepath.Dir(runnerBin)) }()
 
-	var changed map[string][]lineRange
-	if *mode == mutation.ModeDiff {
-		changed, err = changedLines(absRoot, *ref, scoped)
-		if err != nil {
-			fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
-			return exitDiffReference
-		}
+	goCache, err := exec.Command("go", "env", "GOCACHE").Output()
+	if err != nil {
+		fmt.Fprintf(stderr, "::error::mutation gate: could not ask go for its build cache: %v\n", err)
+		return exitRunner
 	}
+	cache := strings.TrimSpace(string(goCache))
+	mine := ""
+	if *sweep {
+		mine = cache
+	}
+	disk := newDiskWatch(mine, os.TempDir(), cache)
 
 	rawPath := filepath.Join(filepath.Dir(mustAbs(*out)), "mutation-runner-report.json")
-	rr, timedOut, code := invokeRunner(absRoot, cfg, runnerBin, *version, *mode, *ref, pkgs, scoped, changed, rawPath, stdout, stderr)
+	rr, code := invokeRunner(absRoot, cfg, runnerBin, *version, *mode, *ref, pkgs, scoped, changed, rawPath, disk, stdout, stderr)
 	if code != exitOK {
+		return code
+	}
+	if code := requireRoom(disk, stdout, stderr); code != exitOK {
 		return code
 	}
 
 	return gradeReport(cfg, rr, gradeInput{
 		root: absRoot, mode: *mode, ref: *ref, rawPath: rawPath, outPath: *out,
-		timedOut: timedOut, runnerVer: *version, scoped: scoped,
+		runnerVer: *version, scoped: scoped,
 	}, stdout, stderr)
+}
+
+// requireRoom refuses the verdicts of a run whose disk ran low. The gate cannot tell a test that
+// failed on the mutant from one that failed on a full disk.
+func requireRoom(disk *diskWatch, stdout, stderr io.Writer) int {
+	dir, free, known := disk.lowest()
+	if !known {
+		fmt.Fprintf(stdout, "  the free disk space cannot be read on this platform, so a disk that ran full would not be noticed\n")
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "  the least free disk space was %d MiB, in %s\n", free>>20, dir)
+	if free < lowDisk {
+		fmt.Fprintf(stderr, "::error::mutation gate: NOT MEASURED. The disk ran low while the mutants were judged: %d MiB free in %s, where the run needs %d. A test that cannot write its file fails, and a failed test counts as a kill, so no score is being reported.\n",
+			free>>20, dir, uint64(lowDisk)>>20)
+		return exitReport
+	}
+	return exitOK
 }
 
 // domainPackages lists the package directories the runner may be pointed at: every
@@ -621,6 +750,26 @@ func scopeFiles(root, ref string, excludes []*regexp.Regexp, cfg mutation.Config
 	return out, nil
 }
 
+// diffScope returns the files a diff-scoped run mutates and the lines of each it answers for. A
+// file the change only took lines out of has none left to answer for.
+func diffScope(root, ref string, excludes []*regexp.Regexp, cfg mutation.Config) ([]string, map[string][]lineRange, error) {
+	files, err := scopeFiles(root, ref, excludes, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	changed, err := changedLines(root, ref, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	var scoped []string
+	for _, f := range files {
+		if len(changed[f]) > 0 {
+			scoped = append(scoped, f)
+		}
+	}
+	return scoped, changed, nil
+}
+
 // lineRange is a span of lines in a file, as the merge base sees it changed.
 type lineRange struct{ from, to int }
 
@@ -628,11 +777,9 @@ type lineRange struct{ from, to int }
 // ref. It is what makes a diff-scoped run a statement about THIS change: a mutant on a
 // line the change did not touch is not this pull request's to answer for.
 //
-// The filtering is done here, on the runner's report, rather than through the runner's own
-// diff flag. That flag matches the diff against the mutant's file path, and the paths the
-// runner reports are relative to the package it was pointed at, so with the per-package
-// invocation this gate uses it matches nothing and skips every mutant. Reading the hunk
-// headers is the same question asked where the answer is unambiguous.
+// The runner is given the same reference and runs only the mutants on those lines. Which of them
+// COUNT is decided here, on its report: a mutant the runner skipped and this gate calls changed is
+// one nobody judged, and reds the run.
 func changedLines(root, ref string, files []string) (map[string][]lineRange, error) {
 	base, err := git(root, "merge-base", "HEAD", ref)
 	if err != nil {
@@ -918,8 +1065,7 @@ func obtainRunner(root, version string, stdout, stderr io.Writer) (string, int) 
 	return bin, exitOK
 }
 
-// progress carries what the run has seen so far, for the heartbeat and for the timed-out
-// count the runner's report does not carry.
+// progress carries what the run has seen so far, for the heartbeat.
 type progress struct {
 	mu       sync.Mutex
 	seen     int
@@ -938,10 +1084,10 @@ func (p *progress) observe(line string) {
 	case strings.HasPrefix(line, "LIVED"):
 		p.seen++
 		p.lived++
-	case strings.HasPrefix(line, "TIMED OUT"):
+	case strings.HasPrefix(line, "TIMED OUT"), strings.HasPrefix(line, "RUN TIMED OUT"):
 		p.seen++
 		p.timedOut++
-	case strings.HasPrefix(line, "NOT COVERED"), strings.HasPrefix(line, "NOT VIABLE"), strings.HasPrefix(line, "SKIPPED"):
+	case strings.HasPrefix(line, "NOT COVERED"), strings.HasPrefix(line, "NOT VIABLE"), strings.HasPrefix(line, "ERRORED"):
 		p.seen++
 	}
 }
@@ -960,11 +1106,12 @@ func (p *progress) snapshot() (int, int, int, int) {
 // pinned ffmpeg to measure packages that have nothing to do with it.
 //
 // The runner's own exit codes are part of its interface: 10 means the efficacy threshold
-// in the committed configuration was not met for that package, which is a RESULT and not a
-// failure to run. The floor is a statement about the DOMAIN, so that verdict is ignored
-// here and re-derived once over the merged counts. Anything else non-zero means the runner
-// did not complete, and that is exit 4.
-func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref string, pkgs, scoped []string, changed map[string][]lineRange, rawPath string, stdout, stderr io.Writer) (runnerReport, int, int) {
+// in the committed configuration was not met for that package, and 19 that no mutant of it
+// reached a verdict. Both are a RESULT and not a failure to run: the floor is a statement about
+// the DOMAIN, so it is applied once over the merged counts, and the report says of each mutant
+// why it has no verdict. Anything else non-zero means the runner did not complete, and that is
+// exit 4.
+func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref string, pkgs, scoped []string, changed map[string][]lineRange, rawPath string, disk *diskWatch, stdout, stderr io.Writer) (runnerReport, int) {
 	var merged runnerReport
 	merged.GoModule = ""
 
@@ -974,9 +1121,20 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 	work, err := os.MkdirTemp("", "holdfast-mutation-reports")
 	if err != nil {
 		fmt.Fprintf(stderr, "::error::mutation gate: could not create a directory for the runner's reports: %v\n", err)
-		return merged, 0, exitRunner
+		return merged, exitRunner
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+
+	// The runner refuses a key it does not know, and the committed file has one that is ours.
+	config := filepath.Join(work, "gremlins.yaml")
+	body, err := mutation.RunnerConfig(root)
+	if err == nil {
+		err = os.WriteFile(config, body, 0o600)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "::error::mutation gate: could not write the runner's configuration: %v\n", err)
+		return merged, exitConfig
+	}
 
 	p := &progress{}
 	started := time.Now()
@@ -988,11 +1146,16 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 	go func() {
 		t := time.NewTicker(heartbeat)
 		defer t.Stop()
+		look := time.NewTicker(time.Second)
+		defer look.Stop()
 		for {
 			select {
 			case <-done:
 				return
-			case <-t.C:
+			case <-look.C:
+				disk.look()
+			case now := <-t.C:
+				disk.sweep(now)
 				s, k, l, to := p.snapshot()
 				fmt.Fprintf(stdout, "mutation gate: still running after %s - %d mutant(s) reported so far (killed %d, lived %d, timed out %d)\n",
 					time.Since(started).Round(time.Second), s, k, l, to)
@@ -1004,7 +1167,13 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 	fmt.Fprintf(stdout, "mutation gate: mutating %d package(s) of the domain\n", len(pkgs))
 	for i, pkg := range pkgs {
 		reportPath := filepath.Join(work, fmt.Sprintf("%03d.json", i))
-		args := []string{"unleash", "--output", reportPath}
+		// The runner walks the subdirectories of what it is pointed at, and each of those is a
+		// package of its own: in the domain it gets its own turn, and otherwise it has none.
+		args := []string{"unleash", "--config", config, "--output", reportPath, "--exclude-files", "/"}
+		if mode == mutation.ModeDiff {
+			// Without the mutants on the lines the change did not touch, in the run and in the log.
+			args = append(args, "--diff", ref, "--output-statuses", "lctkvref")
+		}
 		slice, sliced := cfg.SliceFor(pkg)
 		// In diff mode the package's OTHER files are kept out of the run, so the runner
 		// only mutates what the change touched. Which of those mutants count is decided
@@ -1021,7 +1190,7 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 			others, err := otherFiles(root, pkg, keep)
 			if err != nil {
 				fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
-				return merged, 0, exitReport
+				return merged, exitReport
 			}
 			for _, f := range others {
 				args = append(args, "--exclude-files", "(^|/)"+regexp.QuoteMeta(f)+"$")
@@ -1029,9 +1198,6 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 		}
 		var env []string
 		if sliced {
-			// The runner walks subdirectories of the package it is pointed at; nothing
-			// below a sliced package is in the slice.
-			args = append(args, "--exclude-files", "/")
 			// The runner has no test filter of its own, and `go test` takes one from
 			// GOFLAGS - for the coverage pass AND for every mutant, so a line only the
 			// unnamed tests reach is NOT COVERED rather than LIVED.
@@ -1045,7 +1211,7 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 		}
 		if code := runOne(root, bin, version, pkg, args, env, p, stdout, stderr); code != exitOK {
 			_ = os.Remove(rawPath)
-			return merged, p.timedOut, code
+			return merged, code
 		}
 
 		// No file means the runner found nothing to report for that package - a package
@@ -1058,7 +1224,7 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 		if err != nil {
 			fmt.Fprintf(stderr, "::error::mutation gate: %v\n", err)
 			fmt.Fprintf(stderr, "       A report that cannot be read is not a clean run, and no score is being reported in its place.\n")
-			return merged, p.timedOut, exitReport
+			return merged, exitReport
 		}
 		mergeReport(&merged, one, pkg, mode, changed)
 	}
@@ -1077,8 +1243,14 @@ func invokeRunner(root string, cfg mutation.Config, bin, version, mode, ref stri
 	s, _, _, _ := p.snapshot()
 	fmt.Fprintf(stdout, "mutation gate: the runner finished in %s (%d mutant(s) reported, %d of them in scope and timed out)\n",
 		time.Since(started).Round(time.Second), s, merged.MutantsTimedOut)
-	return merged, merged.MutantsTimedOut, exitOK
+	return merged, exitOK
 }
+
+// The runner's exit codes that are a result: see invokeRunner.
+const (
+	runnerBelowThreshold = 10
+	runnerNoVerdict      = 19
+)
 
 // runOne drives the runner over a single package, streaming its output so the heartbeat
 // has something to count.
@@ -1114,15 +1286,13 @@ func runOne(root, bin, version, pkg string, args, env []string, p *progress, std
 		return exitOK
 	}
 
-	var ee *exec.ExitError
-	if errors.As(waitErr, &ee) && ee.ExitCode() == 10 {
-		// The per-package efficacy threshold. The floor is about the domain, so this is
-		// not the verdict; the merged counts are graded once, at the end.
-		return exitOK
-	}
 	code := -1
+	var ee *exec.ExitError
 	if errors.As(waitErr, &ee) {
 		code = ee.ExitCode()
+	}
+	if code == runnerBelowThreshold || code == runnerNoVerdict {
+		return exitOK
 	}
 	fmt.Fprintf(stderr, "::error::mutation gate: THE PINNED MUTATION RUNNER DID NOT COMPLETE (exit %d) while mutating %s.\n", code, pkg)
 	fmt.Fprintf(stderr, "       dependency: %s\n       pinned version: %s\n       command that failed: %s %s\n       next: STOPPING. No mutation score, no coverage figure and no other number is being reported in its place.\n",
@@ -1155,27 +1325,23 @@ func mergeReport(into *runnerReport, one runnerReport, pkg, mode string, changed
 				continue
 			}
 			kept.Mutations = append(kept.Mutations, m)
-			switch normalizeStatus(m.Status) {
-			case "KILLED":
+			switch m.verdict() {
+			case killed:
 				into.MutantsKilled++
-			case "LIVED":
+			case lived:
 				into.MutantsLived++
-			case "NOT_COVERED":
+			case notCovered:
 				into.MutantsNotCovered++
-			case "NOT_VIABLE":
-				into.MutantsNotViable++
-			case "TIMED_OUT":
+			case timedOut:
 				into.MutantsTimedOut++
+			case unjudged:
+				// Counted off the list: gradeReport names each one.
 			}
 		}
 		if len(kept.Mutations) > 0 {
 			into.Files = append(into.Files, kept)
 		}
 	}
-}
-
-func normalizeStatus(s string) string {
-	return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", "_"))
 }
 
 // otherFiles lists the Go files of a package that the change did NOT touch, so the runner

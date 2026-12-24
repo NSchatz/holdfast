@@ -19,7 +19,7 @@ func sliceCfg() mutation.Config {
 
 func TestSliceReports_EachSliceIsScoredFromItsOwnFilesOnly(t *testing.T) {
 	files := []mutation.FileReport{
-		{FileName: "internal/engine/verify.go", Killed: 6, Lived: 1, NotCovered: 3, NotViable: 1, TimedOut: 2},
+		{FileName: "internal/engine/verify.go", Killed: 6, Lived: 1, NotCovered: 3, TimedOut: 2, Unjudged: 1},
 		{FileName: "internal/engine/swap.go", Killed: 1, Lived: 2},
 		{FileName: "internal/engine/encode.go", Killed: 100},
 		{FileName: "internal/node/hub.go", Lived: 100},
@@ -29,7 +29,7 @@ func TestSliceReports_EachSliceIsScoredFromItsOwnFilesOnly(t *testing.T) {
 		t.Fatalf("got %d slice reports, want 1", len(got))
 	}
 	sr := got[0]
-	if sr.Package != "internal/engine" || sr.Killed != 7 || sr.Lived != 3 || sr.NotCovered != 3 || sr.NotViable != 1 || sr.TimedOut != 2 {
+	if sr.Package != "internal/engine" || sr.Killed != 7 || sr.Lived != 3 || sr.NotCovered != 3 || sr.TimedOut != 2 || sr.Unjudged != 1 {
 		t.Fatalf("slice counts = %+v, want only verify.go and swap.go summed", sr)
 	}
 	if sr.Score == nil || *sr.Score != 70 || sr.Verdict != mutation.VerdictPass {
@@ -51,26 +51,13 @@ func TestGradeReport_ASliceBelowTheFloorRedsADomainAboveIt(t *testing.T) {
 	var rr runnerReport
 	rr.MutantsKilled, rr.MutantsLived = 95, 5
 	add := func(name string, killed, lived int) {
-		f := struct {
-			FileName  string `json:"file_name"`
-			Mutations []struct {
-				Line   int    `json:"line"`
-				Column int    `json:"column"`
-				Type   string `json:"type"`
-				Status string `json:"status"`
-			} `json:"mutations"`
-		}{FileName: name}
+		f := runnerFile{FileName: name}
 		for i := 0; i < killed+lived; i++ {
 			st := "KILLED"
 			if i >= killed {
 				st = "LIVED"
 			}
-			f.Mutations = append(f.Mutations, struct {
-				Line   int    `json:"line"`
-				Column int    `json:"column"`
-				Type   string `json:"type"`
-				Status string `json:"status"`
-			}{Line: i + 1, Column: 1, Type: "CONDITIONALS_BOUNDARY", Status: st})
+			f.Mutations = append(f.Mutations, runnerMutant{Line: i + 1, Column: 1, Type: "CONDITIONALS_BOUNDARY", Status: st})
 		}
 		rr.Files = append(rr.Files, f)
 	}

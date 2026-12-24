@@ -36,7 +36,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)" || { echo "::error::mutation selftest: mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
 
-declared=27
+declared=29
 pass=0; failed=0
 repo="$work/repo"
 out=""
@@ -160,8 +160,9 @@ echo "mutation selftest: defeating the gate inside $repo"
 # failed test, counts more than the one kill there is.
 tiny="$work/tiny"
 tiny_git() { git -C "$tiny" -c user.email=selftest@invalid -c user.name=selftest "$@"; }
-mkdir -p "$tiny/scripts/probe"
+mkdir -p "$tiny/scripts/probe" "$tiny/internal"
 cp "$repo/go.mod" "$repo/go.sum" "$repo/.gremlins.yaml" "$tiny/"
+cp -r "$repo/internal/diskfree" "$tiny/internal/"
 cp -r "$repo/scripts/mutation" "$repo/scripts/mutation-gate" "$repo/scripts/mutation.sh" "$tiny/scripts/"
 tiny_git init -q && tiny_git add -A && tiny_git commit -q --no-verify -m "the gate" \
   || { echo "::error::mutation selftest: could not make the tiny module - it did NOT run" >&2; exit 1; }
@@ -193,7 +194,24 @@ PROBETEST
 tiny_git add -A && tiny_git commit -q --no-verify -m "the probe"
 cmd=("$tiny/scripts/mutation.sh" --version "$pin" --mode diff --ref HEAD~1 --out "$tiny/mutation-report.json")
 run_expect 3 AC-7 "the mutant a test asserts on is killed, and the one no test can catch lives" \
-  'killed 1, lived 1,' '50\.00%' 'BELOW the floor'
+  'killed 1, lived 1,' '50\.00%' 'BELOW the floor' 'main.go:9:[0-9]+ ARITHMETIC_BASE'
+
+# The same module, with a linker that fails for the mutants and for nothing else: theirs is the
+# one `go test` that is given an overlay. No test ran, so nothing was caught.
+cat > "$work/no-room-to-link" <<'LINKER'
+#!/usr/bin/env bash
+if [ "${1##*/}" = link ] && [ "$2" != "-V=full" ] \
+   && tr '\0' ' ' < "/proc/$PPID/cmdline" | grep -q -- ' -overlay '; then
+  echo "link: write probe.test: no space left on device" >&2
+  exit 1
+fi
+exec "$@"
+LINKER
+chmod +x "$work/no-room-to-link"
+cmd=(env GOFLAGS="${GOFLAGS:-} -toolexec=$work/no-room-to-link" "$tiny/scripts/mutation.sh" --version "$pin" --mode diff --ref HEAD~1 --out "$tiny/mutation-report.json")
+run_expect 5 AC-7 "a mutant whose test binary cannot be linked is no kill, it is NOT MEASURED" \
+  'NOT MEASURED' 'main.go:6:[0-9]+ ARITHMETIC_BASE.*NOT VIABLE'
+refute_output AC-7 "a run that could not link reports no score at all" 'mutation score [0-9]'
 
 # --- 1-4. the floor still bites, in both modes (AC-2) ---------------------------------
 # 60% against a floor of 70% is the whole point of the gate. It has to name both numbers:
