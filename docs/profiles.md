@@ -639,8 +639,7 @@ unless you set it and a root that sets it earns a startup notice saying what tha
 SKIPPED unless the root also sets `downscale_acknowledged: true`. The README states the whole
 posture under [its own anchor](../README.md#downscaling-posture), which is the one place it is
 written down; a height that is not a positive EVEN whole number of pixels is refused at start,
-because every pixel format this build encodes to is 4:2:0 and has no representation for an odd
-dimension.
+because a 4:2:0 picture, which nearly every film is, has no representation for an odd dimension.
 
 A rule may not move the VMAF floors or anything else about the perceptual gate: `vmaf_enable`,
 `min_vmaf`, `vmaf_min_pool`, `vmaf_min_chroma`, `vmaf_subsample` and `vmaf_model` inside a rule
@@ -1015,9 +1014,10 @@ health_sweep_workers: 1          # decodes at once (1-16; 0 means the default of
 ```
 
 Two daemon-wide keys, read by `holdfast serve` only. With `health_sweep_interval_hours` above 0,
-the daemon fully decodes every source the enumeration offers - the set a scan would offer, path
-filters included - every that many hours, measured from the end of the previous sweep, and
-records each file as `ok`, `corrupt` or `unreadable` with the reason. It is **report only**: it
+the daemon decodes the video of every source the enumeration offers to its end - the set a scan
+would offer, path filters included - every that many hours, measured from the end of the previous
+sweep, and records each file as `ok`, `corrupt` or `unreadable` with the reason. Audio and subtitle
+tracks are read and not decoded, so damage inside one is not found. It is **report only**: it
 never moves, renames, deletes, repairs or touches a file, and nothing it records changes what the
 encode pipeline does. The results are served at `GET /api/health`
 ([docs/api-reference.md](api-reference.md#health)), counted by the `holdfast_health_sweep_*`
@@ -1087,15 +1087,16 @@ sonarr_url: ""        # with sonarr_api_key: RescanSeries for the owning series 
 plex_url: ""          # with plex_token: a partial scan after a swap, and the play hold
 ```
 
-Nine daemon-wide keys, all off by default: `radarr_url`, `radarr_api_key`, `radarr_path_map`,
-`sonarr_url`, `sonarr_api_key`, `sonarr_path_map`, `plex_url`, `plex_token` and `plex_path_map`.
+Twelve daemon-wide keys, all off by default: `radarr_url`, `radarr_api_key`, `radarr_path_map`,
+`sonarr_url`, `sonarr_api_key`, `sonarr_path_map`, `plex_url`, `plex_token`, `plex_path_map`,
+`jellyfin_url`, `jellyfin_api_key` and `jellyfin_path_map`.
 A target is on when its address and its credential reference are both set. None of them is a
 profile knob: a library root cannot carry one, none moves a profile digest, and none re-opens a
 terminal row. They are read by `run` and `serve` alike. What each sends, the path maps, the play
 hold and the warning to read before enabling an arr target are in
 [docs/post-swap-hook.md](post-swap-hook.md).
 
-`webhook_token` is a tenth daemon-wide key on the same terms, used by `serve` only: a credential
+`webhook_token` is one more daemon-wide key on the same terms, used by `serve` only: a credential
 reference that turns on the Sonarr and Radarr webhook intake, which reads `sonarr_path_map` and
 `radarr_path_map` in reverse ([docs/docker.md](docker.md#telling-holdfast-about-one-file-sonarr--radarr)).
 
