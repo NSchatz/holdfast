@@ -233,6 +233,16 @@ holdfast-slices:
       - TestTwoNames_RequeueLeavesTheRowOfAnEarlierFile
       - TestTwoNames_RequeueNamesARowItCannotPlace
       - TestTwoNames_TooManyNamesAreSaidOnce
+      - TestTwoNames_AMountMetUnderAnotherNameIsAway
+      - TestTwoNames_ALinkThatLeadsElsewhereIsNoRemovedName
+      - TestTwoNames_StorageThatGoesAwayDuringTheLookIsAway
+      - TestTwoNames_AFileOutsideAPassIsAskedAboutAfresh
+      - TestTwoNames_AFilmWithheldInAnotherCaseIsWithheld
+      - TestTwoNames_APassSaysHowManyFilmsWait
+      - TestTwoNames_ASubmissionSaysWhichNameHoldsTheFilm
+      - TestTwoNames_RequeueOfAFileAProtectedRowHolds
+      - TestTwoNames_RequeueOfAPathThatIsNotThere
+      - TestDecided_ARowUnderAnotherNameCountsToo
       - TestUndoTwoNames_NothingIsSwappedWithoutTheLink
       - TestLinkRule_WhoMayLinkAFile
       - TestLinkRule_AgreesWithTheKernel

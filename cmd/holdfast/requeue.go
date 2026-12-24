@@ -61,7 +61,8 @@ back, so whatever failed that encode will be attempted again.
 A scan already re-opens a row whose recorded decision inputs no longer match the
 configuration, so this is for what that cannot reach. Three rows are never re-opened, by
 this command or by any configuration change: a job parked indeterminate, a swap recorded
-applied-despite-error, and a file an operator restored through the undo window.
+applied-despite-error, and a file an operator restored through the undo window. A path
+whose file one of them holds, under any of its names, is refused and nothing is changed.
 `
 
 func cmdRequeue(args []string, stdout, stderr io.Writer) int {

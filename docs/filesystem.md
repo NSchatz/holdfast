@@ -302,31 +302,53 @@ Five consequences worth knowing:
   again, and a bind loop or a symlink cycle terminates instead of running for
   ever. The same bound applies to the scan that follows: a source is enumerated
   only from a directory that this run's startup walk traversed successfully.
-- A folder with several names is covered under one, and a submission may use another. A path you
-  withheld, an original you restored and a failure that is parked hold the file under **every name
-  the walk met**. A name stops counting once it leads to another file, or is gone from storage that is
-  present, such as a removed link. While its storage is away or cannot be read it still counts: a file
-  the ledger holds by that name is left for the next scan, and the log names it. If the name is gone
-  for good and the log still says so, remove the empty folder it was mounted at and restart holdfast,
-  or stop withholding that path: that is the way out where the withheld file itself was deleted and
-  there is no empty folder to remove.
-  That holds after a restart too, when the walk could not meet the name: a withheld, restored or
-  parked path with the file name of the film at hand is asked about in the same way. **The exception**
-  is a start while the drive is away and its mountpoint is gone with it, as with an automounter that
-  removes it, or holds a stray file. The name then looks deleted, and the film is encoded. A fixed
-  mountpoint that stays empty while the drive is away is the safe setup. A pass reads these paths
-  once, so one that is withheld during a pass, by a name this start did not meet, counts from the
-  next pass. A withholding
-  records a path only, so while its storage is away **every film with that file name waits**. A folder
-  that is left empty counts as storage that is away, until it is removed or holds something. A path
-  under no configured root, or in an excluded folder, holds the film only while it can be reached and
-  leads to it. The same file name in another case, on storage
-  that ignores case, does not count. Past about 32 names of one folder some are not followed, which is
-  a warning in the log.
+- A folder with several names is covered under one of them, and a submission may use another. What the
+  ledger holds a file by counts under each: see [A folder with several names](#a-folder-with-several-names).
 - Each file costs one look at its directory before its job starts, and one before its
   swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the
   walk pays nothing beneath it - and neither does any scan after it.
+
+## A folder with several names
+
+A link inside the library, or a bind mount, gives a folder a second name. The startup walk covers the
+folder under the name it meets first. A path you withheld, an original you restored, a failure that is
+parked and a film that is already decided hold the file under **every name the walk met**. The log
+line names the one it is recorded by.
+
+A name stops counting once it leads to another file, or is gone from storage that is present, such as
+a removed link. **While its storage is away or cannot be read it still counts**: a film the ledger holds
+by that name is left for the next scan. The log warns of such a name once, every scan says how many
+films it left (`films`), and a submission of such a film is warned of each time.
+
+What ends the wait:
+
+| What is at that name | What to do |
+|---|---|
+| A drive or a share that is away | Bring it back. The next scan looks again. |
+| An empty folder, because the films in it were deleted | Remove the folder, or put something in it. An empty folder can be the mountpoint of a drive that is away, so it counts as one. |
+| A mountpoint of a mount that is gone for good | Remove it and restart holdfast. A mount that left together with its mountpoint counts as away until the restart. |
+| Anything else | Stop withholding the path (`DELETE /api/exclusions`) if you withheld it, or `holdfast requeue` it if a failure is parked there. |
+
+Worth knowing:
+
+- A withholding records a path and nothing else. So while that path cannot be looked at, **every film with
+  that file name waits**, `S01E01.mkv` in every show. A restored or parked path records the file's size
+  and time, and holds only a file with both.
+- The walk cannot meet a name whose storage is away at the start. So a withheld, restored or parked path
+  with the file name of the film at hand is asked about as well, whether the walk met it or not. A scan
+  reads these paths once: one you withhold during a scan, by a name this start did not meet, counts from
+  the next.
+- **The exception** is a start while a drive is away and its mountpoint is gone with it, as with an
+  automounter that removes it, or holds a stray file. The name then looks deleted, and the film is
+  encoded. A fixed mountpoint that stays empty while the drive is away is the safe setup.
+- A name in a folder that `exclude_paths` keeps out is no name of the film. A withheld, restored or
+  parked path in one, or under no configured root, holds the film only while it can be reached and
+  leads to it.
+- On storage that ignores case, a withheld, restored or parked path counts in another case too. A film
+  that is only done or skipped does not: found in another case, it is looked at once more.
+- About 32 names of one folder are followed. Past that the log warns once, a row under a name that was
+  not followed is missed, and a withheld, restored or parked path that is not there counts as away.
 
 ## Storage that goes away
 

@@ -186,8 +186,10 @@ rather than a guess at which one you meant.
 A path means the file, whichever name of its folder you use: rows written for the same file under
 another name, through a link or a bind mount, are re-opened with it and printed. Where such a row's
 path cannot be looked at, it is printed as left alone, because it may hold the file still; requeue
-that path too. `--guard` and `--failed` choose rows and not files, so a row under another name can
-still hold a file they re-opened; they say so, and a requeue with the path re-opens every name.
+that path too. The same goes for rows of a file with that name, size and time where it is the path you
+named that cannot be looked at. `--guard` and `--failed` choose rows and not files, so a row under
+another name can still hold a file they re-opened; they say so, and a requeue with the path re-opens
+every name.
 
 It re-opens by the same mechanism a configuration change does - clearing what the row
 recorded - rather than by deleting the row, which would take a `done` row's contribution to
@@ -206,6 +208,8 @@ It **refuses**, non-zero and having changed nothing, when:
   back in the pipeline when nothing about it has changed;
 - a `--guard` token is not one this build recognises - naming the ones it does, because a
   typo and an empty match set are different problems;
+- a row it never re-opens holds the file, under the path you named or under another name of it. The rows
+  beside that one are left as they are: re-opening them would not bring the file back;
 - there is no selector at all. Re-opening the whole ledger is not something anybody types
   by accident;
 - there is more than one selector. Acting on one of them would hand you a different set from

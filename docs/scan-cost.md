@@ -29,8 +29,7 @@ re-opened - the file is handed to a worker and costs what it always did:
   count.
 - **one store READ**, of the withheld paths (`PathIsExcluded`). A file in a folder the startup walk
   met under several names, through a link or a bind mount, costs that read and one of its row for
-  each other name too. The feed asks about the name it lists only, so a file that is settled under
-  another name is handed to a worker, and costs this, on every scan.
+  each other name too.
 - **one store CLAIM**, which for a file whose row is terminal and whose recorded decision
   inputs still match is a `BEGIN` / `SELECT` / `ROLLBACK` that writes nothing.
 - **no store WRITE at all.** A file that needs nothing done issues no write statement.
@@ -40,6 +39,11 @@ the feed takes **one filesystem attribute read** to confirm the file on disk is 
 file that row describes, and then hands it to nobody. The withheld-paths read and the claim
 transaction are not issued at all, because no worker runs. A file whose bytes have changed
 since that row keys to none of them and is offered exactly as an unseen file is.
+
+A row under **another name** the startup walk met the folder by counts the same way
+([A folder with several names](filesystem.md#a-folder-with-several-names)). It is asked for only
+where no row under the listed name settles the file, and costs one indexed read and two or three
+attribute reads for each other name. A library whose folders have one name each never pays it.
 
 **Under a root whose rules band on the source height** the configuration in force depends on how
 tall the file is, and a worker finds that out with an `ffprobe` process per file. The feed takes
@@ -65,11 +69,14 @@ holds costs no probe; a file still to be decided pays its probe and asks the que
 time when its turn comes. See
 [docs/design/queue-order.md](design/queue-order.md#decided-files).
 
-Nothing here nests and no per-file work grows with the size of the library or of the
-ledger. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo
+Nothing here nests, and with one exception no per-file work grows with the size of the library or of
+the ledger. The exception is a film with the file name of paths the ledger holds a file by: each of
+those paths is looked at once for each such film. It takes a library that calls all its films alike,
+and has many of them withheld or parked, to notice. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo
 window's expiry sweep, the temp sweep, and one read of the ledger for the paths it holds a file by
 (withheld, restored, parked), once per pass whatever the library holds. A file submitted outside a
-pass takes that ledger read for itself.
+pass takes that ledger read for itself: it can be held by a name this start did not meet, and only the
+ledger has that name.
 
 The store work is SERIALIZED. The ledger is opened with a single write connection
 (`SetMaxOpenConns(1)`), deliberately, because the claim's mutual exclusion is the only
