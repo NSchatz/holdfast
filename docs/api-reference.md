@@ -3,7 +3,7 @@
 Every endpoint the daemon answers, what every field on a job row means, what the
 whole-ledger figures are computed over, how the ledger is bounded, how to take the
 record elsewhere, and the observability and scheduling surfaces. This is the
-per-field reference `README.md` points at rather than restates.
+per-field reference the other documents point at rather than restate.
 
 ### The HTTP surface
 
@@ -98,7 +98,7 @@ build can record is here, and a token with no row fails the documentation check.
 | `low-bitrate` | the source is below `min_bitrate_kbps`: there is nothing worth reclaiming |
 | `hardlinked` | the source has more than one link and `skip_hardlinked` is on - replacing it by rename would break the link and reclaim nothing |
 | `symlinked-source` | the source is a symbolic link; the swap would replace the LINK and orphan its target |
-| `interlaced` | the source is interlaced and no `deinterlace` is configured for its root (see the README's interlacing posture) |
+| `interlaced` | the source is interlaced and no `deinterlace` is configured for its root ([on request](features.md#interlacing-posture)) |
 | `telecine-cadence` | a deinterlace was configured and the source is telecined, or its cadence could not be established either way. Both need inverse telecine rather than a deinterlace, which this build does not do |
 | `unknown-field-order` | ffprobe could not establish whether the source is progressive or interlaced, so encoding it either way would be a guess |
 | `dolby-vision` | a Dolby Vision source this build does not carry: the job's encoder is not `cpu` (only libx265 carries the RPU), the root is remux-only, or it is profile 5, a profile 8 whose base layer is not HDR10-compatible, another profile, or a configuration record that could not be read ([docs/design/dynamic-hdr.md](design/dynamic-hdr.md)) |
@@ -157,7 +157,7 @@ instead of trusting it. Every terminal row in `/api/history` (and in the SSE sna
 | `downscale_scaler` | a job that scaled | the resampler that did it (`lanczos`). Two resamplers produce two different pictures from one source, so "scaled" with none named is not a provenance claim. The dimensions it produced are `output_width`/`output_height`. `null` on a job that scaled nothing, which `downscaled: false` already states |
 | `vmaf_scored_width`, `vmaf_scored_height` | a job that scaled and was then scored | the resolution the **perceptual comparison was made at**, which for such a job is the SOURCE's: the output is scaled back UP to meet the source and scored there, against the source exactly as it is, so the figures carry what the scaling cost. Scoring against a source resampled DOWN to meet the output would hide it, and nothing else on this row distinguishes those two numbers. `null` on every job that scaled nothing, whose comparison was made at the size `output_width`/`output_height` already state |
 | `guard_attributes`, `guard_time_resolution` | any job that reached the swap | which source attributes the source-mutation guard compared (`size,mtime`) and the resolution of the timestamp it compared (`1s`) - the granularity that check actually achieved |
-| `guard_residual_window` | as above | which of the two documented residual windows applies to the storage the guard ran against: `residual-window-local` or `residual-window-network`. A **class label**, never a duration - see [docs/filesystem.md](docs/filesystem.md#residual-window-local) |
+| `guard_residual_window` | as above | which of the two documented residual windows applies to the storage the guard ran against: `residual-window-local` or `residual-window-network`. A **class label**, never a duration - see [docs/filesystem.md](filesystem.md#residual-window-local) |
 | `swap_cause` | a swap failure with a distinct cause | today only `cross-filesystem` - the temp and the target were not on the same mounted filesystem. Absent for every other failure |
 | `library_root` | any row this build decided, and an encoding or verifying row | the **cleaned path of the library root** whose profile decided the file. `null` when it was not recorded: a row written before per-library profiles existed, one no profile decided (a `restored-original` skip is an operator's act, not a gate's), or a `probing` row, whose attempt has not decided yet |
 | `profile_digest` | as above | a stable identifier for that root's **resolved** overridable knobs. `null` on the same rows `library_root` is null on |
@@ -981,8 +981,10 @@ Beside the fields above the summary carries the held figure and a block per conf
   when the poll state could not be; the response is still `200`.
 - **`undo_kept_without_copy`** counts the originals kept past their undo window because the copy each was
   swapped for is not there to take its place ([docs/undo.md](undo.md#the-copy-is-looked-at-first)):
-  `copy_missing` and `copy_missing_bytes`, `copy_damaged` and `copy_damaged_bytes`. Each is kept
-  until it is restored or deleted by hand, or its copy or another version is there again. `null` when the retention table could not be read.
+  `copy_missing` and `copy_missing_bytes`, `copy_damaged` and `copy_damaged_bytes`. Damaged is a file at
+  the copy's path that is empty, mostly never written or much smaller than the copy was. Each original is
+  kept until it is restored or deleted by hand, or its copy or another version is there again. `null` when
+  the retention table could not be read.
 - The SSE snapshot carries the top-level `bytes_held_by_undo_window` and not the per-root block: a frame is
   published on every state change, and a filesystem read per root per frame is a cost no subscriber asked
   for.
@@ -1108,7 +1110,7 @@ the source path and decides between four outcomes, and only one of them may say 
 
 An unrecognised filesystem counts as **not local**: a false warning costs you a look, a false clear costs
 you a film. The set this build recognises as local is the **same one** the startup check prints and
-[docs/filesystem.md](docs/filesystem.md#filesystem-types-this-build-classifies-local) states - there is
+[docs/filesystem.md](filesystem.md#filesystem-types-this-build-classifies-local) states - there is
 exactly one such set in the binary, read by the startup check and by the swap-time and guard-time
 lookups alike. NFS and SMB/CIFS are known to be network-backed; anything in neither set is
 undetermined, and therefore not local.
@@ -1336,9 +1338,9 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   | `holdfast_bytes_held_by_undo_window` | bytes the undo window is still HOLDING, read at scrape time | why free space has not gone up. A retained original is a second link to the source's bytes, so reclaimed space is not returned to the filesystem until the window releases it. Falls as originals age out, but for those `holdfast_undo_originals_kept_without_copy` counts |
   | `holdfast_undo_originals_held_past_window` | retained originals whose undo window has closed and that `undo_retain_until_played` still holds, read at scrape time | how many swaps are waiting on a playback (or the ceiling, or the floor) before their original goes ([docs/undo.md](undo.md#retain-until-played)). Absent unless `undo_retain_until_played` is set |
   | `holdfast_bytes_held_past_undo_window` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` held only because the retention kept it past the window: the space a playback, the ceiling or `undo_retain_min_free_gb` will return. Absent on the same terms |
-  | `holdfast_undo_originals_kept_without_copy{reason}` | retained originals kept past their undo window because the copy each was swapped for is gone (`copy-missing`) or empty or much smaller than it was (`copy-damaged`), read at scrape time | each may be the last copy of a film, and no window ends it: it is kept until it is restored or deleted by hand, or its copy or another version is there again ([docs/undo.md](undo.md#the-copy-is-looked-at-first)). Alert on anything above 0 |
+  | `holdfast_undo_originals_kept_without_copy{reason}` | retained originals kept past their undo window because the copy each was swapped for is gone (`copy-missing`), or empty, mostly never written or much smaller than it was (`copy-damaged`), read at scrape time | each may be the last copy of a film, and no window ends it: it is kept until it is restored or deleted by hand, or its copy or another version is there again ([docs/undo.md](undo.md#the-copy-is-looked-at-first)). Alert on anything above 0 |
   | `holdfast_bytes_kept_without_copy{reason}` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` that no window will return |
-  | `holdfast_health_sweep_files_checked_total{result}` | files the library health sweep fully decoded and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
+  | `holdfast_health_sweep_files_checked_total{result}` | files whose video the library health sweep decoded to the end and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
   | `holdfast_health_sweep_corrupt_files` | files the newest FINISHED health sweep found corrupt, read at scrape time | the damage the library holds as of that sweep. Absent until a sweep has finished: nobody having looked is not zero. Alert on any rise |
   | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, and [folders](design/health-sweep.md#unread-folders) counted as one each, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |
   | `holdfast_health_sweep_last_completed_timestamp_seconds` | Unix time the newest health sweep finished, read at scrape time | whether the sweep is keeping up. Older than the interval plus a sweep's length means it is not; absent until one has finished |

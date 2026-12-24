@@ -37,14 +37,11 @@ Each version has one home, and the gate reads it from there:
 | pnpm | `packageManager` in `web/package.json`, with its sha512 | corepack, which refuses a package that does not hash to it. pnpm 12's package is a launcher: it fetches the native pnpm of that version and checks it against npm's registry signatures, so the hash pins the launcher and the version pins the rest |
 | Svelte, Vite and every other package | exact versions in `web/package.json` | `pnpm install --frozen-lockfile` against the committed `web/pnpm-lock.yaml` |
 
-The versions were read from the npm registry and the Node release index on 2026-10-03
-(`npm view <package> dist-tags time`, https://nodejs.org/dist/index.json). Node 24 is the Active
+Dependabot proposes each newer version (`.github/dependabot.yml`). Node 24 is the Active
 LTS line until 2026-10-20 and Node 26 becomes LTS on 2026-10-28
 (https://raw.githubusercontent.com/nodejs/Release/main/schedule.json, read 2026-09-29).
-TypeScript is held at 6.x: `svelte-check` 4.7.6 declares the peer range `^5.0.0 || ^6.0.0` and
-`typescript-eslint` 8.71.0 declares `<6.1.0`, so neither accepts TypeScript 7 (`npm view`, read
-2026-10-03). `eslint` is one release behind the newest, which was under a day old when the pins
-were taken and so not installable under the rule below.
+TypeScript is held at 6.x by `typescript-eslint`, which declares the peer range `<6.1.0`
+(8.76.0). `svelte-check` 4.8.1 would accept 7.1 and later.
 
 `scripts/ui.sh` runs every step on exactly the pinned Node and pnpm. It takes them from `PATH`
 where they are the pinned versions, from corepack or from mise where they are not, and refuses

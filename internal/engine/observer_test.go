@@ -274,8 +274,8 @@ func TestObserver_SkippedJobRecordsWhichGuardFired(t *testing.T) {
 	}
 }
 
-// TRANSCODE-13: a FAILED job must record the ERROR that failed it. The README documents
-// /api/history as returning terminal jobs "with reason" - this is the half of that claim
+// TRANSCODE-13: a FAILED job must record the ERROR that failed it. docs/api-reference.md
+// documents a reason for each terminal job /api/history returns - this is the half of that claim
 // the engine has to supply.
 func TestObserver_FailedJobRecordsTheError(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)

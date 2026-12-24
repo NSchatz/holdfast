@@ -41,7 +41,7 @@ const (
 	// DownscaleDocFile is where the statement lives today. It is named so a failure points
 	// somewhere, and the check is not narrowed to it: the statement is satisfied by the
 	// anchor wherever in the shipped corpus it appears.
-	DownscaleDocFile = "README.md"
+	DownscaleDocFile = "docs/features.md"
 
 	// AnchorDownscale introduces the posture statement. The anchor is a FIXED constant,
 	// because a check free to pick its own anchor per run is a check that can be made to
@@ -86,7 +86,7 @@ var DownscaleClauses = []Clause{
 //
 // That derivation is the whole of AC-9's second half. With no ceiling shipped the statement
 // must say the key is off by default; ship one and the token becomes the height itself, the
-// README stops carrying it, and the check reds - which is exactly what "the single statement
+// document stops carrying it, and the check reds - which is exactly what "the single statement
 // stopped matching the shipped default" means. A constant here could not do that.
 func DownscaleDefaultClause(shippedDefault int) Clause {
 	if shippedDefault <= 0 {

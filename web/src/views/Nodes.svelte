@@ -34,7 +34,7 @@
   />
 
   {#if nodes.result?.kind === "ok"}
-    {@const n = nodes.result.value}
+    {const n = $derived(nodes.result.value)}
     <p data-testid="nodes-enabled">
       {#if n.enabled === null}
         The server did not say whether it takes worker nodes.
@@ -80,7 +80,7 @@
       {#if n.total !== null && n.total.count !== null && n.leases.length > n.total.count}
         Showing {n.leases.length} leases, newest first. {totalBehind(n.total.count, n.total.ageSeconds)}
       {:else if n.total !== null && n.total.count !== null}
-        {@const age = ageNote(n.total.ageSeconds)}
+        {const age = $derived(ageNote(n.total.ageSeconds))}
         Showing {n.leases.length} of {n.total.count} leases, newest first{n.total.cap === null
           ? ""
           : ` (the server sends at most ${n.total.cap})`}{age === "" ? "" : `, total ${age}`}.

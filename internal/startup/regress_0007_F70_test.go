@@ -51,20 +51,14 @@ import (
 // the lookup under test is the production one.
 
 // mountinfoFixture writes a synthetic /proc/self/mountinfo naming exactly one
-// non-local mount and points the production reader at it.
+// non-local mount and points the production reader at it. statfs says the same.
 func mountinfoFixture(t *testing.T, nasMount string) {
 	t.Helper()
 	lines := []string{
 		"1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
 		fmt.Sprintf("2 1 0:42 / %s rw,relatime - nfs4 nas:/films rw", escapeMountField(nasMount)),
 	}
-	path := filepath.Join(t.TempDir(), "mountinfo")
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := mountInfoPath
-	mountInfoPath = path
-	t.Cleanup(func() { mountInfoPath = old })
+	layTable(t, strings.Join(lines, "\n"), shareAt(nasMount))
 }
 
 func escapeMountField(s string) string {

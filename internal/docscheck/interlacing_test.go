@@ -41,8 +41,8 @@ func shippedCorpus(t *testing.T) []string {
 }
 
 // TestInterlacingPostureStatementIsPresent grades [AC-15] of
-// S0107-holdfast-interlacing-decision: the documentation check fails unless the README
-// carries one anchored statement of the interlacing posture, under its own fixed anchor,
+// S0107-holdfast-interlacing-decision: the documentation check fails unless a shipped
+// document carries one anchored statement of the interlacing posture, under its own fixed anchor,
 // carrying a token for each clause it owes.
 //
 // This build can deinterlace a source and then delete the original. A reader deciding
@@ -101,7 +101,7 @@ func TestInterlacingPosture_BitesOnAStatementMissingAClause(t *testing.T) {
 
 // TestGuardTableListsEverySkipToken grades [AC-16] of
 // S0107-holdfast-interlacing-decision: the documentation check fails unless EVERY token in
-// the engine's closed skip vocabulary has a row in the README's guard table.
+// the engine's closed skip vocabulary has a row in the documented guard table.
 //
 // The vocabulary is read from the engine at runtime and never restated here. That is the
 // whole criterion: a grader with the token list inlined passes on the day a third token

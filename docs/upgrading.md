@@ -102,12 +102,16 @@ tries again and repeats it, so stop it while you look.
 - **Each file's storage is checked, not only at the start.** holdfast looks before a file's job
   begins and again before the swap. A file on storage the start did not accept is left alone, with
   a `warn` in the log: [after the start](filesystem.md#after-the-start).
+- **A start can ask for an `allow_non_local` entry it did not ask for before.** If a share is
+  mounted over the folder your disk is mounted in, the path leads to the share, although the disk
+  is still listed. holdfast used to name the disk and start. It now names the share and refuses:
+  [how to tell, and what to do](filesystem.md#hidden-mount).
 - **A drive that goes away no longer looks like deleted files.** holdfast keeps the ledger rows
   and the undo records there, logs a `warn`, and carries on with the rest of the library. Some
   cases stay held until a restart:
   [storage that goes away](filesystem.md#storage-that-goes-away).
-- **Three new skip reasons**, `no-room`, `storage-not-accepted` and `earlier-original-held`. None
-  counts as a failure, and the file is tried again on later scans:
+- **Four new skip reasons**, `no-room`, `storage-not-accepted`, `earlier-original-held` and
+  `undo-leftover-not-removed`. None counts as a failure, and the file is tried again on later scans:
   [the list of reasons](api-reference.md#skip-guards).
 - **With the undo window on, a file can wait.** While holdfast still holds an earlier original for
   the same path, it does not replace the file there:

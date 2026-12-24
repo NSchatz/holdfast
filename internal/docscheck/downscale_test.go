@@ -20,7 +20,7 @@ import (
 // standing in the document next door - which is exactly what happened to the flat non-goal
 // this key replaced, in three spellings across three files.
 
-// TestDownscalePostureStatementIsPresent grades [AC-8]: the README states in its non-goals
+// TestDownscalePostureStatementIsPresent grades [AC-8]: a shipped document states
 // that resolution downscaling is available and off by default, and states the "same content"
 // claim as conditional on it being off.
 //
@@ -147,7 +147,7 @@ func TestDownscalePosture_BitesOnAStatementMissingAClause(t *testing.T) {
 //
 // This is the mutation that matters and it cannot be performed by editing the document: the
 // clause the statement owes is DERIVED from the default, so shipping a ceiling moves the
-// token and the README that still says "off by default" no longer carries it. The test drives
+// token and the document that still says "off by default" no longer carries it. The test drives
 // that by handing the check a different shipped default, which is exactly what a build with a
 // different default would hand it.
 func TestDownscaleDefaultClause_TracksTheShippedDefault(t *testing.T) {
@@ -239,7 +239,7 @@ func TestDownscaleStatedOnce_ReachesTheExampleConfiguration(t *testing.T) {
 		[]string{"Resolution downscaling is available and off by default."})
 
 	// The example as this repository ships it: the keys written, the posture deferred to.
-	keys := "# A root may override max_height and downscale_acknowledged. See the README.\n" +
+	keys := "# A root may override max_height and downscale_acknowledged. See docs/features.md.\n" +
 		"# max_height: 0\n# downscale_acknowledged: false\n"
 	if err := docscheck.CheckDownscaleStatedOnce(
 		append(writeCorpus(t, statement), writeExample(t, keys)), ids); err != nil {

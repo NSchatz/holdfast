@@ -52,7 +52,8 @@ fails, mount information that cannot be read, an overlay, an in-memory
 filesystem, anything in user space (FUSE) - is `undetermined`, and
 `undetermined` is **not local**. That is deliberate and it is the fail-safe
 direction: a false warning costs you one line of configuration, and a false clear
-costs you a film.
+costs you a film. The kernel's list of mounts alone never makes a path `local`:
+the path itself, asked with `statfs`, has to say so too.
 
 Three things that are **not** classifications, and are reported as themselves:
 a configured library root that **does not exist** (reported as missing, never as
@@ -177,6 +178,24 @@ A covered path is not a fixed path. holdfast starts, and it says at startup that
 the no-loss guarantee is **reduced** there. Nothing about the swap becomes safe
 on a network filesystem; what changes is that you were told.
 
+<a id="hidden-mount"></a>
+
+**A start that used to work can ask for a declaration because a share hides your disk.** Say a
+disk is mounted on `/srv/media`, and after it a share on `/srv`. From then on `/srv/media` is a
+plain folder on the NAS. holdfast goes by what the path leads to: it calls the path
+`non-local (nfs4)`, refuses to start and prints the entry that would permit it.
+
+The disk is still in the list of mounts, so `findmnt` and `df` go on naming it. Ask about the
+path itself:
+
+```sh
+stat -f -c %T /srv/media    # the share: nfs, smb2. The disk: xfs, btrfs, zfs, or ext2/ext3 for ext4
+```
+
+To work on the disk, unmount the share and mount it somewhere else, or mount the share first and
+the disk after it. Add the entry only if holdfast is to work on the share. A disk that hides a
+share needs no entry, and one made for that share is then reported as unnecessary.
+
 One refusal no declaration lifts: a path holdfast **cannot inspect** at all
 (permission denied), and a configured library root it cannot **list**. An opt-in
 permits a run on storage that is not local; it never permits a run on a path
@@ -293,7 +312,7 @@ appeared in between is enumerated by the next scan, not that one: every later
 scan in a `serve` process lists for itself, so the wait is until the next scan
 rather than until the next restart.
 
-Five consequences worth knowing:
+Four consequences worth knowing:
 
 - On a cold cache over a slow network mount, startup can take a while. That is
   the traversal, not the encoder.
@@ -302,27 +321,6 @@ Five consequences worth knowing:
   again, and a bind loop or a symlink cycle terminates instead of running for
   ever. The same bound applies to the scan that follows: a source is enumerated
   only from a directory that this run's startup walk traversed successfully.
-- A folder with several names is covered under one, and a submission may use another. A path you
-  withheld, an original you restored and a failure that is parked hold the file under **every name
-  the walk met**. A name stops counting once it leads to another file, or is gone from storage that is
-  present, such as a removed link. While its storage is away or cannot be read it still counts: a file
-  the ledger holds by that name is left for the next scan, and the log names it. If the name is gone
-  for good and the log still says so, remove the empty folder it was mounted at and restart holdfast,
-  or stop withholding that path: that is the way out where the withheld file itself was deleted and
-  there is no empty folder to remove.
-  That holds after a restart too, when the walk could not meet the name: a withheld, restored or
-  parked path with the file name of the film at hand is asked about in the same way. **The exception**
-  is a start while the drive is away and its mountpoint is gone with it, as with an automounter that
-  removes it, or holds a stray file. The name then looks deleted, and the film is encoded. A fixed
-  mountpoint that stays empty while the drive is away is the safe setup. A pass reads these paths
-  once, so one that is withheld during a pass, by a name this start did not meet, counts from the
-  next pass. A withholding
-  records a path only, so while its storage is away **every film with that file name waits**. A folder
-  that is left empty counts as storage that is away, until it is removed or holds something. A path
-  under no configured root, or in an excluded folder, holds the film only while it can be reached and
-  leads to it. The same file name in another case, on storage
-  that ignores case, does not count. Past about 32 names of one folder some are not followed, which is
-  a warning in the log.
 - Each file costs one look at its directory before its job starts, and one before its
   swap ([after the start](#after-the-start)).
 - A directory an `exclude_paths` pattern reaches is not listed at all, so the
