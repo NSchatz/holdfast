@@ -29,6 +29,10 @@ import (
 //   - EXCLUDE WINS. A file matched by both lists is excluded, because the fail-safe
 //     direction for a tool that deletes sources is to touch fewer files.
 //
+// SPELLING. A final `/`, a leading `./` and a doubled `/` are read as the folder they
+// name (folderSpelling): the paths weighed here carry none of the three, so a pattern
+// that kept one would match nothing while every report listed it as in force.
+//
 // ANCHORING. A pattern that does not begin with `/` is weighed against the path
 // RELATIVE to the root that contains the file; one that does begin with `/` is weighed
 // against the absolute path. That keeps `/media/movies/4k` - the spelling the operator
@@ -242,11 +246,31 @@ func matchesAny(patterns []string, rootClean, rel, abs string) bool {
 // relative to the root for a pattern that does not begin with `/`, the absolute path for one
 // that does.
 func matchesOne(pattern, rootClean, rel, abs string) bool {
+	pattern = folderSpelling(pattern)
 	target, stop := rel, "."
 	if strings.HasPrefix(pattern, "/") {
 		target, stop = abs, filepath.ToSlash(rootClean)
 	}
 	return matchesSelfOrAncestor(pattern, target, stop)
+}
+
+// folderSpelling is pattern as the folder it names, without the three things a cleaned path
+// never carries: a final `/`, a leading `./` and a doubled `/`. "./" is the root itself. It is
+// read at the match rather than rewritten at load, so what is printed is what was written.
+func folderSpelling(pattern string) string {
+	for strings.Contains(pattern, "//") {
+		pattern = strings.ReplaceAll(pattern, "//", "/")
+	}
+	for strings.HasPrefix(pattern, "./") {
+		pattern = pattern[len("./"):]
+	}
+	switch pattern {
+	case "":
+		return "."
+	case "/":
+		return pattern
+	}
+	return strings.TrimSuffix(pattern, "/")
 }
 
 // matchesSelfOrAncestor reports whether pattern matches the whole of target, or the
