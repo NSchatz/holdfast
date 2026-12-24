@@ -738,23 +738,6 @@ func (e *Engine) nodeFailure(path string, err error) bool {
 	return true
 }
 
-// reportNodePark says, once, that the retry bound has parked a file whose failures came from
-// nodes, naming each node attempt this process saw. The park itself is the existing
-// max_failures machinery's: Claim holds the row out from here on.
-func (e *Engine) reportNodePark(ctx context.Context, path, key string) {
-	_, fails, exists, err := e.Store.Get(ctx, path, key)
-	if err != nil || !exists || e.Cfg.MaxFailures <= 0 || fails < e.Cfg.MaxFailures {
-		return
-	}
-	e.nodeAttemptsMu.Lock()
-	attempts := e.nodeAttempts[path]
-	delete(e.nodeAttempts, path)
-	e.nodeAttemptsMu.Unlock()
-	e.Log.Warn("node: the retry bound parked this file (source untouched); it is held out until "+
-		"`holdfast requeue` offers it again", "file", path, "fail_count", fails, "max_failures", e.Cfg.MaxFailures,
-		"node_attempts", strings.Join(attempts, " "))
-}
-
 // forgetNodeAttempts runs at every terminal outcome of a file: what was remembered about its
 // node attempts is dropped, unless the outcome is the node failure that was just remembered.
 // So the map holds an entry only for a file whose LAST outcome was a failed node attempt, and

@@ -518,7 +518,7 @@ vmaf_enable: false
 	}
 	// What it becomes is the ordinary answer for a file with no video stream, which is the
 	// point: the height refusal stood in front of the guard chain, and now it does not.
-	if after.Reason != FailUnreadable {
+	if !strings.HasPrefix(after.Reason, FailUnreadable+": ffprobe: exit status 1: ") {
 		t.Errorf("the re-opened row reads %q, want %s - the verdict a file with no video stream "+
 			"gets under a root that needs no height", after.Reason, FailUnreadable)
 	}

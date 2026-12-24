@@ -38,6 +38,8 @@ const (
 	SkipSourceDamaged                 = event.SkipSourceDamaged
 	SkipUndoRetentionFailed           = event.SkipUndoRetentionFailed
 	SkipNoRoom                        = event.SkipNoRoom
+	SkipNoPermission                  = event.SkipNoPermission
+	SkipNameTooLong                   = event.SkipNameTooLong
 	SkipStorageNotAccepted            = event.SkipStorageNotAccepted
 	SkipEarlierOriginalHeld           = event.SkipEarlierOriginalHeld
 	SkipUndoLeftoverNotRemoved        = event.SkipUndoLeftoverNotRemoved

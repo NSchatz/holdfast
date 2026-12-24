@@ -125,6 +125,24 @@ const (
 	// its log line, which is at warn because the operator has something to do.
 	SkipNoRoom = "no-room"
 
+	// SkipNoPermission is the permission guard: the system will not let this process put a new
+	// file in the place of this one, or read it. Its folder cannot be written to, the mount is
+	// read-only, or the folder is sticky and the film somebody else's. The usual cause is a
+	// container that runs under another user id than the library's owner. Asked before the encode;
+	// the source is untouched.
+	//
+	// It is a MUTABLE guard, like no-room: the permission is a condition of the host, so the next
+	// scan asks again and the film is taken once it is corrected. What was refused, and whom
+	// holdfast runs as, are in the log line.
+	SkipNoPermission = "no-permission"
+
+	// SkipNameTooLong is the name guard: the file system will not take the name the working file
+	// beside this source would have. Asked before the encode, and of the file system itself.
+	//
+	// It is a MUTABLE guard, like no-room: a library moved to another file system may take the
+	// name, and a renamed file is a new row.
+	SkipNameTooLong = "name-too-long"
+
 	// SkipStorageNotAccepted is the storage check repeated just before the swap, and ahead of
 	// every failure recorded on the way there: while this job ran, the source's directory
 	// stopped being the storage it was when the job started
@@ -269,7 +287,7 @@ const (
 //
 // It is NOT SkipGuards and the two must not be confused. SkipGuards is the smaller set
 // `requeue --guard` accepts, and it deliberately omits the MUTABLE guards (hardlinked,
-// undo-retention-failed, no-room, storage-not-accepted, earlier-original-held, undo-leftover-not-removed,
+// undo-retention-failed, no-room, no-permission, name-too-long, storage-not-accepted, earlier-original-held, undo-leftover-not-removed,
 // operator-excluded) because a requeue has
 // nothing to re-open for a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
 // operation, so a consumer that has to account for every skip this engine can record -
@@ -297,6 +315,8 @@ var SkipVocabulary = []string{
 	SkipSourceDamaged,
 	SkipUndoRetentionFailed,
 	SkipNoRoom,
+	SkipNoPermission,
+	SkipNameTooLong,
 	SkipStorageNotAccepted,
 	SkipEarlierOriginalHeld,
 	SkipUndoLeftoverNotRemoved,

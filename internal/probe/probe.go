@@ -212,13 +212,27 @@ type VideoStream struct {
 // is what an ffmpeg per-stream option is addressed by; Index is the absolute container
 // index, which is what an operator reading a probe sees.
 func (p *Prober) VideoStreams(ctx context.Context, f string) (streams []VideoStream, established bool) {
+	streams, established, _ = p.videoStreams(ctx, f)
+	return streams, established
+}
+
+// videoStreams is VideoStreams, and why ffprobe gave no answer where that is what is missing.
+func (p *Prober) videoStreams(ctx context.Context, f string) (streams []VideoStream, established bool, failed *Unanswered) {
 	out, err := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v",
 		"-show_entries", "stream=index:stream_disposition=attached_pic",
 		"-of", "csv=p=0", "--", f).Output()
-	if err != nil || ctx.Err() != nil {
-		return nil, false
+	if err == nil {
+		err = ctx.Err()
 	}
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+	if err != nil {
+		return nil, false, noAnswer(err, nil)
+	}
+	streams, established = parseVideoStreams(string(out))
+	return streams, established, nil
+}
+
+func parseVideoStreams(out string) (streams []VideoStream, established bool) {
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

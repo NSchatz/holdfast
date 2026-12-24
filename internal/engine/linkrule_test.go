@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -106,6 +107,92 @@ func TestLinkRule_AgreesWithTheKernel(t *testing.T) {
 			}
 			said, did := linkRule{}.refuses(file), os.Link(file, file+".link")
 			if (said != nil) != errors.Is(did, syscall.EPERM) {
+				t.Errorf("the rule says %v, and the kernel %v", said, did)
+			}
+		})
+	}
+}
+
+func TestLinkRule_WhoMayReplaceAFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write to any folder")
+	}
+	const dacOverride = "CapEff:\t0000000000000002\n"
+	const sticky = 0o777 | os.ModeSticky
+	for _, tc := range []struct {
+		name           string
+		folder         os.FileMode
+		status, uidMap string
+		uid            func() int
+		refused        string // in what the refusal says, "" for none
+	}{
+		{"a folder one may write to", 0o755, noCaps, allUIDs, os.Geteuid, ""},
+		{"a folder one may not", 0o555, noCaps, allUIDs, os.Geteuid, "permission denied"},
+		{"and the capability to write anywhere", 0o555, dacOverride, allUIDs, os.Geteuid, ""},
+		{"the capability, and an owner without a number here", 0o555, dacOverride, "4294967290 0 1\n", os.Geteuid, "permission denied"},
+		{"another capability", 0o555, fowner, allUIDs, os.Geteuid, "permission denied"},
+		{"capabilities unknown", 0o555, "", allUIDs, os.Geteuid, ""},
+		{"a sticky folder, one's own film", sticky, noCaps, allUIDs, os.Geteuid, ""},
+		{"a sticky folder, another's film", sticky, noCaps, allUIDs, somebodyElse, "sticky"},
+		{"a sticky folder, another's film, and the capability", sticky, fowner, allUIDs, somebodyElse, ""},
+		{"another's film, and no sticky bit", 0o777, noCaps, allUIDs, somebodyElse, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "lib")
+			film := filepath.Join(dir, "film.mkv")
+			if err := errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(film, nil, 0o600), os.Chmod(dir, tc.folder)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			rule := linkRule{proc: fakeProc(t, "1\n", tc.status, tc.uidMap), uid: tc.uid}
+			err := rule.refusesReplacing(film)
+			if (err != nil) != (tc.refused != "") || err != nil && !strings.Contains(err.Error(), tc.refused) {
+				t.Errorf("refused = %v, want %q", err, tc.refused)
+			}
+		})
+	}
+	if err := (linkRule{}).refusesReplacing(filepath.Join(t.TempDir(), "gone", "film.mkv")); err != nil {
+		t.Errorf("a folder that is not there: %v", err)
+	}
+}
+
+// The rule says what the kernel does, for a folder and a film that are root's or one's own.
+func TestLinkRule_AgreesWithTheKernelAboutReplacing(t *testing.T) {
+	const sticky = 0o777 | os.ModeSticky
+	for _, tc := range []struct {
+		name             string
+		folder           os.FileMode
+		rootsDir, rootsF bool
+	}{
+		{"own folder", 0o755, false, false},
+		{"own folder, read only", 0o555, false, false},
+		{"root's folder", 0o755, true, false},
+		{"root's open folder, root's film", 0o777, true, true},
+		{"own sticky folder, root's film", sticky, false, true},
+		{"root's sticky folder, own film", sticky, true, false},
+		{"root's sticky folder, root's film", sticky, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "lib")
+			film, replacement := filepath.Join(dir, "film.mkv"), filepath.Join(dir, "new.mkv")
+			if err := errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(film, nil, 0o644), os.WriteFile(replacement, nil, 0o644),
+				os.Chmod(dir, tc.folder)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if tc.rootsDir || tc.rootsF {
+					_ = exec.Command("sudo", "-n", "chown", "-R", strconv.Itoa(os.Geteuid()), dir).Run()
+				}
+				_ = os.Chmod(dir, 0o755)
+			})
+			if tc.rootsF {
+				giveToRoot(t, film)
+			}
+			if tc.rootsDir {
+				giveToRoot(t, dir)
+			}
+			said, did := linkRule{}.refusesReplacing(film), os.Rename(replacement, film)
+			if (said != nil) != errors.Is(did, os.ErrPermission) {
 				t.Errorf("the rule says %v, and the kernel %v", said, did)
 			}
 		})

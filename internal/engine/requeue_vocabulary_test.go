@@ -33,6 +33,11 @@ var mutableSkipGuards = map[string]bool{
 	// source and job_min_free_gb. The lever is freeing space, and the next pass re-checks it
 	// whatever a requeue does.
 	"SkipNoRoom": true,
+	// Conditions of this host: the system will not let holdfast replace the file, or the file system
+	// does not take the working file's name. The levers are the permission and the name, and the next
+	// pass asks again whatever a requeue does.
+	"SkipNoPermission": true,
+	"SkipNameTooLong":  true,
 	// A condition of this host: the storage under the file changed while its job encoded. The
 	// lever is the storage or its declaration, and the next pass re-checks it whatever a
 	// requeue does.

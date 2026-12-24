@@ -71,8 +71,9 @@ question green. Watch `/metrics` (Prometheus) or point an external check at `/ap
 `user:` **must be the uid:gid that owns the media**. holdfast encodes to a temp file *next to
 the source* and replaces it with an atomic same-directory rename, so it needs write access to
 the library **directories**, not just the files. Getting this wrong is safe but useless: every
-encode fails at the write step, and every source is left byte-for-byte intact. Once you have corrected
-it, files that used up their attempts wait for [`holdfast requeue --failed`](requeue.md).
+file is skipped `no-permission` before it is encoded, and every source is left byte-for-byte
+intact. The log says which folder, who owns it and whom holdfast runs as. Correct it, and the next
+scan takes the files: nothing has to be requeued.
 
 <a id="ledger-permissions"></a>
 

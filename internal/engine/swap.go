@@ -592,7 +592,8 @@ func crossFilesystemReport(tmp, target string) string {
 // replacement is not known to be in place. Its link stays until an operator decides, so the log
 // and `holdfast resolve` both name it.
 func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string,
-	srcRec, replRec probe.Attributes, renameErr error, out *store.Outcome, retained string, abandon func()) {
+	srcRec, replRec probe.Attributes, renameErr error, out *store.Outcome, retained string, abandon func(),
+	hostStopped func(error) bool) {
 
 	// AC14d: the classification is taken NOW, for THIS swap, never lifted from a record
 	// made earlier in the run or by an earlier job. A NAS mounted beneath a root hours
@@ -652,6 +653,9 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			abandon()
 		}
 		_ = os.Remove(tmp)
+		if replAt == tmp && hostStopped != nil && hostStopped(renameErr) {
+			return
+		}
 		out.Reason = report + " - " + dec.Why
 		if replAt != tmp {
 			// The ext-changing shape, on storage this run positively identified as

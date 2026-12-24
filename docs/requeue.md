@@ -193,6 +193,14 @@ file's own path named it. So a parked file you requeue by name really does come 
 whatever failed that encode will be attempted again - which is the one case where
 re-opening does lead to an encode.
 
+holdfast says when it gives a file up: one `warn` line with the reason and this command, and from
+then on one `info` line for each pass with the number of parked files it met (`parked_files`). A
+full disk, a folder holdfast may not write to and a name that is too long do not park a file. Each
+is a skip the next scan asks again. The exception is a refusal that only the write itself meets,
+after the encode, such as a file server that refuses what its mount allows: another try would cost
+another encode, so it counts. **Files that an earlier build gave up on** for one of these stay parked
+until you requeue them.
+
 It **refuses**, non-zero and having changed nothing, when:
 
 - a path, a guard token or the `--failed` set matches no row - naming what it looked for. A

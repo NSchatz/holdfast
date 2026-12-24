@@ -258,6 +258,8 @@ func TestScratch_TheEncoderWritesToScratchAndNothingReachesTheSourceUntilAccepta
 // AC-B6: the gates reject an encode while a scratch_dir is configured AND the
 // source's own directory is not writable. The job still records the GATE's rejection
 // reason - not a write or permission error - and the directory listing is unchanged.
+// The directory loses its permission while the encode runs: one that never had it costs no
+// encode, and so meets no gate (hostcondition.go).
 //
 // This is what D3's ordering actually buys, stated as a test: nothing is attempted
 // under the source's directory on the reject path, so a directory that would refuse a
@@ -271,12 +273,12 @@ func TestScratch_AGateRejectionIsRecordedAsTheGatesEvenWhenTheSourceDirIsReadOnl
 	before := md5f(t, src)
 	beforeList := listDir(t, root)
 
-	if err := os.Chmod(root, 0o555); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
 	tooBig := EncoderFunc(func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
+		if err := os.Chmod(root, 0o555); err != nil {
+			t.Errorf("chmod: %v", err)
+		}
 		ff(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", in,
 			"-c:v", "libx265", "-preset", "ultrafast",
 			"-x265-params", "log-level=error:lossless=1", "-pix_fmt", "yuv420p", "--", out)

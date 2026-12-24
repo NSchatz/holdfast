@@ -205,13 +205,13 @@ func TestS0167_AC1_ASkipDecidedOffTheSnapshotRecordsTheSourceCodecAndDimensions(
 	}
 
 	// The unreadable-stream-list skip is the one written past the guard chain, off the same
-	// snapshot: the probe answers everything except the stream list.
+	// snapshot: the probe answers everything, and its stream list cannot be read.
 	t.Run("unreadable-stream-list", func(t *testing.T) {
 		root := t.TempDir()
 		src := filepath.Join(root, "ep.mkv")
 		mkH264(t, ffmpeg, src, "8M")
-		blind := blindToStreamList(t, t.TempDir(), ffprobe, "")
-		r := factsEngine(t, ffmpeg, blind, root, plainCfg(root, nil))
+		garbled := garbledStreamList(t, t.TempDir(), ffprobe)
+		r := factsEngine(t, ffmpeg, garbled, root, plainCfg(root, nil))
 		r.process(t, src)
 		wantSourceFacts(t, skippedRow(t, r.ts, src, SkipUnreadableStreamList), ffprobe, src)
 	})

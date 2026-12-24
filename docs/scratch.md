@@ -236,9 +236,19 @@ Two honest limits, stated rather than papered over:
   they share a filesystem. The reservation is conservative: a job's whole source size
   stays reserved even after part of its output has been written, so a nearly full
   filesystem runs fewer jobs at once than it could, never more than fit.
-- **A filesystem can fill from outside holdfast** after a run begins. A scratch write
-  that fails anyway is an ordinary encode failure, which already discards the working
-  file and leaves the source byte-for-byte intact.
+- **A filesystem can fill from outside holdfast** after a run begins. The working file is then
+  discarded and the source left byte-for-byte intact. Where the disk still has too little room,
+  the file is skipped `no-room`. Where it has room again, it is an ordinary encode failure.
+
+The **library's** filesystem has no such check before the encode, because nobody knows yet how large
+the result will be. Where a finished encode does not fit beside its source, the file is skipped
+`no-room`, and holdfast does not encode it again until there is room for that result plus
+`job_min_free_gb`. It remembers the size until it restarts.
+
+Whether the result can be put in the source's place at all is asked before the encode: that holdfast
+may write to that folder and to the scratch directory, and that the working name is not too long.
+If not, the file is skipped `no-permission` or `name-too-long`
+([the list of reasons](api-reference.md#skip-guards)).
 
 ## Storage classification
 

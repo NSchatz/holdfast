@@ -272,6 +272,13 @@ func blindToStreamList(t *testing.T, dir, realFFprobe, pathSub string) string {
 	return delegatingFFprobe(t, dir, realFFprobe, probe.StreamEntries, pathSub)
 }
 
+// garbledStreamList is the ffprobe that answers the stream-list probe with something this build
+// cannot read, which is an answer about the file, where blindToStreamList gives none.
+func garbledStreamList(t *testing.T, dir, realFFprobe string) string {
+	t.Helper()
+	return ffprobeThat(t, dir, realFFprobe, probe.StreamEntries, "", "echo '{\"streams\":[{}]}'; exit 0")
+}
+
 // selectionCfg loads a configuration for one root with the engine-suite defaults these
 // criteria need: nothing is skipped for being small, and the perceptual gate is ON, so a
 // test that observes it not running has observed the SKIP rather than a gate that was off.

@@ -127,11 +127,25 @@ type probeStreams struct {
 // cheap source guards must not pay for it (see VideoProps.AllStreams, which is where the
 // engine reaches it and which memoises it).
 func (p *Prober) Streams(ctx context.Context, f string) (streams []Stream, established bool) {
+	streams, established, _ = p.streams(ctx, f)
+	return streams, established
+}
+
+// streams is Streams, and why ffprobe gave no answer where that is what is missing.
+func (p *Prober) streams(ctx context.Context, f string) (streams []Stream, established bool, failed *Unanswered) {
 	out, err := exec.CommandContext(ctx, p.FFprobe, "-v", "error",
 		"-show_entries", StreamEntries, "-of", "json", "--", f).Output()
-	if err != nil || ctx.Err() != nil {
-		return nil, false
+	if err == nil {
+		err = ctx.Err()
 	}
+	if err != nil {
+		return nil, false, noAnswer(err, nil)
+	}
+	streams, established = parseStreams(out)
+	return streams, established, nil
+}
+
+func parseStreams(out []byte) (streams []Stream, established bool) {
 	var parsed probeStreams
 	if jerr := json.Unmarshal(out, &parsed); jerr != nil {
 		return nil, false

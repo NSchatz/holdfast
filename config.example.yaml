@@ -649,8 +649,11 @@ dry_run: false
 # skip_hardlinked: true      # skip files with >1 hard link (an active seed/dup)
 #
 # max_failures BOUNDS THE RETRIES THAT ARE WORTH SOMETHING, and only those. It governs a
-# failure a later attempt could answer differently - a full disk, an OOM-killed encoder, a
-# store error - and such a file is retried up to this many times before it is parked.
+# failure a later attempt could answer differently - an OOM-killed encoder, an ffprobe that
+# could not start - and such a file is retried up to this many times before it is parked. The
+# log says when a file is parked, and why, and on every pass how many are; `holdfast requeue
+# --failed` takes them up again. A full disk, or a folder holdfast may not write to, is no
+# failure: the file is skipped (`no-room`, `no-permission`) and every scan asks again.
 #
 # A failure this configuration makes FINAL is not retried at all: it parks the file at its
 # FIRST occurrence. Most of what the gate rejects is a pure function of the source bytes,

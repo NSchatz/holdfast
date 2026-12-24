@@ -3,6 +3,7 @@ package probe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -61,7 +62,49 @@ type VideoProps struct {
 	// demuxErr is what the DEMUXER reported at error level while the eager probe ran, read
 	// off the same process's stderr (see ContainerDamage).
 	demuxErr ContainerDiagnostic
+
+	unanswered *Unanswered // see Unanswered
 }
+
+// Unanswered is an ffprobe that gave no answer: it could not be started, was killed, or ended with an
+// error. It is not an answer that could not be read, which says something about the file.
+type Unanswered struct {
+	Err  error  // how the process ended
+	Said string // the first line it wrote to stderr
+}
+
+func (u *Unanswered) Error() string {
+	if u.Said == "" {
+		return "ffprobe: " + u.Err.Error()
+	}
+	return "ffprobe: " + u.Err.Error() + ": " + u.Said
+}
+
+func (u *Unanswered) Unwrap() error { return u.Err }
+
+// AboutTheFile reports whether ffprobe looked at the file and refused it: it ends with status 1 then,
+// and with no other. An ffprobe that ended any other way says nothing about the file.
+func (u *Unanswered) AboutTheFile() bool {
+	var ended *exec.ExitError
+	return errors.As(u.Err, &ended) && ended.ExitCode() == 1
+}
+
+// noAnswer is the Unanswered for a probe that ended with err, nil where it answered.
+func noAnswer(err error, stderr []byte) *Unanswered {
+	if err == nil {
+		return nil
+	}
+	if ended := (*exec.ExitError)(nil); len(stderr) == 0 && errors.As(err, &ended) {
+		stderr = ended.Stderr // where the command was given no writer of its own
+	}
+	first, _, _ := bytes.Cut(bytes.TrimSpace(stderr), []byte("\n"))
+	return &Unanswered{Err: err, Said: string(first[:min(len(first), maxDiagnosticLine)])}
+}
+
+// Unanswered is why the scalar probe, VideoStreams or AllStreams established nothing, where the
+// reason is that ffprobe gave no answer, and nil otherwise. The first one is kept: what a snapshot
+// is asked for next, it is asked for because the one before it answered.
+func (vp *VideoProps) Unanswered() *Unanswered { return vp.unanswered }
 
 // ContainerDiagnostic is what a source's demuxer reported at error level while the snapshot
 // probe read it: the container named, the first message it logged and how many it logged.
@@ -114,8 +157,8 @@ func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 	// needs anyway). The bit_rate container fallback and the side-data probes are
 	// deferred to first access - an already-target-codec file returns at the codec
 	// guard having paid exactly this one probe.
-	fields, diag := p.scalarFields(ctx, f)
-	return &VideoProps{p: p, ctx: ctx, f: f, fields: fields,
+	fields, diag, failed := p.scalarFields(ctx, f)
+	return &VideoProps{p: p, ctx: ctx, f: f, fields: fields, unanswered: failed,
 		demuxErr: diag.fromDemuxer(fields["format_name"], fields["codec_name"])}
 }
 
@@ -132,17 +175,17 @@ func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 // yields no fields and NO diagnostics: a line a probe wrote before it was stopped is not an
 // answer about the file, and reporting it would call a file damaged on the strength of a
 // probe nobody let finish.
-func (p *Prober) scalarFields(ctx context.Context, f string) (map[string]string, *diagnostics) {
+func (p *Prober) scalarFields(ctx context.Context, f string) (map[string]string, *diagnostics, *Unanswered) {
 	m := map[string]string{}
 	diag := &diagnostics{}
 	cmd := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", snapshotEntries, "-of", "default=nw=1", "--", f)
 	cmd.Stderr = diag
 	out, err := cmd.Output()
-	if err != nil {
-		return m, &diagnostics{}
-	}
 	diag.flush()
+	if err != nil {
+		return m, &diagnostics{}, noAnswer(err, []byte(diag.line))
+	}
 	for _, line := range strings.Split(string(out), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -150,7 +193,7 @@ func (p *Prober) scalarFields(ctx context.Context, f string) (map[string]string,
 		}
 		m[strings.TrimSpace(k)] = strings.TrimSpace(v)
 	}
-	return m, diag
+	return m, diag, nil
 }
 
 // ContainerDamage returns what the source's DEMUXER reported at error level while the
@@ -189,6 +232,7 @@ const maxDiagnosticLine = 4096
 // one that complains once.
 type diagnostics struct {
 	partial []byte
+	line    string // the first line, whoever wrote it
 	first   map[string]string
 	count   map[string]int
 }
@@ -221,7 +265,11 @@ func (d *diagnostics) flush() {
 	if len(d.partial) == 0 {
 		return
 	}
-	name, msg, ok := logContext(string(d.partial))
+	line := string(d.partial)
+	if d.line == "" {
+		d.line = strings.TrimSpace(line)
+	}
+	name, msg, ok := logContext(line)
 	d.partial = d.partial[:0]
 	if !ok {
 		return
@@ -404,7 +452,10 @@ func (vp *VideoProps) FrameSideData() string {
 // one of those never pays for it.
 func (vp *VideoProps) VideoStreams() (streams []VideoStream, established bool) {
 	vp.vsOnce.Do(func() {
-		vp.videoStream, vp.videoStrOK = vp.p.VideoStreams(vp.ctx, vp.f)
+		var failed *Unanswered
+		if vp.videoStream, vp.videoStrOK, failed = vp.p.videoStreams(vp.ctx, vp.f); vp.unanswered == nil {
+			vp.unanswered = failed
+		}
 	})
 	return vp.videoStream, vp.videoStrOK
 }
@@ -420,7 +471,10 @@ func (vp *VideoProps) VideoStreams() (streams []VideoStream, established bool) {
 // library walk costing what it cost before stream selection existed.
 func (vp *VideoProps) AllStreams() (streams []Stream, established bool) {
 	vp.allOnce.Do(func() {
-		vp.all, vp.allOK = vp.p.Streams(vp.ctx, vp.f)
+		var failed *Unanswered
+		if vp.all, vp.allOK, failed = vp.p.streams(vp.ctx, vp.f); vp.unanswered == nil {
+			vp.unanswered = failed
+		}
 	})
 	return vp.all, vp.allOK
 }

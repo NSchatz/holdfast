@@ -110,8 +110,9 @@ tries again and repeats it, so stop it while you look.
   and the undo records there, logs a `warn`, and carries on with the rest of the library. Some
   cases stay held until a restart:
   [storage that goes away](filesystem.md#storage-that-goes-away).
-- **Four new skip reasons**, `no-room`, `storage-not-accepted`, `earlier-original-held` and
-  `undo-leftover-not-removed`. None counts as a failure, and the file is tried again on later scans:
+- **Six new skip reasons**, `no-room`, `no-permission`, `name-too-long`, `storage-not-accepted`,
+  `earlier-original-held` and `undo-leftover-not-removed`. None counts as a failure, and the file is
+  tried again on later scans:
   [the list of reasons](api-reference.md#skip-guards).
 - **With the undo window on, a file can wait.** While holdfast still holds an earlier original for
   the same path, it does not replace the file there:
@@ -120,6 +121,10 @@ tries again and repeats it, so stop it while you look.
   free, 1 GiB unless you set it, so a nearly full drive can skip files it used to take. A file an
   earlier build already gave up on over a full disk stays that way until you
   [requeue it](requeue.md).
+- **A folder holdfast may not write to skips its files instead of failing them**, before anything is
+  encoded, and the next scan after you correct the permission takes them. Files an earlier build
+  gave up on stay that way until you [requeue them](requeue.md). The log now says when a file is
+  given up, and on every pass how many are.
 - **The default audio or subtitle track of a new encode can differ.** If a language selection
   drops the default track, another kept track takes its place, and a source with no default track
   no longer gains one: [stream selection](profiles.md#stream-selection).

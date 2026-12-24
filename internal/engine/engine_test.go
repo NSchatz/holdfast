@@ -520,6 +520,13 @@ func dirListing(t *testing.T, dir string) []string {
 // the file still reaches the guard whose behaviour is under test.
 func delegatingFFprobe(t *testing.T, dir, realFFprobe, refuseEntries, refusePathSub string) string {
 	t.Helper()
+	return ffprobeThat(t, dir, realFFprobe, refuseEntries, refusePathSub, "exit 3")
+}
+
+// ffprobeThat is delegatingFFprobe with the shell command that takes the place of the answer, for a
+// question that is refused once, or answered with something nobody can read.
+func ffprobeThat(t *testing.T, dir, realFFprobe, refuseEntries, refusePathSub, does string) string {
+	t.Helper()
 	fake := filepath.Join(dir, "fake-ffprobe.sh")
 	script := "#!/bin/sh\n" +
 		"want=0\n" +
@@ -528,7 +535,7 @@ func delegatingFFprobe(t *testing.T, dir, realFFprobe, refuseEntries, refusePath
 		"done\n" +
 		"if [ \"$want\" = 1 ]; then\n" +
 		"  case \" $* \" in\n" +
-		"    *'" + refusePathSub + "'*) exit 3 ;;\n" +
+		"    *'" + refusePathSub + "'*) " + does + " ;;\n" +
 		"  esac\n" +
 		"fi\n" +
 		"exec \"" + realFFprobe + "\" \"$@\"\n"
@@ -2462,43 +2469,51 @@ func TestProcessFile_SkipsAMultiVideoStreamSource(t *testing.T) {
 		}
 	})
 
-	t.Run("the probe could not establish the stream shape", func(t *testing.T) {
-		d := t.TempDir()
-		src := filepath.Join(d, "movie.mkv")
-		// ONE video stream, so anything that skips this file skipped it for the
-		// indeterminate answer and not for its shape.
-		mkH264(t, ffmpeg, src, "8M")
-		before, listBefore := md5f(t, src), dirListing(t, d)
+	// ONE video stream in each of these, so anything that skips the file skipped it for an answer
+	// nobody could read and not for its shape: ffprobe answered, and what it prints first for a
+	// transport stream and for a QuickTime file with a timecode track is a row with one field.
+	// An ffprobe that gave NO answer is another matter (TestProcessFile_AProbeWithoutAnAnswer...).
+	for name, how := range map[string][]string{
+		"movie.ts":  {"-f", "mpegts"},
+		"movie.mov": {"-timecode", "01:00:00:00"},
+	} {
+		t.Run("the answer about "+name+" could not be read", func(t *testing.T) {
+			d := t.TempDir()
+			src := filepath.Join(d, name)
+			made := filepath.Join(t.TempDir(), "made.mkv")
+			mkH264(t, ffmpeg, made, "8M")
+			ff(t, ffmpeg, append(append([]string{"-hide_banner", "-loglevel", "error", "-y", "-i", made, "-c", "copy"}, how...), "--", src)...)
+			before, listBefore := md5f(t, src), dirListing(t, d)
 
-		fake := delegatingFFprobe(t, t.TempDir(), ffprobe, "stream=index:stream_disposition=attached_pic", "")
-		ts := run(t, ffmpeg, fake, d, nil, nil)
+			ts := run(t, ffmpeg, ffprobe, d, nil, nil)
 
-		if !ledgerHas(t, ts, store.Skipped, "movie.mkv") {
-			t.Fatalf("a source whose stream shape could not be established was not skipped")
-		}
-		if got := skipReason(t, ts, "movie.mkv"); got != SkipMultiVideoStream {
-			t.Errorf("skip reason = %q, want %q - an indeterminate probe answer takes the same "+
-				"refusal rather than a guess", got, SkipMultiVideoStream)
-		}
-		if md5f(t, src) != before {
-			t.Error("the source changed on an indeterminate probe answer")
-		}
-		if got := dirListing(t, d); !equalStrings(got, listBefore) {
-			t.Errorf("the directory changed: before %v, after %v", listBefore, got)
-		}
-	})
+			if !ledgerHas(t, ts, store.Skipped, name) {
+				t.Fatalf("a source whose stream shape could not be established was not skipped")
+			}
+			if got := skipReason(t, ts, name); got != SkipMultiVideoStream {
+				t.Errorf("skip reason = %q, want %q - an indeterminate probe answer takes the same "+
+					"refusal rather than a guess", got, SkipMultiVideoStream)
+			}
+			if md5f(t, src) != before {
+				t.Error("the source changed on an indeterminate probe answer")
+			}
+			if got := dirListing(t, d); !equalStrings(got, listBefore) {
+				t.Errorf("the directory changed: before %v, after %v", listBefore, got)
+			}
+		})
+	}
 
-	// The anti-vacuity control for the arm above: the IDENTICAL single-stream source,
-	// probed by a working ffprobe, transcodes. Without it "an indeterminate answer skips"
+	// The anti-vacuity control for the arms above: the same single-stream source in a container whose
+	// answer can be read transcodes. Without it "an indeterminate answer skips"
 	// would be satisfied by a guard that skipped every file it ever saw.
-	t.Run("the same source with a working probe still transcodes", func(t *testing.T) {
+	t.Run("the same source as Matroska still transcodes", func(t *testing.T) {
 		d := t.TempDir()
 		src := filepath.Join(d, "movie.mkv")
 		mkH264(t, ffmpeg, src, "8M")
 		ts := run(t, ffmpeg, ffprobe, d, nil, nil)
 		if !ledgerHas(t, ts, store.Done, "movie.mkv") {
-			t.Fatalf("the control source did not transcode, so the indeterminate-probe arm "+
-				"proves nothing: reason=%q", skipReason(t, ts, "movie.mkv"))
+			t.Fatalf("the control source did not transcode, so the arms with an answer nobody can read "+
+				"prove nothing: reason=%q", skipReason(t, ts, "movie.mkv"))
 		}
 	})
 }
@@ -3713,6 +3728,8 @@ func TestMutableGuard_StillClearsWhenTheConditionResolves(t *testing.T) {
 		{"hardlink", SkipHardlinked},
 		{"undo_retention", SkipUndoRetentionFailed},
 		{"no_room", SkipNoRoom},
+		{"no_permission", SkipNoPermission},
+		{"name_too_long", SkipNameTooLong},
 		{"storage_not_accepted", SkipStorageNotAccepted},
 		{"earlier_original_held", SkipEarlierOriginalHeld},
 		{"undo_leftover", SkipUndoLeftoverNotRemoved},

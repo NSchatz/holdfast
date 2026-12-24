@@ -75,7 +75,7 @@ const TempSuffix = ".holdfast-part"
 // re-opening it would feed an operator's rescued bytes back to the very gates that passed
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
-	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld,
+	SkipDynamicHDRToolMissing, SkipNoRoom, SkipNoPermission, SkipNameTooLong, SkipStorageNotAccepted, SkipEarlierOriginalHeld,
 	SkipUndoLeftoverNotRemoved}
 
 // Engine drives the transcode over a set of library roots.
@@ -285,9 +285,13 @@ type Engine struct {
 	linksTested sync.Map
 	lookAtLink  func(path string) (os.FileInfo, error)
 
-	// linkRule is who may link a file, and ownersSaid the owners whose files are reported.
+	// linkRule is who may link a file or replace it, and ownersSaid the owners whose files are reported.
 	linkRule   linkRule
 	ownersSaid sync.Map
+
+	// ranOutOfRoom is how much room a job wanted beside its film, by filmKey, where there was too
+	// little, and conditionsSaid what this pass has warned of (hostcondition.go).
+	ranOutOfRoom, conditionsSaid sync.Map
 
 	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
 	dryRecords atomic.Pointer[listedOnce]
@@ -795,6 +799,10 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// S0085: the unpreserved-ownership notice is owed once per RUN, so a daemon scanning
 	// every scan_interval_sec says it again on each pass.
 	e.ownershipNoticeGiven.Store(false)
+	e.conditionsSaid.Clear()
+
+	ctx, reportParked := e.countingParked(ctx)
+	defer reportParked()
 
 	// What this pass is bounded by and what that costs, said out loud BEFORE any of it
 	// happens: the pass below that will not run, and the sweep that runs in a narrower form,
@@ -1929,7 +1937,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// build cannot place is decided under NOTHING rather than under a plausible guess. It
 	// runs after the operator's own withholding, which outranks every verdict this build
 	// reaches, and before the profile decides anything at all.
-	if !heightKnown {
+	// A probe that says nothing about the film is no height nobody could read: the guards below ask
+	// what stopped it, and the film is offered again.
+	if !heightKnown && !saysNothing(f, pre) {
 		// Asked ahead of the claim this verdict takes, so a refusal is the door's: no row.
 		if refused := storage.stillAdmits(f, storageAtDoor); refused != nil {
 			e.reportStorageRefused(f, "read this file", refused)
@@ -2019,6 +2029,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 	if !claimed {
+		e.countParked(ctx, f, key)
 		return nil
 	}
 	defer leaveClaim()
@@ -2094,11 +2105,21 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if storageMoved("read this file", "") {
 			return nil
 		}
+		if v.failed && ctx.Err() != nil {
+			return ctx.Err() // interrupted, so ffprobe was stopped: leave the row active for RecoverStale
+		}
 		logVerdict := e.Log.Info
+		if v.failed {
+			logVerdict = e.Log.Warn
+		}
 		if v.humanMustAct {
 			logVerdict = e.Log.Error
 		}
-		logVerdict(v.log, append([]any{"file", f}, v.logArgs...)...)
+		if v.hostRefusal != nil {
+			e.sayHostCondition(f, root.Clean, v.guard, v.hostRefusal, nil)
+		} else {
+			logVerdict(v.log, append([]any{"file", f}, v.logArgs...)...)
+		}
 		// The snapshot the row's source facts are read off. The chain hands back none where a
 		// guard stopped the file before it asked for one (the symlink guard), and this root's
 		// rule resolution may already have taken one for the same file: the row records what
@@ -2268,6 +2289,40 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 
+	// WHAT THE SWAP NEEDS OF THE HOST, ahead of the encode (hostcondition.go): a folder that takes a
+	// new file and gives up the old one, and a name the file system takes. A dry run returned above
+	// without being asked, so a rehearsal over a read-only mount still says what a run would take.
+	hostRefuses := func(guard string, why, ended error) {
+		e.sayHostCondition(f, root.Clean, guard, why, ended)
+		if guard == SkipNoRoom {
+			e.refuseNoRoom(ctx)
+		}
+		record(store.Skipped, "", e.because(guard, by, prof, ts, props))
+	}
+	if guard, why := e.cannotPlace(f, key, outExt, e.Cfg.ScratchDirFor(f)); guard != "" {
+		if storageMoved("read this file", "") {
+			return nil
+		}
+		hostRefuses(guard, why, nil)
+		return nil
+	}
+	// hostStopped reports whether err, which ended a step of this job, is the host's doing, and skips
+	// the film where it is. working is this job's own file, removed first; at is the directory the step
+	// wrote in and need the room it wanted there.
+	hostStopped := func(err error, working, at string, need int64) bool {
+		if hostErrno(err) == 0 {
+			return false
+		}
+		if working != "" {
+			_ = os.Remove(working)
+		}
+		guard, why := e.hostCondition(err, f, key, outExt, e.Cfg.ScratchDirFor(f), at, need)
+		if guard != "" {
+			hostRefuses(guard, why, err)
+		}
+		return guard != ""
+	}
+
 	// THE INTENDED STREAM MAP, derived ONCE, here, and threaded into both the encode and
 	// the gate. It is what the argv is built from and what the output is checked against,
 	// and it is one value rather than two derivations because two derivations would be two
@@ -2283,6 +2338,16 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	sourceStreams, enumerated := props.AllStreams()
 	if !enumerated {
 		if storageMoved("read this file", "") {
+			return nil
+		}
+		if failed := props.Unanswered(); failed != nil {
+			// As above for the video streams: no answer is no verdict.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			pf := probeFailed("the streams could not be listed", failed)
+			e.Log.Warn(pf.log, append([]any{"file", f}, pf.logArgs...)...)
+			record(store.Failed, GateProbe, e.because(pf.guard, by, prof, ts, props))
 			return nil
 		}
 		// AC-9's source half, and the fail-safe rule this whole pipeline keeps: an unknown
@@ -2719,7 +2784,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			_ = os.Remove(tmp)
 			out.Reason = err.Error()
 			record(store.Failed, GateEncode, out)
-			e.reportNodePark(ctx, f, key)
+			return nil
+		} else if hostStopped(err, tmp, filepath.Dir(work), dynamicRoom(fi.Size(), roomIntent(v.dynamic, prof))) {
 			return nil
 		} else {
 			e.Log.Warn("FAIL (encode error, source untouched)", "file", f, "err", err)
@@ -2917,7 +2983,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if made == nil {
 				copied = ""
 			}
-			if storageMoved(swapping, copied) {
+			if storageMoved(swapping, copied) || hostStopped(err, copied, dir, probe.FileSize(work)) {
 				return nil
 			}
 			if made != nil {
@@ -2966,7 +3032,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// inside this window moves neither size nor mtime, is not detected, and the replacement
 	// is published with the attributes read a moment earlier.
 	if step, merr := e.carrySourceMetadata(f, tmp); merr != nil {
-		if storageMoved(swapping, tmp) {
+		if storageMoved(swapping, tmp) || hostStopped(merr, tmp, dir, probe.FileSize(tmp)) {
 			return nil
 		}
 		e.Log.Warn("FAIL (could not "+step+", source untouched)", "file", f, "temp", tmp, "err", merr)
@@ -2988,7 +3054,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// window the re-fingerprint promises is microseconds wide. It neither reads nor depends
 	// on the source, so hoisting it is free.
 	if err := e.fsync(tmp); err != nil {
-		if storageMoved(swapping, tmp) {
+		if storageMoved(swapping, tmp) || hostStopped(err, tmp, dir, probe.FileSize(tmp)) {
 			return nil
 		}
 		e.Log.Warn("FAIL (could not fsync the encode before the swap, source untouched)", "file", f, "err", err)
@@ -3162,7 +3228,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 	if err := e.rename(tmp, final); err != nil {
-		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
+		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon,
+			func(err error) bool { return hostStopped(err, "", dir, replRec.SizeBytes) })
 		return nil
 	}
 
@@ -3374,6 +3441,9 @@ type sourceVerdict struct {
 	// humanMustAct logs the verdict at `error` rather than `info`: the file is skipped and
 	// only a person can do anything about it (observability O3).
 	humanMustAct bool
+	// hostRefusal is what the host refused, where that and no guard stopped the file: it is said by
+	// sayHostCondition instead (hostcondition.go).
+	hostRefusal error
 
 	// codec is the source codec the snapshot read, and outExt/target are what the swap would
 	// publish. All three come off the same snapshot the guards read, so nothing past them
@@ -3394,6 +3464,13 @@ type sourceVerdict struct {
 
 // stopped reports whether a guard refused the file.
 func (v sourceVerdict) stopped() bool { return v.guard != "" }
+
+// probeFailed is the failure of a file ffprobe gave no answer about: what is what is missing for
+// it, and the row's reason carries how ffprobe ended and the first line it wrote.
+func probeFailed(what string, failed *probe.Unanswered) sourceVerdict {
+	return sourceVerdict{guard: what + ": " + truncate(failed.Error(), 500), failed: true,
+		log: "FAIL (ffprobe gave no answer about this file, source untouched)", logArgs: []any{"missing", what, "err", failed}}
+}
 
 // guardSource runs every source-side skip guard, in the order the pipeline has always run
 // them, off ONE probe snapshot, and WRITES NOTHING. ProcessFile turns what comes back into a
@@ -3436,6 +3513,12 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 
 	codec := props.Codec()
 	if codec == "" {
+		if err := mayNotRead(f); err != nil {
+			return props, sourceVerdict{guard: SkipNoPermission, hostRefusal: err}
+		}
+		if failed := props.Unanswered(); failed != nil {
+			return props, probeFailed(FailUnreadable, failed)
+		}
 		return props, sourceVerdict{guard: FailUnreadable, failed: true,
 			log: "skip (unreadable / no video stream)"}
 	}
@@ -3632,7 +3715,13 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 	// re-derives the verdict. That is why the token is in SkipGuards - `requeue --guard
 	// multi-video-stream` is then the only lever, and a token missing from that list would
 	// be a permanent exclusion with no lever at all.
+	//
+	// An ffprobe that gave no answer has shown nothing about the file, so that is a failure a
+	// later scan tries again, and no verdict. An answer that could not be read is one.
 	streams, established := props.VideoStreams()
+	if failed := props.Unanswered(); failed != nil {
+		return props, probeFailed("the video streams could not be listed", failed)
+	}
 	if !established || !carriableVideoStreams(streams) {
 		return props, sourceVerdict{guard: SkipMultiVideoStream, codec: codec,
 			log:     "skip (a video stream beyond the first that is not an attached picture, or a stream shape the probe could not establish)",
@@ -3925,6 +4014,7 @@ func (e *Engine) finish(ctx context.Context, path, key string, s store.Status, o
 // hands it - so the verdict, the Reason text and the failure class are untouched.
 func (e *Engine) fail(ctx context.Context, path, key, gate string, o *store.Outcome) {
 	e.finishStore(ctx, path, key, store.Failed, o)
+	e.sayParked(ctx, path, key, o)
 	e.emit(Event{Path: path, Status: store.Failed, Outcome: o, Gate: gate})
 }
 

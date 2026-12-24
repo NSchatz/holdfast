@@ -1129,8 +1129,8 @@ func TestProcessFile_SkipsASourceWhoseStreamsCannotBeEnumerated(t *testing.T) {
 	mkSourceWithStreams(t, ffmpeg, src, audioStream("eng"))
 	before := md5f(t, src)
 
-	blind := blindToStreamList(t, t.TempDir(), realFFprobe, "")
-	run := runSelection(t, ffmpeg, blind, selectionCfg(t, roots[0], ""), nil)
+	garbled := garbledStreamList(t, t.TempDir(), realFFprobe)
+	run := runSelection(t, ffmpeg, garbled, selectionCfg(t, roots[0], ""), nil)
 
 	row := run.rowFor(t, src)
 	if row.Status != store.Skipped {

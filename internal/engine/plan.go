@@ -278,7 +278,7 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 	// The band guard, where ProcessFile asks it: in front of every guard that reads a knob a
 	// rule may supply. A pass that reported what the profile WOULD do to a file this build
 	// cannot place in a band would be reporting a decision the run will not take.
-	if !heightKnown {
+	if !heightKnown && !saysNothing(f, pre) {
 		pf.Guard = SkipUndeterminedSourceHeight
 		return pf
 	}
