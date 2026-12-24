@@ -20,7 +20,7 @@ import (
 // document, a key with no value, a number with a fraction, and a list written as one text.
 
 // oneDocument is koanf's YAML parser with a refusal added. That parser reads the first document
-// of a file and says nothing of the rest, so a `dry_run: true` below a second `---` never applied.
+// of a file and says nothing of the rest, a `dry_run: true` below a second `---` included.
 type oneDocument struct{ *yaml.YAML }
 
 func (p oneDocument) Unmarshal(b []byte) (map[string]any, error) {
@@ -98,7 +98,7 @@ func keyKind(key string) reflect.Kind {
 }
 
 // absentWhenEmpty are the keys that may be written with no value: preserve_mtime and
-// x265_open_gop have always read it as the absent key, and Validate refuses library_roots.
+// x265_open_gop read it as the absent key, and Validate refuses library_roots.
 var absentWhenEmpty = []string{preserveMtimeKey, x265OpenGOPKey, "library_roots"}
 
 // checkWrittenKeys holds every key the file or the environment carried to checkWritten, in key
@@ -141,7 +141,7 @@ func checkWritten(where, key string, raw any) error {
 }
 
 // checkOneEntry refuses a text on a list key that holds a separator: it would be ONE entry, and
-// one that matches nothing, so `4K,TV` protected neither folder. spelled is how the key is
+// one that matches nothing, so `4K,TV` would protect neither folder. spelled is how the key is
 // written in front of a value. The commas inside {a,b} belong to a path pattern.
 func checkOneEntry(where, spelled, key, text string) error {
 	var entries []string

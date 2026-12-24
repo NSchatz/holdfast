@@ -103,7 +103,7 @@ tries again and repeats it, so stop it while you look.
   `HOLDFAST_` variable, a key with no value, a fraction on a whole number, a list written as one text
   and a path after `run` were dropped or read as something else. The `validate` step above finds the
   ones in your configuration and your environment before the start:
-  [what refuses to start](profiles.md#what-refuses-to-start).
+  [what refuses to start](configuration.md#what-refuses-to-start).
 - **Each file's storage is checked, not only at the start.** holdfast looks before a file's job
   begins and again before the swap. A file on storage the start did not accept is left alone, with
   a `warn` in the log: [after the start](filesystem.md#after-the-start).

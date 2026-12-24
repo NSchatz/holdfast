@@ -55,8 +55,8 @@ container paths in the open, where you can review them.
 
 **Pass a variable that may be missing by its bare name: `- HOLDFAST_DRY_RUN`.** The line
 `- HOLDFAST_DRY_RUN=${HOLDFAST_DRY_RUN:-}` sets it empty when nothing provides one, and holdfast
-[refuses to start](profiles.md#what-refuses-to-start) on an empty variable: it used to switch
-`dry_run` off over a config file that said `true`. A list has no outer quotes in this form, because
+[refuses to start](configuration.md#what-refuses-to-start) on an empty variable, which would switch
+`dry_run` off over a config file that says `true`. A list has no outer quotes in this form, because
 they would be part of the value: `- HOLDFAST_EXCLUDE_PATHS=["4K", "TV"]`.
 
 **Changing to a newer release, or back to an older one**, is in [upgrading.md](upgrading.md). Copy

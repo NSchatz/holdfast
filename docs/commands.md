@@ -83,7 +83,8 @@ narrow the run and weaken nothing: every guard, gate and swap is the same.
 
 `--queue-order` overrides [the configured order](configuration.md#queue-order) for that run alone.
 
-**A film is named with `--file`, never as a bare path.** Without any of the three bounds `run` takes the whole
+**A film is named with `--file`, never as a bare path.** Every command but `restore` and `requeue` refuses an
+argument that is not a flag, before it does anything. Without any of the three bounds `run` takes the whole
 library.
 
 Exit codes: `0` the run finished, and every file it offered has an outcome in the ledger, a rejected encode

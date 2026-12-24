@@ -47,7 +47,7 @@ func TestLoad_RefusesASecondYAMLDocument(t *testing.T) {
 	}
 }
 
-// TestLoad_RefusesAKeyWithNoValue: `crf:` was read as 0, which is a quality nobody wrote.
+// TestLoad_RefusesAKeyWithNoValue: the decoder reads `crf:` as 0, a quality nobody wrote.
 func TestLoad_RefusesAKeyWithNoValue(t *testing.T) {
 	kept := []string{preserveMtimeKey, x265OpenGOPKey, "library_roots"}
 	for key := range knownKeys {
@@ -78,7 +78,7 @@ func TestLoad_ADeliberateEmptyValueLoads(t *testing.T) {
 		"exclude_paths: []\naudio_languages: []\nencode_profiles: []\nquality: {}\n")
 }
 
-// TestLoad_RefusesAnEmptyNumberOrSwitch: an empty text on one became 0 or false.
+// TestLoad_RefusesAnEmptyNumberOrSwitch: the decoder reads an empty text on one as 0 or false.
 func TestLoad_RefusesAnEmptyNumberOrSwitch(t *testing.T) {
 	for _, key := range []string{"crf", "undo_window_hours", "min_vmaf", "duration_tolerance_sec", "dry_run",
 		"skip_hardlinked", "vmaf_enable"} {
@@ -87,8 +87,8 @@ func TestLoad_RefusesAnEmptyNumberOrSwitch(t *testing.T) {
 	}
 }
 
-// TestLoad_RefusesAFractionOnEveryWholeNumberKey: undo_window_hours: 0.5 was read as 0, which
-// closed the window it was meant to open.
+// TestLoad_RefusesAFractionOnEveryWholeNumberKey: the decoder reads undo_window_hours: 0.5 as 0,
+// which closes the window it was meant to open.
 func TestLoad_RefusesAFractionOnEveryWholeNumberKey(t *testing.T) {
 	var whole []string
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Config]()) {
@@ -116,7 +116,7 @@ func TestLoad_RefusesAFractionOnEveryWholeNumberKey(t *testing.T) {
 }
 
 // TestLoad_RefusesAKeyWrittenWithADot: quality.nvenc is how the documentation NAMES the entry,
-// and written so in the file it was read by nothing.
+// and written so in the file it is a key that nothing reads.
 func TestLoad_RefusesAKeyWrittenWithADot(t *testing.T) {
 	refused(t, "quality.nvenc: 24\n", `unknown config key "quality.nvenc"`, "nearest key is quality")
 	refused(t, "dry_run.x: true\n", `unknown config key "dry_run.x"`)
@@ -207,7 +207,7 @@ func TestOtherVariables_AreReadInThisRepository(t *testing.T) {
 }
 
 // TestEnvironment_RefusesAnEmptyVariable for every key but the credentials: an empty
-// HOLDFAST_DRY_RUN switched dry_run off over a file that said true.
+// HOLDFAST_DRY_RUN would switch dry_run off over a file that says true.
 func TestEnvironment_RefusesAnEmptyVariable(t *testing.T) {
 	const file = "dry_run: true\nundo_window_hours: 48\n"
 	for key := range knownKeys {

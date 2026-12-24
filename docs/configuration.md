@@ -18,15 +18,38 @@ On top of them a library folder, a resolution rule or an encode profile can chan
 `holdfast validate --config config.yaml` checks the file and prints, for each library folder, every
 value and the layer it came from. Run it after each change.
 
-- **A key the YAML file does not know refuses to start**, so a typo is found at once. A `HOLDFAST_*`
-  variable that names no key is ignored without a word: check the value in what `validate` prints.
-- **An environment variable holds one value.** For a key that takes a list, that is a list of exactly
-  one entry: `HOLDFAST_EXCLUDE_PATHS=extras,samples` is one pattern named `extras,samples`, not two. Write
-  lists in the YAML file.
+- **A key or a `HOLDFAST_*` variable that nothing reads refuses to start**, so a typo is found at once, and
+  so does [everything else that would be ignored](#what-refuses-to-start).
+- **A list goes in brackets, in a variable too**: `HOLDFAST_EXCLUDE_PATHS='["extras", "samples"]'`, and `[]`
+  is an empty one. Any other value of a list key is one entry.
 - **A credential is never written as its value**, in neither place. It is a reference to a file or a
   command ([docs/secrets.md](secrets.md)).
 - **After a change, the files an earlier configuration answered are looked at again** where the answer
   could differ now ([`requeue`](commands.md#requeue)).
+
+<a id="what-refuses-to-start"></a>
+
+## What refuses to start
+
+holdfast replaces originals, so a setting that would not be in force stops it before the first film. Every
+command that reads the configuration refuses these, `validate` in the same words as `run` and `serve`:
+
+| Refused | Write instead |
+|---|---|
+| a key, or a `HOLDFAST_*` variable, that nothing reads | the nearest name, which the message gives. A variable of your own needs another prefix |
+| a key with no value, `crf:` | a value, or no line at all. Only `preserve_mtime:` and `x265_open_gop:` read as no line |
+| an empty variable, or an empty text on a number or a switch | a value, or nothing at all. An empty credential variable still clears the one in the file |
+| a variable with quotes in its value, as the compose line `- HOLDFAST_CRF="20"` gives it | the value without them |
+| a fraction or a unit on a whole number, `undo_window_hours: 0.5` | a whole number |
+| a list as one text, `4K,TV` | `["4K", "TV"]`. The comma in `**/{Extras,Trailers}` belongs to the pattern and stays |
+| a second document below a `---` line in the file | one document |
+| an argument that is not a flag, `holdfast run film.mkv` | `--file film.mkv`. Only `restore` and `requeue` read a path |
+
+A text or a list that is meant to be empty is written `""` or `[]` in the file.
+
+The variables that are not keys are `HOLDFAST_FFMPEG`, `HOLDFAST_FFPROBE`, `HOLDFAST_DOVI_TOOL`,
+`HOLDFAST_HDR10PLUS_TOOL` and `HOLDFAST_CGROUP_ROOT`. What Kubernetes puts into a pod beside a Service called
+`holdfast` is left alone.
 
 <a id="encoders"></a>
 

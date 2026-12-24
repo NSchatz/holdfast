@@ -14,8 +14,8 @@ import (
 var takesPath = map[string]bool{"restore": true, "requeue": true}
 
 // refuseArguments refuses arguments a command does not read, and says what to write instead.
-// The flag package stops at the first argument that is not a flag, so that one and every flag
-// after it would be dropped: `run film.mkv --limit 1` was a run over the whole library.
+// The flag package stops at the first argument that is not a flag, so without the refusal
+// `run film.mkv --limit 1` is a run over the whole library, with no path and no limit.
 func refuseArguments(stderr io.Writer, command string, args []string, instead string) int {
 	got := strconv.Quote(args[0])
 	if more := len(args) - 1; more > 0 {

@@ -12,40 +12,6 @@ about how EARLY it is offered ([queue priority](#queue-priority)).
 Everything here is reachable from the config file and its `HOLDFAST_*` environment
 override, and from nowhere else: `run`, `serve` and `validate` gain no flags.
 
-## Environment overrides
-
-`HOLDFAST_<KEY>` sets a top-level key over the file: `HOLDFAST_CRF=20` is `crf: 20`. A list goes
-in brackets, as in the file. Any other value of a list key is one entry:
-
-```bash
-HOLDFAST_EXCLUDE_PATHS='["4K", "TV"]'      # two entries
-HOLDFAST_EXCLUDE_PATHS='["4K, TV"]'        # one entry with a comma in it
-HOLDFAST_EXCLUDE_PATHS='[]'                # no entry, whatever the file says
-```
-
-The variables that are not keys are `HOLDFAST_FFMPEG`, `HOLDFAST_FFPROBE`, `HOLDFAST_DOVI_TOOL`,
-`HOLDFAST_HDR10PLUS_TOOL` and `HOLDFAST_CGROUP_ROOT`. What Kubernetes puts into a pod beside a
-Service called `holdfast` is left alone.
-
-## What refuses to start
-
-holdfast replaces originals, so a setting that would not be in force stops it before the first
-file. Every command that reads the configuration refuses these, `validate` in the same words as
-`run` and `serve`:
-
-| refused | write instead |
-|---|---|
-| a key, or a `HOLDFAST_` variable, that nothing reads | the name in the message, which gives the nearest one |
-| a key with no value: `crf:` | a value, or no line at all. Only `preserve_mtime:` and `x265_open_gop:` read as no line |
-| an empty variable, or an empty text on a number or a switch | a value, or nothing at all. An empty credential variable still clears the one in the file |
-| a value in quotes that are part of it, as in the compose line `- HOLDFAST_CRF="20"` | the value without them |
-| a fraction or a unit on a whole number: `undo_window_hours: 0.5` | a whole number |
-| a list as one text: `4K,TV` | `["4K", "TV"]`. The comma in `**/{Extras,Trailers}` belongs to the pattern |
-| a second document below a `---` line in the file | one document |
-| an argument that is not a flag: `holdfast run film.mkv` | `--file film.mkv`. Only `restore` and `requeue` read a path |
-
-A text or a list that is meant to be empty is written `""` or `[]` in the file.
-
 ## `encode_profiles` - an ordered, first-match list
 
 ```yaml

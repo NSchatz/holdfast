@@ -2,8 +2,8 @@ package main
 
 // An argument a command does not read stops it, before the configuration is even opened.
 //
-// The flag package stops at the first argument that is not a flag, so `run film.mkv --limit 1`
-// used to be a run over the WHOLE library: the path and the limit after it were both dropped.
+// The flag package stops at the first argument that is not a flag, so without the refusal
+// `run film.mkv --limit 1` is a run over the WHOLE library, with no path and no limit.
 
 import (
 	"bytes"
