@@ -154,7 +154,9 @@ The file is left as it is and recorded as skipped, `earlier-original-held`, with
 counted. The log line names the record, where its original is, and when its window closes. A file
 that already has a row, such as the done row of the swap itself, keeps that row. There is nothing
 to do: the first scan after that original is restored or released takes the file. With
-`undo_retain_until_played` set that can be later than the window, up to the ceiling. To get the
+`undo_retain_until_played` set that can be later than the window, up to the ceiling. An original that
+is [kept because its copy is missing or damaged](#the-copy-is-looked-at-first) has no such end, and
+the log line says so: the file waits until you restore that original or delete it. To get the
 earlier original back after its replacement was itself replaced, copy it by hand from the path the
 log names: `holdfast restore` refuses to overwrite the newer file.
 
@@ -167,7 +169,8 @@ written.
 
 A record can also know the folder by a link that has been removed since. Where that record is of the
 very file at hand, by the name of its retained original, nobody can tell whether the two share one
-link. So a leftover link is kept and the file is not swapped, with the window on or off. This ends on the first scan after the record's window closes. A
+link. So a leftover link is kept and the file is not swapped, with the window on or off. This ends on the first scan after the record's window closes,
+or, where its original is kept because the copy is missing or damaged, after you have restored or deleted that. A
 record under no configured library root has no such end: the file waits, and counts towards `--limit`
 on every run, until [`holdfast reroot`](reroot.md) moves the record. The log names the record.
 
@@ -192,8 +195,8 @@ that has happened, and a rename that reported an error but is seen to have taken
 ## When the window closes
 
 At the **start of every scan pass**, holdfast releases every retention whose window has
-passed (unless `undo_retain_until_played` holds it past the window; see
-[below](#retain-until-played)), and reports what that returned:
+passed and whose [copy is there](#the-copy-is-looked-at-first) (unless `undo_retain_until_played`
+holds it past the window; see [below](#retain-until-played)), and reports what that returned:
 
 ```text
 undo window: released retained original(s) released=3 bytes_returned=12884901888 unrestorable=0
@@ -231,9 +234,11 @@ or the free-space floor asked for it:
 |---|---|
 | the file holdfast swapped in | is released |
 | another file with at least nine tenths of its bytes: an upgrade, a remux, edited tags | is released |
-| nothing, but the file holdfast swapped in is in the same folder under another name | is released |
-| nothing, on storage that is there | is **kept** (`copy-missing`) |
+| nothing, but the file holdfast swapped in is in the same folder under another name with the same extension | is released |
+| nothing, a folder, or a link that leads nowhere or to the original, on storage that is there | is **kept** (`copy-missing`) |
+| nothing, and an upgrade is in the same folder under a new file name | is **kept** (`copy-missing`): it could be any other film |
 | a file that is empty, or has less than nine tenths of the copy's bytes | is **kept** (`copy-damaged`) |
+| a file most of which was never written: a download that took its whole size first, and stopped | is **kept** (`copy-damaged`) |
 | another file, of any size, last written less than an hour ago | is left for a later pass: it may still be being written |
 | nobody can say: the storage is away, or the path cannot be read | is left for the next pass |
 
@@ -243,14 +248,24 @@ purpose falls below it. That costs you one warning, the original's space, and th
 but has kept its size is not noticed, and nor is a write of a larger version that broke off more than an
 hour ago with nine tenths of the copy's bytes or more.
 
+A file counts as mostly never written if the storage holds less than half as much of it, for its size, as it
+holds of the original, or says that less than half of it is data. Some network storage, such as NFS before
+version 4.2, cannot say the second: space that was only reserved looks like data there.
+
+**An upgrade under a new file name leaves the old original on your disk until you delete it.** Sonarr and
+Radarr give an upgrade a new name wherever the quality is part of the file name, and holdfast cannot tell
+it from another film or episode in that folder. The warning names the original to delete.
+
 A kept original has no end date. holdfast warns once, with its path. `holdfast restore` with no path lists it with the
 reason, `GET /api/summary` counts it in `undo_kept_without_copy`, and `/metrics` in
 `holdfast_undo_originals_kept_without_copy`. It is up to you:
 
 - **You want the film back:** `holdfast restore <path>`. Where a damaged file is at the path, move that
   away first; a restore never writes over a file it does not know.
-- **The film was meant to go, or the smaller file is the one you want:** delete the retained original
-  by hand. The next pass drops its record.
+- **The film was meant to go, or the smaller file or the one with the new name is the one you want:**
+  delete the retained original by hand, and the film's folder too if nothing else is left in it. The
+  next pass then drops the record. In an empty folder it would stay: that is also what
+  [a drive that is away](filesystem.md#storage-that-goes-away) looks like.
 - **The copy comes back**, or another version arrives: the original is released on a later pass.
 
 A film moved to another folder on its own, without its `.holdfast-undo`, counts as missing too.
@@ -316,7 +331,10 @@ the window. The release at the start of each scan pass releases it on the first 
 - **The floor.** The filesystem holding the original has less than `undo_retain_min_free_gb` free.
   The originals held past their window on that filesystem are released **oldest first**, the free
   space read again after each one, until it is back at the floor or none is left, each one a `warn`
-  record. A filesystem whose free space cannot be read releases nothing.
+  record. A filesystem whose free space cannot be read releases nothing. An original that is kept because
+  [its copy is missing or damaged](#the-copy-is-looked-at-first) does not go for the floor either. Where
+  free space is still below it and such originals are there, each pass says so in one `warn` record, with
+  their number and their bytes.
 
 None of the three ever releases an original **earlier** than the window would: one still inside its
 window is untouched by all of them, the floor included. The retention only ever delays a release.
@@ -342,8 +360,8 @@ released any says how many went on a playback and how many at the ceiling, and `
 lists a held original as held until a playback, with the ceiling's time left. `holdfast restore`
 restores a held original exactly as it does one inside its window.
 
-**Turning it off** releases, on the next pass, every original whose window has closed: the window
-closes them as it always did.
+**Turning it off** releases, on the next pass, every original whose window has closed and whose copy is
+there, as if it had never been on.
 
 ## Turning it back off
 
@@ -352,9 +370,11 @@ It is the documented way to stop paying for the window, so it has to be the sett
 returns the space rather than the one that keeps it for ever. Everything the window has
 already left behind keeps its own promise:
 
-- **Each retention keeps the expiry it was given**, and the next scan pass releases it
-  on exactly that schedule. The release sweep is not conditioned on the setting.
-- **`holdfast restore` still works** on anything still inside its own window.
+- **Each retention keeps the expiry it was given**, and the scan passes release it on that
+  schedule, after the same [look at its copy](#the-copy-is-looked-at-first). The release sweep is
+  not conditioned on the setting. An original that is kept because its copy is missing or damaged
+  stays until you restore or delete it.
+- **`holdfast restore` still works** on every original that is still held.
 - **A link this tool holds is still discounted** by the hardlink guard, so a retention
   left behind by an interrupted run does not turn into a `hardlinked` skip the moment
   the key changes - which would park that file for good, since what would clear the skip
@@ -396,9 +416,18 @@ Every refusal exits non-zero and has changed **nothing** on disk.
   `size:mtime` fingerprint of what the swap left behind. If it has moved - a
   re-download, an *arr upgrade, a human - restoring would destroy that newer content
   exactly as a swap over a rewritten source would. Both fingerprints are named. Where nothing at all
-  is at that path there is nothing to destroy, and the original is put back.
+  is at that path there is nothing to destroy, and the original is put back. A folder is something,
+  and so is a link that leads nowhere.
 - **A file has appeared at the original's own path** after a container-changing swap
   removed it. Restoring would clobber it, so it does not.
+
+**What arrives while the restore runs is left alone too.** The original only takes a name that is free, and
+the file system itself sees to that, with a rename that refuses to replace anything or with a hard link. The
+file holdfast swapped in is looked at once more right before the original takes its place, or right before it
+is removed after a swap that changed the container. Another file at that path by then stays, and the restore
+says so. What is left is an instant: a program that replaces the swapped file between that last look and the
+rename or the removal loses its file. So does one that writes to the free name in the instant before the
+rename, on storage that has neither such a rename nor hard links.
 
 ## After a restore
 

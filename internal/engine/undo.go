@@ -867,8 +867,9 @@ type ReleaseReport struct {
 	StorageAway int
 
 	// KeptWithoutCopy counts the originals this pass kept past their window because the copy they
-	// were swapped for is missing or damaged (release_copy.go).
+	// were swapped for is missing or damaged (release_copy.go). kept is those originals.
 	KeptWithoutCopy int
+	kept            []store.Retained
 
 	// The retention past the window (undo_retain.go), all zero while it is off. HeldPastWindow
 	// and HeldPastWindowBytes are the originals whose window has closed and that this pass KEPT;
@@ -932,6 +933,7 @@ func (u *UndoWindow) ReleaseExpired(ctx context.Context) ReleaseReport {
 	}
 	if hold != nil {
 		held = u.enforceFloor(ctx, held, &rep)
+		u.reportFloorUnmet(rep.kept)
 		hold.report(u.Log, held, &rep)
 	}
 	if rep.Released > 0 || rep.Unrestorable > 0 {
@@ -1010,6 +1012,7 @@ func (u *UndoWindow) settle(ctx context.Context, r store.Retained, why releaseRe
 		rep.StorageAway++
 	case releasedKept:
 		rep.KeptWithoutCopy++
+		rep.kept = append(rep.kept, r)
 	case releasedNotYet:
 		// Left for a later pass, and quietly: nobody has to do anything.
 	case releasedElsewhere:
@@ -1174,6 +1177,12 @@ func isGone(path string) bool {
 	return notThere(err)
 }
 
+// nothingAt reports whether there is no entry at path, not even a link that leads nowhere.
+func nothingAt(path string) bool {
+	_, err := os.Lstat(path)
+	return notThere(err)
+}
+
 // swappedInPlace reports whether the file the swap left is at its path, with the fingerprint
 // recorded for it. A stat that fails for any reason, and another file at that path, show
 // nothing about the storage.
@@ -1191,9 +1200,11 @@ func (u *UndoWindow) underARoot(p string) bool {
 }
 
 // List returns the live retentions, oldest expiry first - what `holdfast restore`
-// with no argument prints.
+// with no argument prints. HeldBack then answers for them.
 func (u *UndoWindow) List(ctx context.Context) ([]store.Retained, error) {
-	return u.Store.ListRetained(ctx)
+	rows, err := u.Store.ListRetained(ctx)
+	u.sameName = byRetainedName(rows)
+	return rows, err
 }
 
 // Restore puts a retained original back at its own path and records the restore.
@@ -1259,23 +1270,26 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// operator can act on.
 	//
 	// Nothing at all there is nothing to destroy, and the case a restore matters most in.
-	if cur := probe.Fingerprint(r.SwappedPath); cur != r.SwappedFingerprint && !isGone(r.SwappedPath) {
-		return res, fmt.Errorf("%w: %s (holdfast swapped in fingerprint %s, it is now %s) - refusing to overwrite the newer content",
-			ErrSwappedFileMoved, r.SwappedPath, r.SwappedFingerprint, cur)
-	}
-
+	//
 	// A container-changing swap removed the original's own path. If something has
-	// since appeared there, the rename below would clobber it - the same refusal the
-	// swap's own collision guard takes, for the same reason.
-	if r.SourcePath != r.SwappedPath {
-		if _, err := os.Lstat(r.SourcePath); err == nil {
-			return res, fmt.Errorf("%w: %s", ErrOriginalPathOccupied, r.SourcePath)
+	// since appeared there, that is a file nobody asked to replace either - the same
+	// refusal the swap's own collision guard takes, for the same reason.
+	switch at := InTheWay(r); {
+	case at == "":
+	case at == r.SwappedPath:
+		cur := probe.Fingerprint(at)
+		if isGone(at) {
+			cur = "a link that leads nowhere"
 		}
+		return res, fmt.Errorf("%w: %s (holdfast swapped in fingerprint %s, it is now %s) - refusing to overwrite the newer content",
+			ErrSwappedFileMoved, at, r.SwappedFingerprint, cur)
+	default:
+		return res, fmt.Errorf("%w: %s", ErrOriginalPathOccupied, at)
 	}
 
 	// A window that closes about now must not take the original away from under the restore. Where a
 	// sweep has claimed it already, the rename settles it: one of the two finds the file gone.
-	if !r.BeingReleased() && r.Kept() == "" {
+	if !r.BeingReleased() {
 		switch ok, err := u.outlastSweeps(ctx, &r, releaseClaimFor, releaseClaimFor); {
 		case err != nil:
 			return res, fmt.Errorf("the ledger could not hold back the release of %s, so nothing was moved - "+
@@ -1303,7 +1317,13 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	// unlinks the encode; for a container-changing one the original lands first and
 	// the encode is removed after, so the failure mode is a duplicate and never a
 	// loss.
-	move := os.Rename
+	//
+	// It takes the place of the encode alone, and that is looked at once more: the ledger
+	// writes above can take their time. Anywhere else the name has to be free.
+	move := moveToFreeName
+	if r.SourcePath == r.SwappedPath && swappedInPlace(r) {
+		move = os.Rename
+	}
 	if u.renameFn != nil {
 		move = u.renameFn
 	}
@@ -1330,10 +1350,11 @@ func (u *UndoWindow) Restore(ctx context.Context, path string) (RestoreResult, e
 	}
 	pruneUndoDir(undoDirFor(dir))
 
-	if r.SourcePath != r.SwappedPath {
-		if err := os.Remove(r.SwappedPath); errors.Is(err, os.ErrNotExist) {
-			// It was lost before the restore, which is why there was one.
-		} else if err != nil {
+	if r.SourcePath != r.SwappedPath && !nothingAt(r.SwappedPath) { // lost before the restore, which is why there was one
+		if !swappedInPlace(r) {
+			u.Log.Warn("restored the original, and left what is at the path of the encode it replaced: it is not the file holdfast swapped in",
+				"path", r.SwappedPath)
+		} else if err := os.Remove(r.SwappedPath); err != nil {
 			u.Log.Warn("restored the original but could not remove the encode it replaced (a duplicate, never a loss)",
 				"path", r.SwappedPath, "err", err)
 		} else {

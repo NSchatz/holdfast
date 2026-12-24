@@ -559,18 +559,26 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 	now := time.Now().Unix()
 	unrooted := 0
 	for _, r := range rows {
-		left := remainingWindow(r.ExpiresAt, now)
+		held := ""
+		if r.ExpiresAt <= now {
+			held = undo.HeldBack(r)
+		}
+		left := remainingWindow(r.ExpiresAt, now, held)
 		if cfg.UndoRetainEnabled() && r.ExpiresAt <= now {
-			left = heldPastWindow(r.RetainedAt, cfg, now)
+			left = heldPastWindow(r.RetainedAt, cfg, now, held)
 		}
 		if r.BeingReleased() {
 			left = "being released"
 		}
-		switch r.Kept() {
-		case store.KeptCopyMissing:
-			left = "kept: the copy it was swapped for is missing - restore it, or delete it by hand if the film was meant to go"
-		case store.KeptCopyDamaged:
-			left = "kept: the copy it was swapped for is damaged or much smaller - move that file away and restore this one, or delete this one by hand"
+		if kept := r.Kept(); kept != "" {
+			left = "kept: the copy it was swapped for is missing - "
+			if kept == store.KeptCopyDamaged {
+				left = "kept: the copy it was swapped for is damaged or much smaller - "
+			}
+			if at := engine.InTheWay(r); at != "" {
+				left += "move what is at " + at + " away and "
+			}
+			left += "restore this one, or delete it by hand if you do not want it"
 		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
 			r.SourcePath, r.SourceBytes, left, r.RetainedPath)
@@ -590,21 +598,30 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 
 // remainingWindow renders how long a retention has left. An expired one says so rather
 // than printing a negative duration: it is not gone yet (the release runs at the start
-// of the next scan), and the honest report of that state is its own sentence.
-func remainingWindow(expiresAt, now int64) string {
+// of the next scan), and the honest report of that state is its own sentence. held is what
+// keeps that release from taking it, "" where nothing does.
+func remainingWindow(expiresAt, now int64, held string) string {
 	left := time.Duration(expiresAt-now) * time.Second
 	if left <= 0 {
-		return "window closed - released on the next scan"
+		return "window closed - " + nextScan(held)
 	}
 	return left.Round(time.Minute).String() + " left"
 }
 
+// nextScan is what the next scan does with an original whose time has come.
+func nextScan(held string) string {
+	if held != "" {
+		return "held back: " + held
+	}
+	return "released on the next scan"
+}
+
 // heldPastWindow renders a retention whose window has closed while undo_retain_until_played holds
-// it: what releases it, and how long the ceiling has left.
-func heldPastWindow(retainedAt int64, cfg *config.Config, now int64) string {
+// it: what releases it, and how long the ceiling has left. held is remainingWindow's.
+func heldPastWindow(retainedAt int64, cfg *config.Config, now int64, held string) string {
 	left := time.Duration(retainedAt+int64(cfg.UndoRetainCeiling().Seconds())-now) * time.Second
 	if left <= 0 {
-		return "window closed, ceiling passed - released on the next scan"
+		return "window closed, ceiling passed - " + nextScan(held)
 	}
 	return "window closed - held until a playback passes " + strconv.FormatFloat(cfg.UndoRetainUntilPlayed, 'g', -1, 64) +
 		" of the file, at most " + left.Round(time.Minute).String() + " more"

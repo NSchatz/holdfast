@@ -241,3 +241,22 @@ func (u *UndoWindow) enforceFloor(ctx context.Context, held []store.Retained, re
 	}
 	return keep
 }
+
+// reportFloorUnmet says that free space is below the floor on a filesystem where originals are kept
+// for want of their copy: no pass gives that space back. kept is those of this pass.
+func (u *UndoWindow) reportFloorUnmet(kept []store.Retained) {
+	floor := u.Cfg.UndoRetainMinFreeBytes()
+	n, bytes := 0, int64(0)
+	for _, r := range kept {
+		if free, err := u.readFree(areaParent(r)); err == nil && free < floor {
+			n++
+			bytes += r.SourceBytes
+		}
+	}
+	if n > 0 {
+		u.Log.Warn("undo retention: free space is below undo_retain_min_free_gb, and no release will change that: the original(s) "+
+			"still held there are kept because the copy they were swapped for is missing or damaged",
+			"kept", n, "kept_bytes", bytes, "floor_bytes", floor,
+			"next", "`holdfast restore` lists them; put each one back, or delete it by hand")
+	}
+}

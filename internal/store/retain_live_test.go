@@ -255,3 +255,13 @@ func TestKeptRetentionsAreCountedByReason(t *testing.T) {
 		t.Errorf("%d held past the window, want the 3 whose window closed and none of the kept", past)
 	}
 }
+
+// The two expiries are in ledgers already written, so they are a format: another number would turn
+// a kept original into one whose window closes in the far future, with no reason to show.
+func TestKeptReasonsAreTheNumbersInTheLedger(t *testing.T) {
+	for at, reason := range map[int64]KeptReason{2_199_023_255_552: KeptCopyMissing, 2_199_023_255_553: KeptCopyDamaged} {
+		if got := (Retained{ExpiresAt: at}).Kept(); got != reason || reason.Expiry() != at {
+			t.Errorf("%d is read as %q and %q is written as %d; want one to stand for the other", at, got, reason, reason.Expiry())
+		}
+	}
+}

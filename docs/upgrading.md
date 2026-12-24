@@ -156,6 +156,11 @@ never opened the ledger: put the old image and configuration back and start.
    docker compose run --rm holdfast restore --config /config/config.yaml "/media/films/A Film.mkv"
    ```
 
+   **Before you go on, put back every original the list calls `kept`, and every one it calls `held back`
+   because its copy is missing or damaged.** It can be the last copy of that film, and v0.7.2 and earlier
+   do not look: the first scan of the old build **deletes** it. Where the list says to move something
+   away first, do that. For a film you do not want back there is nothing to do.
+
 4. Move the new ledger out of the way, **all of its files**, and put the copy back:
 
    ```bash
@@ -223,7 +228,9 @@ Going back changes the record, not your library. **A file the new build replaced
   that and may encode it again. Step 6 prevents it.
 - **Withheld paths added since the copy**, and swaps with an unknown outcome found since then that
   `holdfast resolve` would list.
-- **What the newer build does better**, the storage checks above included.
+- **What the newer build does better**, the storage checks above included. v0.7.2 and earlier delete an
+  original when its window closes even if the copy it was swapped for is gone. If you lose or delete a
+  swapped file after you went back, restore its original before that.
 
 If you upgrade again later, holdfast moves the ledger in `state/` forward as before. You can
 instead put `state-after-upgrade` back, but that one does not know what the old build did.

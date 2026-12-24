@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/engine"
+	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
 )
 
@@ -595,8 +596,14 @@ func TestRestore_ListsWhyAnOriginalIsKept(t *testing.T) {
 		}
 	}
 	st.Close()
+	cut := filepath.Join(filepath.Dir(src), "cut.mkv")
+	if err := os.WriteFile(cut, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code, out, errOut := cli(t, "restore", "--config", cfgPath)
-	for name, want := range map[string]string{"gone.mkv": "is missing", "cut.mkv": "is damaged or much smaller"} {
+	// A restore refuses while the damaged file is there, so the list does not send anybody to it.
+	for name, want := range map[string]string{"gone.mkv": "is missing - restore this one,",
+		"cut.mkv": "is damaged or much smaller - move what is at " + cut + " away and restore this one,"} {
 		found := false
 		for _, line := range strings.Split(out, "\n") {
 			found = found || strings.Contains(line, name) && strings.Contains(line, want) && !strings.Contains(line, " left ")
@@ -604,5 +611,61 @@ func TestRestore_ListsWhyAnOriginalIsKept(t *testing.T) {
 		if code != 0 || !found {
 			t.Errorf("exit %d, no line lists %s as %q:\n%s%s", code, name, want, out, errOut)
 		}
+	}
+}
+
+// The next scan releases an original only if nothing holds it back, and the list says which it is.
+func TestRestore_ListsWhatHoldsAnOriginalBack(t *testing.T) {
+	const next = "released on the next scan"
+	key := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(key, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, extra := range map[string]string{"window": "", "ceiling": "playback_source: tautulli\ntautulli_url: http://127.0.0.1:9\n" +
+		"tautulli_api_key: file:" + key + "\nundo_retain_until_played: 0.9\n"} {
+		t.Run(name, func(t *testing.T) {
+			cfgPath, _, state, src := undoLibrary(t, 24, extra)
+			st := openStore(t, state)
+			want := map[string]string{"whole.mkv": next, "lost.mkv": "held back: nothing is at the copy's path",
+				"new.mkv": "held back: the file at the copy's path was written less than an hour ago", "gone.mkv": "held back: stat "}
+			for file := range want {
+				p := filepath.Join(filepath.Dir(src), file)
+				kept := filepath.Join(filepath.Dir(src), engine.UndoDirName, file)
+				for _, err := range []error{os.MkdirAll(filepath.Dir(kept), 0o755), os.WriteFile(kept, []byte("original"), 0o600),
+					os.WriteFile(p, []byte("copy"), 0o600)} {
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				rec := store.Retained{SourcePath: p, SwappedPath: p, RetainedPath: kept, SourceBytes: 8,
+					SwappedFingerprint: probe.Fingerprint(p), RetainedAt: 1, ExpiresAt: 2}
+				var err error
+				switch file {
+				case "lost.mkv":
+					err = os.Remove(p)
+				case "gone.mkv":
+					err = os.Remove(kept)
+				case "new.mkv":
+					rec.SwappedFingerprint = "4:1"
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.Retain(context.Background(), rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.Close()
+			code, out, errOut := cli(t, "restore", "--config", cfgPath)
+			for file, says := range want {
+				found := false
+				for _, line := range strings.Split(out, "\n") {
+					found = found || strings.Contains(line, file+"  ") && strings.Contains(line, says) && (says == next || !strings.Contains(line, next))
+				}
+				if code != 0 || !found {
+					t.Errorf("exit %d, no line lists %s as %q:\n%s%s", code, file, says, out, errOut)
+				}
+			}
+		})
 	}
 }
