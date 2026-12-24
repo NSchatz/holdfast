@@ -498,6 +498,12 @@ func dynamicGoldenCases(t *testing.T, stub string, add func(name string, lines [
 		t.Fatal(err)
 	}
 	asDolbyVisionProfile7(t, p7)
+	// The golden lines are the shipped default's, and the stand-in never runs libx265.
+	noParallelism := func(e *Engine) {
+		enc := e.Enc.(FFmpegEncoder)
+		enc.X265 = encoder.X265Parallelism{}
+		e.Enc = enc
+	}
 	for _, c := range []struct {
 		name, fixture string
 		mutate        func(*config.Config)
@@ -512,7 +518,7 @@ func dynamicGoldenCases(t *testing.T, stub string, add func(name string, lines [
 		if err := os.WriteFile(src, mustRead(t, c.fixture), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		st, calls := dynamicRun(t, root, c.mutate, stub, nil)
+		st, calls := dynamicRun(t, root, c.mutate, stub, noParallelism)
 		paths := goldenPaths{}.with(root, "<library>").with(sourceTag(src), "<source-tag>")
 		lines := renderInvocations(calls, nil, paths)
 		if out, status, found := outcomeFor(t, st, src); found {
