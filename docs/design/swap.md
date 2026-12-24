@@ -12,8 +12,9 @@ names the invariant and links here rather than restating it.
 correct codec, duration, packet and timestamp parity, strictly-smaller output, per-type
 stream-count parity, full decode-integrity, and VMAF. The encode goes to a
 same-directory temp, and the swap itself is the only filesystem mutation there
-is: an atomic same-filesystem rename(2) out of that temp onto the source. This is
-the exact fix for Tdarr's documented replace-before-verify data loss.
+is: an atomic same-filesystem rename(2) out of that temp onto the source. The
+alternative, replacing first and checking afterwards, loses the original whenever the
+check fails ([Tdarr #1478](https://github.com/HaveAGitGat/Tdarr/issues/1478)).
 
 The output fidelity gate joins them by addition: the replacement must carry the bit depth,
 chroma subsampling, colour tags and HDR10 static metadata its encode plan declares
