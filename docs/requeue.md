@@ -204,7 +204,7 @@ It **refuses**, non-zero and having changed nothing, when:
   by accident;
 - there is more than one selector. Acting on one of them would hand you a different set from
   the one you asked for and report it as a success;
-- the state directory holds no ledger. It reports that and creates neither.
+- the state directory holds no ledger. It says where it looked and creates neither.
 
 It is a **local** command and never an HTTP endpoint, for the reason `restore` is not one:
 it changes what the engine will do to a media file, and a mutating endpoint opens an

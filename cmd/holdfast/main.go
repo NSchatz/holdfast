@@ -303,9 +303,9 @@ func workersLine(p config.WorkerPlan) string {
 // Nothing here can fail the command. `validate` validates a CONFIGURATION; a ledger that
 // could not be read is reported as unreadable beside a config that is still valid.
 func reportLedgerAgainstConfig(cfg *config.Config, stdout io.Writer) {
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		fmt.Fprintf(stdout, "ledger: none at %s yet, so there is nothing to re-open\n", dbPath)
+	dbPath, err := findLedger(cfg, "there is nothing to re-open")
+	if err != nil {
+		fmt.Fprintf(stdout, "ledger: %v\n", err)
 		return
 	}
 	survey, err := store.SurveyLedgerDecisionInputs(context.Background(), dbPath,
@@ -519,9 +519,9 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	}
 
 	log := logging.New(cfg.LogLevel)
-	st, err := store.Open(filepath.Join(stateDirPath(cfg), "jobs.db"))
+	st, err := openLedger(cfg, "what the undo window holds is not known")
 	if err != nil {
-		fmt.Fprintf(stderr, "holdfast: opening job store: %v\n", err)
+		fmt.Fprintf(stderr, "holdfast: %v\n", err)
 		return 1
 	}
 	defer func() { _ = st.Close() }()
@@ -802,21 +802,11 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 	prober := probe.New(ffmpeg, ffprobe)
 	enc := engine.FFmpegEncoder{FFmpeg: ffmpeg, Cfg: *cfg, Probe: prober, X265: x265.Parallelism,
 		Memory: memory.Bound, Devices: devices}
-	// Belt: an explicit empty state_dir must not silently write the job DB into the
-	// process CWD (Load defaults it to "state"; this covers `state_dir: ""`). The
-	// defaulting lives in ONE function so `export` reads the database `run` wrote.
-	st, err := store.Open(filepath.Join(effectiveStateDir(cfg), "jobs.db"))
+	st, err := startLedger(cfg, log)
 	if err != nil {
-		// A step rolled back for moving rows it never declared is recorded before the
-		// message: the daemon is not starting, and the counts are the finding.
-		reportMigrationRefusal(log, err)
-		fmt.Fprintf(stderr, "holdfast: opening job store: %v\n", err)
+		fmt.Fprintf(stderr, "holdfast: %v\n", err)
 		return nil, nil, 1
 	}
-	// What this open DID to the ledger's shape, step by step, with every table's row count
-	// on either side of each step. It is emitted before anything reads the ledger, because
-	// it is the one moment the shape under that evidence moves.
-	reportMigrations(log, st.MigrationReport())
 	eng := engine.New(*cfg, prober, enc, st, log)
 	eng.Devices = devices
 	eng.Hardware = checks.hardware
@@ -1246,6 +1236,12 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 			return exitOK
 		}
 		fmt.Fprintf(stderr, "holdfast: %v\n", err)
+		return exitError
+	}
+	if n, last := eng.LedgerFailures(); n > 0 {
+		fmt.Fprintf(stderr, "holdfast: the scan ended, but the ledger %s failed for %d file(s) and does not say what "+
+			"became of them. The last error was: %v. Each has a warning in the log, and the next run looks at it again\n",
+			surveyedLedger(cfg), n, last)
 		return exitError
 	}
 	log.Info("scan complete")

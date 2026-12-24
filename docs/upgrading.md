@@ -94,6 +94,7 @@ tries again and repeats it, so stop it while you look.
 |---|---|
 | `refusing to start - N problem(s) with the storage` | a library root is missing or cannot be read, or storage is not local and not declared. The message names each path and, where one helps, the line to add: [filesystem.md](filesystem.md#opting-in). This is decided before the ledger is opened |
 | `opening job store: store: migration N (...)` | that schema step failed and was undone, for example because the disk is full. Steps before it are kept, so the ledger may already be too new for the old build |
+| `refusing to start: the ledger ... cannot be written` | the account holdfast runs as may not write `jobs.db` or its folder, for example after files were put back as root. The message names both: [ledger permissions](docker.md#ledger-permissions) |
 | `database schema version 28 is newer than this build supports (26)` | you are running an older build on a newer ledger: [go back](#going-back) with the copy, or run the newer build. Nothing was changed |
 | `unknown config key` | the configuration has a key this build does not know: a typing error, or a key from a newer release |
 
@@ -123,6 +124,17 @@ tries again and repeats it, so stop it while you look.
   mode it has.** After a new install, or if you start again with an empty ledger, a backup or an
   `export` that runs as another account needs access of its own:
   [ledger permissions](docker.md#ledger-permissions).
+- **A ledger that cannot be written stops the start.** holdfast used to start, log a `warn` for
+  every file and do nothing: [ledger permissions](docker.md#ledger-permissions).
+- **A start without a ledger says so.** It makes a new one as before, and logs one `warn` with its
+  path. If you see it after an upgrade, stop holdfast and look at the state volume.
+- **`restore`, `resolve` and `requeue` are safe beside a running holdfast.** They could make its own
+  writes to the ledger fail, so that a file it had just replaced had no row. Now each waits for the
+  other.
+- **`restore` and `resolve` need a ledger.** Without one they exit 1 and say where they looked.
+  They used to make an empty one and answer that nothing is retained, or no job is parked.
+- **`holdfast run` exits 1 when the ledger could not record every file**, for example on a full
+  disk. It used to exit 0.
 
 ## Going back
 

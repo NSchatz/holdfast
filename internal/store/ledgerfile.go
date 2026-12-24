@@ -1,10 +1,13 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+
+	"modernc.org/sqlite"
 )
 
 // ledgerMode is the mode a NEW ledger is created with: its rows name files in the
@@ -50,4 +53,26 @@ func createLedgerFile(path string) error {
 		return fmt.Errorf("store: create %q: %w", path, err)
 	}
 	return nil
+}
+
+// CheckWritable reports why the ledger refuses a write, and changes nothing. SQLite opens a
+// file it may only read without an error, and refuses each write afterwards. A ledger that
+// another process has locked can be written, so that is not reported.
+func (s *SQLite) CheckWritable(ctx context.Context) error {
+	// It matches no row: SQLite refuses the statement itself.
+	if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = status WHERE 0`); err != nil && !busy(err) {
+		return fmt.Errorf("store: %w", err)
+	}
+	return nil
+}
+
+// Unwritable reports whether err, of Open or CheckWritable, says that this process may not write
+// the ledger or its folder.
+func Unwritable(err error) bool {
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		code := se.Code() & 0xff       // the primary result code under any extended one
+		return code == 8 || code == 14 // SQLITE_READONLY, SQLITE_CANTOPEN
+	}
+	return errors.Is(err, fs.ErrPermission)
 }

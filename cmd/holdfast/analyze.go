@@ -608,9 +608,9 @@ func censusResolvedForm(p string) string {
 // configuration would consider a source WITHOUT the record-based hold-back applied.
 func (c *census) readLedgerHoldBacks(ctx context.Context, cfg *config.Config) {
 	c.heldBack = map[string]string{}
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		c.Ledger = fmt.Sprintf("no ledger at %s, so no path is held back by a record", dbPath)
+	dbPath, err := findLedger(cfg, "no path is held back by a record")
+	if err != nil {
+		c.Ledger = err.Error()
 		return
 	}
 	st, err := store.OpenSnapshot(dbPath)

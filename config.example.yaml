@@ -819,7 +819,8 @@ dry_run: false
 # preserve_mtime: true       # true (default) = the replacement keeps the source's modification time
 
 # --- runtime ---
-# state_dir: state           # holds the resumable SQLite job store (jobs.db)
+# state_dir: state           # holds the resumable SQLite job store (jobs.db). A relative path is
+#                            # taken from the folder each command runs in: better give an absolute one
 #
 # --- the scratch directory: where the encode's working file lives ---
 # Full reference, including what this honestly buys and what it costs:

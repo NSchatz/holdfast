@@ -340,6 +340,9 @@ one that throws away an original an operator is still deciding about, and
 
 Every refusal exits non-zero and has changed **nothing** on disk.
 
+- **There is no ledger** in the `state_dir` it reads. That says nothing about your originals: a
+  relative `state_dir`, as the default is, is taken from the folder you run the command in. The
+  message names the path it looked at. `holdfast restore` without a path refuses here too.
 - **Nothing is retained for that path** - never was, or the window closed and the
   retention was released, or it has already been restored.
 - **The retained original is gone**, and the file holdfast swapped in is still there, unchanged.

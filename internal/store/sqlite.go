@@ -66,12 +66,13 @@ var uriPathEscaper = strings.NewReplacer("%", "%25", "#", "%23", "?", "%3F")
 // mode 0600 and one it finds keeps its mode (createLedgerFile). dsn enables WAL +
 // a busy timeout + foreign keys.
 //
-// db.SetMaxOpenConns(1) is the key line: it serializes every access to the
-// database through a single connection, which is what actually prevents "database
-// is locked" errors under concurrent workers - WAL allows concurrent readers, but
-// with only ever one open connection there is never a second connection to
-// contend with in the first place, so every Claim/Advance/Finish call is
-// naturally atomic without needing an explicit transaction.
+// db.SetMaxOpenConns(1) serializes this process's workers onto one connection, so they
+// never contend for the ledger with each other. Another PROCESS does: `requeue`, `restore`
+// and `resolve` write to the ledger of a running daemon. SQLite waits out the busy timeout
+// for the write lock only in a transaction that has read nothing yet, and refuses one that
+// read first and writes later at once, so _txlock=immediate has every transaction of this
+// handle take the lock as it begins. The readers' handles do not have it: a long read holds
+// no writer up.
 func Open(path string) (*SQLite, error) {
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -92,7 +93,7 @@ func Open(path string) (*SQLite, error) {
 	// run, which is always safe. Default (FULL) fsyncs every single commit, which
 	// under concurrent workers serializes on disk latency badly enough to make the
 	// worker pool pointless.
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", uriPath(path))
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_txlock=immediate", uriPath(path))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %q: %w", path, err)
@@ -261,8 +262,8 @@ func (s *SQLite) RecoverStale(ctx context.Context) (int, error) {
 // concurrent Claim calls on the SAME fresh key can both observe "no row" and both
 // attempt to INSERT (one wins, one gets a UNIQUE-constraint error; worse, on an
 // existing row both could observe "pending" and both attempt to UPDATE, which
-// would hand the same job to two workers). The transaction (SQLite's default
-// isolation locks the database for its duration) makes the whole read-modify-write
+// would hand the same job to two workers). The transaction (which holds the write
+// lock from its start, see Open) makes the whole read-modify-write
 // atomic, which is what actually delivers the "exactly one claimant" guarantee.
 func (s *SQLite) Claim(ctx context.Context, path, fingerprint, worker string, maxFailures int,
 	current DecisionInputs, supersede ...string) (bool, error) {
@@ -747,6 +748,9 @@ func (s *SQLite) AdmitToEncoder(ctx context.Context, path, fingerprint string, d
 	return nil
 }
 
+// ErrNoJob is Finish finding no row to finish: nothing was recorded.
+var ErrNoJob = errors.New("the ledger holds no row for this job")
+
 // Finish is documented on the Store interface. Failed increments fail_count.
 //
 // The outcome columns are written UNCONDITIONALLY from o (nil o => all NULL), never
@@ -761,9 +765,19 @@ func (s *SQLite) Finish(ctx context.Context, path, fingerprint string, st Status
 	// A "" string is stored as NULL, not as an empty string, so "not recorded" has ONE
 	// representation in the column rather than two the readers would both have to know
 	// about.
-	if _, err := s.db.ExecContext(ctx, finishQuery(st, o, maxFailures),
-		finishArgs(st, o, path, fingerprint)...); err != nil {
+	wrote, err := s.changedOne(ctx, "finish", finishQuery(st, o, maxFailures), finishArgs(st, o, path, fingerprint)...)
+	if err != nil || wrote {
+		return err
+	}
+	// Nothing matched: the row is a restore's (exceptRestored), or there is none.
+	var restored bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM jobs WHERE path = ? AND fingerprint = ? AND status = ? AND reason = ?)`,
+		path, fingerprint, string(Skipped), GuardRestoredOriginal).Scan(&restored); err != nil {
 		return fmt.Errorf("store: finish: %w", err)
+	}
+	if !restored {
+		return fmt.Errorf("store: finish %q (%s): %w", path, fingerprint, ErrNoJob)
 	}
 	return nil
 }

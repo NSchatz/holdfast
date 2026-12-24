@@ -417,6 +417,12 @@ type Engine struct {
 	terminal atomic.Int64
 	// requeued counts the jobs sent back to the queue with no verdict (backToQueue).
 	requeued atomic.Int64
+	// ledgerFailures is what LedgerFailures answers.
+	ledgerFailures struct {
+		sync.Mutex
+		files int
+		last  error
+	}
 
 	// passes counts the scan passes IN FLIGHT, raised by RunOneshot just after it publishes
 	// this pass's snapshot and lowered when the pass returns. It answers one question: is
@@ -1868,6 +1874,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	withheld, err := e.Store.PathIsExcluded(ctx, f)
 	if err != nil {
 		e.Log.Warn("cannot read the withheld paths (skipping this pass, will retry)", "file", f, "err", err)
+		e.ledgerFailed(err)
 		return nil
 	}
 	if withheld {
@@ -1880,6 +1887,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			// Fail safe: recording the skip is the reporting half, never the decision, so
 			// a store hiccup still withholds the file.
 			e.Log.Warn("record withheld skip failed (still withholding the file)", "file", f, "err", err)
+			e.ledgerFailed(err)
 		} else if changed {
 			// A terminal row was newly recorded here, so this file is one of the decisions
 			// a bounded run counts (see countTerminalRow).
@@ -1898,6 +1906,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	rec, err := e.recordInTheWay(ctx, f, key, f)
 	if err != nil {
 		e.Log.Warn("cannot read the live undo records (skipping this pass, will retry)", "file", f, "err", err)
+		e.ledgerFailed(err)
 		return nil
 	}
 	if rec != nil {
@@ -1915,6 +1924,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if err != nil {
 			// Fail safe: recording the skip is a report, never the decision.
 			e.Log.Warn("record earlier-original-held skip failed (still skipping the file)", "file", f, "err", err)
+			e.ledgerFailed(err)
 		}
 		if changed {
 			e.countTerminalRow(store.Skipped)
@@ -1976,6 +1986,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 				// Fail safe: recording the skip is a reporting nicety, never the decision,
 				// so a store hiccup still skips the file.
 				e.Log.Warn("record hardlink skip failed (still skipping the file)", "file", f, "err", err)
+				e.ledgerFailed(err)
 			} else if changed {
 				// A terminal row was newly recorded here too (see countTerminalRow).
 				e.countTerminalRow(store.Skipped)
@@ -2016,6 +2027,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		e.Log.Warn("the store could not take the claim, so this file is left untouched this pass "+
 			"and retried on the next scan", "dependency", "store", "attempted", "claim",
 			"next", "retry on the next scan", "file", f, "err", err)
+		e.ledgerFailed(err)
 		return nil
 	}
 	if !claimed {
@@ -3334,8 +3346,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// emit ONE rich Done event carrying the same proof. Emitting exactly once here
 	// (rather than a generic finish emit plus a separate rich one) keeps a metrics
 	// consumer's per-outcome counters from double-counting done.
-	afterSwap(ctx, func(ctx context.Context) { e.finishStore(ctx, final, finalKey, store.Done, out) })
+	var unwritten error
+	afterSwap(ctx, func(ctx context.Context) { unwritten = e.finishStore(ctx, final, finalKey, store.Done, out) })
 	e.emit(Event{Path: final, Status: store.Done, Worker: worker, Outcome: out})
+	if unwritten != nil {
+		e.finishSuperseded(ctx, f, key, final, out)
+		return nil
+	}
 	// Prune the superseded pre-swap row (the source's old identity), so the table
 	// doesn't accumulate one dangling row per transcoded file. The swap always changes the
 	// file's SIZE (see the fresh-key argument above - with preserve_mtime on, the mtime is
@@ -3349,6 +3366,23 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		})
 	}
 	return nil
+}
+
+// finishSuperseded records a swap on the row of the file it replaced, (f, key), where the ledger
+// refused one for the replacement at final. The job still holds that row, and it is all the ledger
+// has of the swap, so it is kept whether or not it takes the outcome.
+func (e *Engine) finishSuperseded(ctx context.Context, f, key, final string, out *store.Outcome) {
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { err = e.finishStore(ctx, f, key, store.Done, out) })
+	if err == nil {
+		e.Log.Warn("this swap is recorded under the file it replaced, because the ledger refused a row for the replacement",
+			"file", final, "recorded_as", f)
+		return
+	}
+	e.Log.Error("COULD NOT RECORD a finished swap: the ledger does not say that this file was replaced, or by what",
+		"source", f, "replacement", final, "source_bytes", logSize(out.SourceBytes),
+		"output_bytes", logSize(out.OutputBytes), "err", err)
+	e.ledgerFailed(err)
 }
 
 // sourceVerdict is what the source-side guards concluded about one file: the guard that
@@ -3826,6 +3860,7 @@ func (e *Engine) recordUndeterminedHeight(ctx context.Context, worker, f, key st
 		e.Log.Warn("the store could not take the claim, so this file is left untouched this pass "+
 			"and retried on the next scan", "dependency", "store", "attempted", "claim",
 			"next", "retry on the next scan", "file", f, "err", err)
+		e.ledgerFailed(err)
 		return
 	}
 	if !claimed {
@@ -3890,26 +3925,48 @@ func (e *Engine) countTerminalRow(s store.Status) {
 // simply meets the file again and is free to attempt it. The alternative - treating an
 // unwritten park as a park - would be a park that exists only in a process that has since
 // exited, which is not a park at all.
-func (e *Engine) finishStore(ctx context.Context, path, key string, s store.Status, o *store.Outcome) {
+func (e *Engine) finishStore(ctx context.Context, path, key string, s store.Status, o *store.Outcome) error {
 	if e.Nodes != nil {
 		e.forgetNodeAttempts(path)
 	}
 	if err := e.Store.Finish(ctx, path, key, s, o, e.Cfg.MaxFailures); err != nil {
 		e.Log.Warn("store finish failed", "file", path, "status", s, "err", err)
-		return
+		return err
 	}
 	// A terminal row was WRITTEN, which is what a bounded run counts (see countTerminalRow).
 	// It is counted here rather than at each call site so every terminal transition - done,
 	// failed, skipped - is counted by construction, and a write that failed counts nothing
 	// because nothing was recorded.
 	e.countTerminalRow(s)
+	return nil
+}
+
+// ledgerFailed counts one file the ledger failed for. A pass that was stopped counts none.
+func (e *Engine) ledgerFailed(err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	e.ledgerFailures.Lock()
+	defer e.ledgerFailures.Unlock()
+	e.ledgerFailures.files++
+	e.ledgerFailures.last = err
+}
+
+// LedgerFailures is how many files the ledger failed for since this engine was built, so that it
+// does not say what became of them, and the last error it gave.
+func (e *Engine) LedgerFailures() (files int, last error) {
+	e.ledgerFailures.Lock()
+	defer e.ledgerFailures.Unlock()
+	return e.ledgerFailures.files, e.ledgerFailures.last
 }
 
 // finish records a terminal outcome AND emits an event carrying the SAME proof - used
 // for the skipped/failed terminal transitions (the Done swap path uses finishStore +
 // its own rich emit, so Done is emitted exactly once).
 func (e *Engine) finish(ctx context.Context, path, key string, s store.Status, o *store.Outcome) {
-	e.finishStore(ctx, path, key, s, o)
+	if err := e.finishStore(ctx, path, key, s, o); err != nil {
+		e.ledgerFailed(err)
+	}
 	e.emit(Event{Path: path, Status: s, Outcome: o})
 }
 
@@ -3924,7 +3981,9 @@ func (e *Engine) finish(ctx context.Context, path, key string, s store.Status, o
 // Nothing about what is STORED changes here - o is handed to the store exactly as finish
 // hands it - so the verdict, the Reason text and the failure class are untouched.
 func (e *Engine) fail(ctx context.Context, path, key, gate string, o *store.Outcome) {
-	e.finishStore(ctx, path, key, store.Failed, o)
+	if err := e.finishStore(ctx, path, key, store.Failed, o); err != nil {
+		e.ledgerFailed(err)
+	}
 	e.emit(Event{Path: path, Status: store.Failed, Outcome: o, Gate: gate})
 }
 

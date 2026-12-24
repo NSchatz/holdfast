@@ -1007,6 +1007,9 @@ type Store interface {
 	// refuses on the ordinary fail_count >= maxFailures rule, and the count is the only
 	// thing holding it. A transient failure is unaffected, and so is every non-Failed
 	// status; 0 or less means "no bound", under which nothing is parked early.
+	//
+	// A row that is not there is ErrNoJob: nothing was recorded, and the caller still holds the
+	// only copy of what it knows. A row a restore wrote is left alone, without an error.
 	Finish(ctx context.Context, path, fingerprint string, s Status, o *Outcome, maxFailures int) error
 
 	// Delete removes the row for path+fingerprint, a no-op if absent. After a successful

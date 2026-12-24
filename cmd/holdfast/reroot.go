@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -170,9 +169,9 @@ func runReroot(ctx context.Context, log *slog.Logger, cfg *config.Config, req re
 	}
 	req.From, req.To = from, to
 
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return refuse("no-ledger", "there is no ledger at %s, so there is nothing to carry", dbPath)
+	dbPath, err := findLedger(cfg, "there is nothing to carry")
+	if err != nil {
+		return refuse("no-ledger", "no ledger: %v", err)
 	}
 	// A dry run promises to change nothing, and a migration would: it stamps a schema version
 	// the holdfast that wrote the ledger then refuses to open. So only --apply migrates.

@@ -65,7 +65,7 @@ question green. Watch `/metrics` (Prometheus) or point an external check at `/ap
 | Mount | Why |
 |---|---|
 | `/media` (your library) | **The only place holdfast ever mutates anything.** Mount exactly the tree you want re-encoded - nothing more. |
-| `/state` | The resumable SQLite job store. **Must survive restarts**, or a crashed run cannot resume and the whole library is rescanned. |
+| `/state` | The resumable SQLite job store, the ledger. **Must survive restarts**, or a crashed run cannot resume and the whole library is rescanned. A start that finds no ledger here makes one and says so in the log, at `warn`: right the first time, and after that a sign that this mount is missing. |
 | `/config/config.yaml` | Read-only. holdfast never writes it. |
 
 `user:` **must be the uid:gid that owns the media**. holdfast encodes to a temp file *next to
@@ -94,6 +94,10 @@ docker compose start holdfast
 SQLite gives the `-wal` and `-shm` files the mode of `jobs.db` each time it creates them, so
 this holds from then on. A filesystem that keeps no modes of its own (vfat, some network and
 FUSE mounts) shows whatever its mount options say, and holdfast runs there as before.
+
+**That account must be able to write the store and its folder.** `run` and `serve` refuse to start
+where it cannot, for example after a restore from a backup as root, or on a mount that is
+read-only. The message names the file and the uid holdfast runs as.
 
 The library mount must also be a **single filesystem per directory** - the swap is a
 `rename(2)`, which cannot cross filesystems. (This is why the temp file lives beside the
@@ -161,7 +165,9 @@ depends on POSIX ACLs needs them reapplied after a pass.
 store under `/state` is single-writer: one holdfast process serializes every access to it, and
 that serialization does not reach across processes. A second process pointed at the same
 `state_dir` contends for a store that is neither built nor proven to be shared, so this is not a
-deployment to tune - it is one not to build. Pointing two processes at the same **library** is
+deployment to tune - it is one not to build. (`holdfast restore`, `resolve` and `requeue` are made
+to run beside the daemon: each writes a row or a few, and the two wait for each other.) Pointing
+two processes at the same **library** is
 worse still, for the reason two different transcoders must not share one: both write a temp file
 beside the source and both delete sources.
 

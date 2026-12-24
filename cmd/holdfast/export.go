@@ -50,15 +50,9 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-
-	// The store must ALREADY EXIST. store.Open would happily create one, and an export
-	// that silently created an empty database and then reported an empty ledger would
-	// tell an operator who mistyped state_dir that they had transcoded nothing - the
-	// most misleading possible answer from a tool whose job is to be evidence. A read
-	// that finds nothing to read says so and exits non-zero.
-	if _, err := os.Stat(dbPath); err != nil {
-		fmt.Fprintf(stderr, "holdfast: cannot read the job store %q: %v\n", dbPath, err)
+	dbPath, err := findLedger(cfg, "there is nothing to export")
+	if err != nil {
+		fmt.Fprintf(stderr, "holdfast: no ledger: %v\n", err)
 		return 1
 	}
 	st, err := store.OpenReadOnly(dbPath)

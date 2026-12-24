@@ -2,10 +2,13 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +93,85 @@ func TestAfterSwap_ACancelledJobStillRecordsAFailedSwap(t *testing.T) {
 			if got := retainedRows(t, ts); len(got) != tc.records {
 				t.Errorf("the ledger holds %d undo record(s), want %d: %+v", len(got), tc.records, got)
 			}
+		})
+	}
+}
+
+// A swap ends with a row whatever the ledger does to the one its replacement should have had. A
+// second connection, as another process has, makes the ledger refuse writes from the rename on,
+// which is what a full disk or a lock that is never let go looks like to the job.
+func TestAfterSwap_ASwapNeverEndsWithoutARow(t *testing.T) {
+	const newRows, changes = `INSERT`, `UPDATE`
+	for _, tc := range []struct {
+		name, base string
+		refused    []string
+	}{
+		{"the same path", "film.mkv", []string{newRows}},
+		{"another path", "film.mp4", []string{newRows}},
+		{"nothing can be written", "film.mkv", []string{newRows, changes}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUndoRig(t, nil, "tv")
+			src := r.rec.source(t, filepath.Join(r.root, "tv", tc.base))
+			key, size, final := probe.Fingerprint(src), probe.FileSize(src), filepath.Join(r.root, "tv", "film.mkv")
+			other, err := sql.Open("sqlite", "file:"+r.ts.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = other.Close() }()
+			triggers := func(statement string) {
+				t.Helper()
+				for _, write := range tc.refused {
+					if _, err := other.Exec(fmt.Sprintf(statement, write)); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			r.eng.renameFn = func(oldpath, newpath string) error {
+				triggers(`CREATE TRIGGER no_%[1]s BEFORE %[1]s ON jobs BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+				return os.Rename(oldpath, newpath)
+			}
+			r.process(t, src)
+			sum := sha256f(t, final)
+			if codecOf(t, r.ffprobe, final) != "hevc" {
+				t.Fatal("the fixture never swapped")
+			}
+			recorded := len(tc.refused) == 1
+			if n, last := r.eng.LedgerFailures(); recorded != (n == 0) || recorded != (last == nil) {
+				t.Errorf("the engine counts %d file(s) the ledger failed for (%v)", n, last)
+			}
+			if recorded == strings.Contains(r.logs.String(), "COULD NOT RECORD a finished swap") {
+				t.Errorf("the log does not say what the ledger holds:\n%s", r.logs)
+			}
+			held := func(when string) {
+				t.Helper()
+				rows, err := r.ts.List(context.Background(), nil, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(rows, func(j store.Job) bool { return j.Path == src && j.Fingerprint == key })
+				if i < 0 {
+					t.Errorf("%s the ledger holds nothing about %s: %+v", when, src, rows)
+					return
+				}
+				o := rows[i].Outcome
+				done := rows[i].Status == store.Done && o.SourceBytes != nil && *o.SourceBytes == size &&
+					o.OutputBytes != nil && *o.OutputBytes == probe.FileSize(final)
+				if done != recorded {
+					t.Errorf("%s the row of %s is %s, %+v", when, src, rows[i].Status, o)
+				}
+			}
+			held("after the swap")
+
+			triggers(`DROP TRIGGER no_%s`)
+			r.restart(t, nil)
+			if err := r.eng.RunOneshot(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.rec.outs) != 0 || sha256f(t, final) != sum {
+				t.Error("the replacement was encoded again")
+			}
+			held("after the next pass")
 		})
 	}
 }

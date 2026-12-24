@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/engine"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -81,7 +80,7 @@ func cmdResolve(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	st, err := openJobStore(cfg)
+	st, err := openLedger(cfg, "which jobs are parked is not known")
 	if err != nil {
 		fmt.Fprintf(stderr, "holdfast: %v\n", err)
 		return 1
@@ -93,25 +92,6 @@ func cmdResolve(args []string, stdout, stderr io.Writer) int {
 		return listParked(ctx, st, stdout, stderr)
 	}
 	return resolveOne(ctx, st, *id, *determination, *replacement, stdout, stderr)
-}
-
-// openJobStore opens the job store the configured state directory holds, using the same
-// defaulting buildEngine applies so `resolve` can never open a DIFFERENT database from
-// the one the run wrote to.
-//
-// Named openJobStore and not openStore: restore_test.go carries a test helper of the
-// latter name in this same package, and a production function sharing it would be a
-// collision waiting on whichever file compiled second.
-func openJobStore(cfg *config.Config) (store.Store, error) {
-	stateDir := cfg.StateDir
-	if stateDir == "" {
-		stateDir = "state"
-	}
-	st, err := store.Open(filepath.Join(stateDir, "jobs.db"))
-	if err != nil {
-		return nil, fmt.Errorf("opening job store: %w", err)
-	}
-	return st, nil
 }
 
 func listParked(ctx context.Context, st store.Store, stdout, stderr io.Writer) int {

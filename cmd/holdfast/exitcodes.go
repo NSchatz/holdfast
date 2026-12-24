@@ -29,7 +29,7 @@ const (
 	// exitOK is the run doing what it was asked to do.
 	exitOK = 0
 	// exitError is holdfast being unable to run: an unreadable or invalid config, a
-	// startup refusal, a capability that is not there, a job store it cannot open.
+	// startup refusal, a capability that is not there, a job store it cannot open or write.
 	exitError = 1
 	// exitUsage is a malformed invocation: an unknown flag, a missing --config, a
 	// --limit or --limit-encodes that is not a count, a --queue-order that is not an order.
@@ -50,7 +50,8 @@ type runExitCode struct {
 var runExitCodes = []runExitCode{
 	{exitOK, "the run finished: every file it offered reached an outcome and the ledger records each one"},
 	{exitError, "holdfast could not run: an unreadable or invalid config, a startup refusal (storage, " +
-		"scratch directory, a missing binary, an encoder or VMAF capability), or a job store it could not open"},
+		"scratch directory, a missing binary, an encoder or VMAF capability), or a job store it could not open " +
+		"or write. Also a run that finished, but whose ledger could not record every file it offered"},
 	{exitUsage, "the invocation was wrong: an unknown flag, no --config, a --limit or --limit-encodes " +
 		"that is not a count, or a --queue-order that is not an accepted order"},
 	{exitRefused, "the run was refused: --file named a path this configuration would never act on. " +

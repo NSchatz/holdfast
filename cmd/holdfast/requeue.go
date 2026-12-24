@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -101,18 +100,9 @@ func cmdRequeue(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	// The ledger is OPENED, never created. `requeue` against a fresh install has nothing
-	// to re-open, and a command that answered by writing an empty database into the state
-	// directory would be creating the thing it was asked about.
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		fmt.Fprintf(stderr, "holdfast: there is no ledger at %s yet, so there is nothing to re-open "+
-			"(run `holdfast run` or `holdfast serve` first)\n", dbPath)
-		return 1
-	}
-	st, err := store.Open(dbPath)
+	st, err := openLedger(cfg, "there is nothing to re-open (run `holdfast run` or `holdfast serve` first)")
 	if err != nil {
-		fmt.Fprintf(stderr, "holdfast: opening job store: %v\n", err)
+		fmt.Fprintf(stderr, "holdfast: %v\n", err)
 		return 1
 	}
 	defer func() { _ = st.Close() }()

@@ -798,6 +798,7 @@ func (e *Engine) recordIncident(ctx context.Context, in store.SwapIncident,
 			"replacement_pre_swap_attributes", replRec.String(),
 			"swap_error", in.SwapError,
 			"store_error", err)
+		e.ledgerFailed(err)
 		return
 	}
 	// The row is on disk, and it is a terminal one: neither outcome this writes is ever

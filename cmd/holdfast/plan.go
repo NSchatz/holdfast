@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -337,10 +336,10 @@ func planSnapshot(eng *engine.Engine) func(context.Context, string) *probe.Video
 // is absent or unreadable costs the record-based hold-back and the projection, both of which
 // then say so, rather than the plan.
 func openPlanLedger(cfg *config.Config) (*store.SQLite, string) {
-	dbPath := filepath.Join(effectiveStateDir(cfg), "jobs.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil, fmt.Sprintf("no ledger at %s, so no path is held back by a record and this install "+
-			"has no completed encode of its own to project from", dbPath)
+	dbPath, err := findLedger(cfg, "no path is held back by a record and this install has no completed "+
+		"encode of its own to project from")
+	if err != nil {
+		return nil, err.Error()
 	}
 	st, err := store.OpenSnapshot(dbPath)
 	if err != nil {
