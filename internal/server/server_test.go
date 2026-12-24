@@ -439,8 +439,8 @@ func readSSEFrame(t *testing.T, body io.Reader, timeout time.Duration) (event, d
 
 // --- the persisted proof on the wire (TRANSCODE-13) --------------------------
 
-// The README documents `GET /api/history` as returning terminal jobs
-// "(done/skipped/failed, with reason)". Until TRANSCODE-13 there was no reason field at
+// docs/api-reference.md documents `GET /api/history` as returning terminal jobs
+// with their recorded outcome, the reason included. Until TRANSCODE-13 there was no reason field at
 // all - the doc was an overclaim. This asserts the claim is now TRUE for both kinds of
 // row that have one: a FAILED job (the error) and a SKIPPED job (which guard fired).
 func TestHistoryEndpoint_ReturnsAReasonForFailedAndSkipped(t *testing.T) {

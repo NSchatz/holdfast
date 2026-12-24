@@ -541,7 +541,7 @@ func TestExport_AStoreThatCannotBeReadIsNonZeroNamesThePathAndWritesNoExport(t *
 // --- criterion 13 + the Interfaces section: a READ, and only a read -----------------------
 //
 // The spec fixes `holdfast export` as "a local, operator-run read of the operator's own
-// store", and README.md and export.go both say it never writes to the store it reads. The
+// store", and docs/api-reference.md and export.go both say it never writes to the store it reads. The
 // store's daemon door (store.Open) MIGRATES unconditionally, so an export that went through
 // it would upgrade the operator's ledger as a side effect of reading it - and store.migrate
 // then refuses that file to the older holdfast that wrote it, which may be the daemon still
@@ -556,7 +556,7 @@ func theStoreIsExactlyAsItWasFound(t *testing.T, dbPath, wantDigest string, want
 	}
 	if got := readSchemaStamp(t, dbPath); got != wantVersion {
 		t.Errorf("`holdfast export` left the store at user_version %d, was %d before the export.\n"+
-			"README.md and cmd/holdfast/export.go both state it never writes to the store it reads - "+
+			"docs/api-reference.md and cmd/holdfast/export.go both state it never writes to the store it reads - "+
 			"and a store whose version has moved ahead is a store the holdfast that wrote it will refuse to open.",
 			got, wantVersion)
 	}
