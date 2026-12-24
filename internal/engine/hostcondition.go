@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/store"
 )
 
 // A CONDITION OF THE HOST is not the film's failure: a folder holdfast may not write to, a
@@ -30,8 +32,8 @@ import (
 // it says nothing about the film that has to give way.
 //
 // scratch is the directory the encode is written in, "" where that is the folder itself.
-func (e *Engine) cannotPlace(f, fingerprint, outExt, scratch string) (guard string, why error) {
-	dir := filepath.Dir(f)
+func (e *Engine) cannotPlace(ctx context.Context, film filmKey, outExt, scratch string) (guard string, why error) {
+	f, dir := film.path, filepath.Dir(film.path)
 	if why = e.linkRule.refusesReplacing(f); why == nil && scratch != "" {
 		why = e.linkRule.refusesWriting(scratch)
 	}
@@ -42,7 +44,9 @@ func (e *Engine) cannotPlace(f, fingerprint, outExt, scratch string) (guard stri
 	if _, err := os.Lstat(working); errors.Is(err, syscall.ENAMETOOLONG) {
 		return SkipNameTooLong, err
 	}
-	film := filmKey{f, fingerprint}
+	if scratch != "" {
+		e.didNotFit.Do(func() { e.readDidNotFit(ctx) })
+	}
 	if need, short := e.ranOutOfRoom.Load(film); short {
 		if err := e.shortOfRoom(dir, need.(int64)); err != nil {
 			return SkipNoRoom, err
@@ -52,26 +56,44 @@ func (e *Engine) cannotPlace(f, fingerprint, outExt, scratch string) (guard stri
 	return "", nil
 }
 
-// filmKey is one file at one path, as a ledger row is keyed.
-type filmKey struct{ path, fingerprint string }
+// filmKey is one file at one path, as a ledger row is keyed, under the settings it was judged by.
+type filmKey struct {
+	path, fingerprint string
+	by                store.Decision
+}
 
-// hostCondition is the guard f is skipped under where err, which ended its job, is the host's doing,
-// and why, or "". The job's own files are gone by now. at is the directory the step that failed
-// wrote in, and need the room it wanted there: beside a film that is remembered, since nothing else
-// asks for that room before the next encode (scratchRoomFor asks for the scratch directory's).
-func (e *Engine) hostCondition(err error, f, fingerprint, outExt, scratch, at string, need int64) (guard string, why error) {
+// readDidNotFit fills ranOutOfRoom from the rows an earlier process left. Without it every
+// `holdfast run` would pay for the encode again that did not fit the last time.
+func (e *Engine) readDidNotFit(ctx context.Context) {
+	if err := e.Store.EachTerminal(ctx, func(j store.Job) error {
+		if o := j.Outcome; j.Status == store.Skipped && o.Reason == SkipNoRoom && o.OutputBytes != nil {
+			e.ranOutOfRoom.LoadOrStore(filmKey{j.Path, j.Fingerprint, o.Decision}, *o.OutputBytes)
+		}
+		return nil
+	}); err != nil {
+		e.Log.Warn("the ledger could not say which finished encodes did not fit beside their source, so each of those "+
+			"files is encoded once more", "dependency", "store", "err", err)
+	}
+}
+
+// hostCondition is the guard a film is skipped under where err, which ended its job, is the host's
+// doing, and why, or "". The job's own files are gone by now. at is the directory the step that failed
+// wrote in, and need the room it wanted there. An encode that was finished in a scratch directory and
+// did not fit beside its film is remembered, since nothing else asks for that room before the next
+// encode: scratchRoomFor asks for the room the encode itself is written in.
+func (e *Engine) hostCondition(ctx context.Context, err error, film filmKey, outExt, scratch, at string, need int64) (guard string, why error) {
 	switch hostErrno(err) {
 	case 0:
 		return "", nil
 	case syscall.ENOSPC, syscall.EDQUOT:
 		if why := e.shortOfRoom(at, need); why != nil {
-			if at == filepath.Dir(f) {
-				e.ranOutOfRoom.Store(filmKey{f, fingerprint}, need)
+			if scratch != "" && at == filepath.Dir(film.path) {
+				e.ranOutOfRoom.Store(film, need)
 			}
 			return SkipNoRoom, why
 		}
 	}
-	return e.cannotPlace(f, fingerprint, outExt, scratch)
+	return e.cannotPlace(ctx, film, outExt, scratch)
 }
 
 // shortOfRoom is why need bytes and the margin do not fit in the free space at dir, or nil. It counts

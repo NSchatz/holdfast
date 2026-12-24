@@ -243,7 +243,8 @@ Two honest limits, stated rather than papered over:
 The **library's** filesystem has no such check before the encode, because nobody knows yet how large
 the result will be. Where a finished encode does not fit beside its source, the file is skipped
 `no-room`, and holdfast does not encode it again until there is room for that result plus
-`job_min_free_gb`. It remembers the size until it restarts.
+`job_min_free_gb`. The size is on the file's row (`output_bytes`), and counts for as long as the
+file and the root's settings stay what they were.
 
 Whether the result can be put in the source's place at all is asked before the encode: that holdfast
 may write to that folder and to the scratch directory, and that the working name is not too long.

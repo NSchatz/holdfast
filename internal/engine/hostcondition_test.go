@@ -52,6 +52,14 @@ func (r *hostRig) pass(t *testing.T) {
 	}
 }
 
+// restarted is the next process over the same ledger and the same host: what the last one only
+// remembered is gone.
+func (r *hostRig) restarted() {
+	last := r.eng
+	r.eng = New(last.Cfg, last.Probe, last.Enc, r.ts, last.Log)
+	r.eng.freeBytes, r.eng.fsyncPath, r.eng.linkRule = last.freeBytes, last.fsyncPath, last.linkRule
+}
+
 // skipped asserts the film has the skip a condition of the host gets: the guard, no failure
 // counted, and its bytes as they were.
 func (r *hostRig) skipped(t *testing.T, guard string) {
@@ -173,7 +181,8 @@ func TestHostCondition_AFilmThatCannotBeReadIsNotAFailure(t *testing.T) {
 }
 
 // What changes while a job runs is met as an error, wherever the job is by then. It is not held
-// against the film, and the next pass, which now sees it coming, pays for no second encode.
+// against the film, and the next pass, which now sees it coming, pays for no second encode. Nor do
+// the passes of the next process: a `holdfast run` on a timer is one each time.
 func TestHostCondition_DuringTheJobIsNotHeldAgainstTheFilm(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -205,18 +214,23 @@ func TestHostCondition_DuringTheJobIsNotHeldAgainstTheFilm(t *testing.T) {
 			tc.during(t, r)
 			r.pass(t)
 			r.skipped(t, tc.guard)
-			// The same condition, met by the next pass: no encode.
-			r.eng.Enc = EncoderFunc(func(context.Context, string, string, *probe.VideoProps) error {
-				t.Error("the next pass paid for another encode")
-				return errors.New("not to be reached")
-			})
-			r.pass(t)
-			r.skipped(t, tc.guard)
+			// The same condition, met by the next passes: no encode.
+			for range 2 {
+				r.eng.Enc = EncoderFunc(func(context.Context, string, string, *probe.VideoProps) error {
+					t.Error("another encode was paid for")
+					return errors.New("not to be reached")
+				})
+				r.pass(t)
+				r.skipped(t, tc.guard)
+				r.restarted()
+			}
 			r.rec.before, r.rec.after = nil, nil
 			r.eng.Enc = r.rec
 			tc.clear(t, r)
 			r.swapped(t)
-			if left := listDir(t, r.root); len(left) != 1 {
+			// Nobody can take a file out of a locked folder, and the sweep keeps an encode that is finished.
+			kept := tempPath(r.root, "film", "mkv", 0)
+			if left := listDir(t, r.root); len(left) != 1 && (tc.name != "the folder, at the swap" || len(left) != 2 || !exists(kept)) {
 				t.Errorf("the folder holds %v", left)
 			}
 		})

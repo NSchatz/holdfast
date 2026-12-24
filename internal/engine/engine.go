@@ -289,9 +289,11 @@ type Engine struct {
 	linkRule   linkRule
 	ownersSaid sync.Map
 
-	// ranOutOfRoom is how much room a job wanted beside its film, by filmKey, where there was too
-	// little, and conditionsSaid what this pass has warned of (hostcondition.go).
+	// ranOutOfRoom is how large the encode was that did not fit beside its film, by filmKey, filled
+	// once from the ledger (didNotFit), and conditionsSaid what this pass has warned of
+	// (hostcondition.go).
 	ranOutOfRoom, conditionsSaid sync.Map
+	didNotFit                    sync.Once
 
 	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
 	dryRecords atomic.Pointer[listedOnce]
@@ -2292,14 +2294,19 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// WHAT THE SWAP NEEDS OF THE HOST, ahead of the encode (hostcondition.go): a folder that takes a
 	// new file and gives up the old one, and a name the file system takes. A dry run returned above
 	// without being asked, so a rehearsal over a read-only mount still says what a run would take.
+	film := filmKey{f, key, by}
 	hostRefuses := func(guard string, why, ended error) {
 		e.sayHostCondition(f, root.Clean, guard, why, ended)
+		out := e.because(guard, by, prof, ts, props)
 		if guard == SkipNoRoom {
 			e.refuseNoRoom(ctx)
+			if size, known := e.ranOutOfRoom.Load(film); known {
+				out.OutputBytes = ptr(size.(int64)) // for the next process (readDidNotFit)
+			}
 		}
-		record(store.Skipped, "", e.because(guard, by, prof, ts, props))
+		record(store.Skipped, "", out)
 	}
-	if guard, why := e.cannotPlace(f, key, outExt, e.Cfg.ScratchDirFor(f)); guard != "" {
+	if guard, why := e.cannotPlace(ctx, film, outExt, e.Cfg.ScratchDirFor(f)); guard != "" {
 		if storageMoved("read this file", "") {
 			return nil
 		}
@@ -2316,7 +2323,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		if working != "" {
 			_ = os.Remove(working)
 		}
-		guard, why := e.hostCondition(err, f, key, outExt, e.Cfg.ScratchDirFor(f), at, need)
+		guard, why := e.hostCondition(ctx, err, film, outExt, e.Cfg.ScratchDirFor(f), at, need)
 		if guard != "" {
 			hostRefuses(guard, why, err)
 		}

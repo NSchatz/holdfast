@@ -277,8 +277,9 @@ const (
 	// fork in it.
 	SkipRestoredOriginal = store.GuardRestoredOriginal
 
-	// FailUnreadable is the one failure whose reason is a token: there is no error to
-	// quote, because the probe simply reported no video stream.
+	// FailUnreadable is the one failure whose reason is, or starts with, a token: there is no
+	// error to quote where the probe simply reported no video stream. Where ffprobe gave no
+	// answer, how it ended and the first line it wrote follow the token.
 	FailUnreadable = "unreadable-or-no-video-stream"
 )
 
@@ -287,8 +288,8 @@ const (
 //
 // It is NOT SkipGuards and the two must not be confused. SkipGuards is the smaller set
 // `requeue --guard` accepts, and it deliberately omits the MUTABLE guards (hardlinked,
-// undo-retention-failed, no-room, no-permission, name-too-long, storage-not-accepted, earlier-original-held, undo-leftover-not-removed,
-// operator-excluded) because a requeue has
+// undo-retention-failed, no-room, no-permission, name-too-long, storage-not-accepted, earlier-original-held,
+// undo-leftover-not-removed, operator-excluded) because a requeue has
 // nothing to re-open for a verdict the next pass clears and re-derives by itself. Those guards fire in ordinary
 // operation, so a consumer that has to account for every skip this engine can record -
 // the /metrics label set is the standing one - reads THIS list. One built on SkipGuards

@@ -150,6 +150,7 @@ instead of trusting it. Every terminal row in `/api/history` (and in the SSE sna
 | `source_codec` | skipped | the video codec the SOURCE is in, as the probe snapshot the skip was decided off named it - under a real run and a dry run alike. `null` when no snapshot named one: a guard that fired in front of the probe (`restored-original` always; `hardlinked`, `operator-excluded` and `symlinked-source` under a root whose configuration needs no source height, where nothing had probed the file yet), a file with no readable video stream, or a row written before skips recorded it. No probe is ever spent to fill it, and a row already written is never backfilled |
 | `source_codec` | encoding, verifying | the codec the guards judged when they admitted this attempt to the encoder (see [An in-flight job](#an-in-flight-job---how-far-it-has-got)). A `done` and a `failed` row record none |
 | `source_bytes`, `output_bytes` | done | the sizes either side of the swap |
+| `output_bytes` | skipped `no-room` | the size of a finished encode that did not fit beside its source, where that is why it was skipped. `null` where nothing was encoded |
 | `source_bytes` | would-transcode | the size of the file that was decided. `output_bytes` is `null`: nothing encoded it, so there is no output to have a size |
 | `source_bytes` | encoding, verifying | the size of the source this attempt was decided on, from the same read its row is keyed by. `output_bytes` is `null` until the job is done |
 | `encode_ms` | done, and a failure after the encode ran | wall-clock encode time |

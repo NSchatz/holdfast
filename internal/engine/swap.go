@@ -591,6 +591,9 @@ func crossFilesystemReport(tmp, target string) string {
 // delete the original when the window closes, and that may be the last copy of a file whose
 // replacement is not known to be in place. Its link stays until an operator decides, so the log
 // and `holdfast resolve` both name it.
+//
+// hostStopped records the skip a condition of the host gets, and reports whether the refusal was one.
+// It is asked in case (b) alone, and not where the replacement was published after all; nil asks nothing.
 func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string,
 	srcRec, replRec probe.Attributes, renameErr error, out *store.Outcome, retained string, abandon func(),
 	hostStopped func(error) bool) {
