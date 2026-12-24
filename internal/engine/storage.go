@@ -79,6 +79,7 @@ type storageGuard struct {
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
 	declined map[string]string // what the walk did not cover, and why
+	mounted  map[string]bool   // every mount the walk met, covered or not
 	unread   map[string]bool   // what of that it could not read, rather than chose not to
 
 	mu     sync.Mutex
@@ -112,6 +113,10 @@ func (e *Engine) recordStorage(res startup.Result) {
 			if was, covered := res.Storage.Directory(dir); covered {
 				g.points[dir] = storagePoint{was: was, hadEntries: len(res.Entries[dir]) > 0}
 			}
+		}
+		g.mounted = map[string]bool{}
+		for _, dir := range res.Mounts {
+			g.mounted[filepath.Clean(dir)] = true
 		}
 		g.unread = map[string]bool{}
 		for _, n := range res.Notices {
@@ -354,6 +359,46 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 		return true
 	}
 	return present() && gone() && present()
+}
+
+// nameGone reports whether name, which was not there a moment ago, is gone from storage that is
+// present: the nearest folder above it that is there holds something, is on the storage of the
+// start, and no mount was between the two. Of a folder the walk declined check draws no conclusion,
+// so where that is another name of one it covered, the covered name is asked about instead. A root
+// this run did not check has only its content to show that it is there.
+func (g *storageGuard) nameGone(name string) bool {
+	top := filepath.Clean(name)
+	for {
+		if _, point := g.point(top); point || g.mounted[top] {
+			return false
+		}
+		above := filepath.Dir(top)
+		if _, err := os.Lstat(above); err == nil {
+			break
+		} else if !notThere(err) || above == top {
+			return false
+		}
+		top = above
+	}
+	folder := filepath.Dir(top)
+	present := func() bool {
+		_, why := g.check(folder)
+		if why == storageUncovered && g.walk != nil {
+			names, _ := g.walk.OtherNames(filepath.Join(folder, "x"))
+			for _, name := range names {
+				if covered := filepath.Dir(name); why != "" && sameFile(folder, covered) {
+					_, why = g.check(covered)
+				}
+			}
+		}
+		_, empty := g.emptyAbove(folder)
+		return (why == "" || why == storageUnchecked) && empty == ""
+	}
+	if !present() {
+		return false
+	}
+	_, err := os.Lstat(top)
+	return notThere(err) && present()
 }
 
 // emptyAbove finds the nearest folder at or above dir that is there, and reports it, and why it

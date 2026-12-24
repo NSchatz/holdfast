@@ -566,6 +566,12 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 		if r.BeingReleased() {
 			left = "being released"
 		}
+		switch r.Kept() {
+		case store.KeptCopyMissing:
+			left = "kept: the copy it was swapped for is missing - restore it, or delete it by hand if the film was meant to go"
+		case store.KeptCopyDamaged:
+			left = "kept: the copy it was swapped for is damaged or much smaller - move that file away and restore this one, or delete this one by hand"
+		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
 			r.SourcePath, r.SourceBytes, left, r.RetainedPath)
 		if _, ok := cfg.RootFor(r.RetainedPath); !ok {
@@ -1571,6 +1577,9 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 	// at the start of each scan pass, from the evidence the poll above records; its two gauges are
 	// published only where it is on. With no poller, nothing new is recorded and every original
 	// past its window is held to undo_retain_ceiling_hours: said once here, and on every pass.
+	if mx != nil {
+		mx.SetUndoKept(reads) // whatever the retention is set to
+	}
 	if cfg.UndoRetainEnabled() {
 		if mx != nil {
 			mx.SetUndoRetention(reads)

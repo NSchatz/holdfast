@@ -82,3 +82,21 @@ func TestSummary_UndoRetentionBlock(t *testing.T) {
 		t.Errorf("evidence state: failure %v, covered %v; want request-failed and null", block.EvidenceLastFailure, block.EvidenceCoveredThrough)
 	}
 }
+
+func TestSummary_KeptWithoutCopyBlock(t *testing.T) {
+	st := emptyStore(t)
+	for i, reason := range []store.KeptReason{store.KeptCopyMissing, store.KeptCopyDamaged, store.KeptCopyDamaged} {
+		p := "/lib/" + string(rune('a'+i)) + ".mkv"
+		if err := st.Retain(context.Background(), store.Retained{SourcePath: p, SwappedPath: p, RetainedPath: p + ".u",
+			SourceBytes: 100, RetainedAt: 1, ExpiresAt: reason.Expiry()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got undoKeptDTO
+	if err := json.Unmarshal(summaryWith(t, config.Config{}, st)["undo_kept_without_copy"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := (undoKeptDTO{1, 100, 2, 200}); got != want {
+		t.Errorf("undo_kept_without_copy = %+v, want %+v", got, want)
+	}
+}

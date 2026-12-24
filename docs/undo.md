@@ -219,6 +219,42 @@ link lies in a folder that cannot be looked at. `holdfast restore` holds a relea
 way, for ten minutes. A claim left by a process that died is finished by the first pass ten minutes
 later. Until then the record still leads to the original, and is listed as `being released`.
 
+<a id="the-copy-is-looked-at-first"></a>
+
+**An original goes only while its copy is there.** The swap never removed an original before its
+replacement had passed every check. By the time the window closes that replacement can have been
+lost, cut short or deleted, and the original is then the last copy. So the release looks at it
+first, and again right before it removes the original, whether the window, a playback, the ceiling
+or the free-space floor asked for it:
+
+| What is at the path of the copy | The original |
+|---|---|
+| the file holdfast swapped in | is released |
+| another file with at least nine tenths of its bytes: an upgrade, a remux, edited tags | is released |
+| nothing, but the file holdfast swapped in is in the same folder under another name | is released |
+| nothing, on storage that is there | is **kept** (`copy-missing`) |
+| a file that is empty, or has less than nine tenths of the copy's bytes | is **kept** (`copy-damaged`) |
+| another file, of any size, last written less than an hour ago | is left for a later pass: it may still be being written |
+| nobody can say: the storage is away, or the path cannot be read | is left for the next pass |
+
+A cut-off file often has much of its size, so the line is drawn high. A version you made smaller on
+purpose falls below it. That costs you one warning, the original's space, and the wait of
+[the file at that path](#an-earlier-original-is-still-held), until you delete the original. A file that is damaged
+but has kept its size is not noticed, and nor is a write of a larger version that broke off more than an
+hour ago with nine tenths of the copy's bytes or more.
+
+A kept original has no end date. holdfast warns once, with its path. `holdfast restore` with no path lists it with the
+reason, `GET /api/summary` counts it in `undo_kept_without_copy`, and `/metrics` in
+`holdfast_undo_originals_kept_without_copy`. It is up to you:
+
+- **You want the film back:** `holdfast restore <path>`. Where a damaged file is at the path, move that
+  away first; a restore never writes over a file it does not know.
+- **The film was meant to go, or the smaller file is the one you want:** delete the retained original
+  by hand. The next pass drops its record.
+- **The copy comes back**, or another version arrives: the original is released on a later pass.
+
+A film moved to another folder on its own, without its `.holdfast-undo`, counts as missing too.
+
 If a record's retained original is no longer on disk - somebody deleted it - it is
 reported as **unrestorable**, the record is dropped, and zero bytes are reported. A
 ledger that promises a restore it cannot perform is worse than one that says nothing.
@@ -244,7 +280,7 @@ like one somebody emptied, so where the root or a mount above the recorded path
 **kept** and the original is released on a later pass, once that storage is back. The record is
 kept too where the nearest folder still there above that path is empty, whether a drive is away or
 the files were deleted, until that folder holds something. (A retained original that IS on disk is released at its
-recorded path as always, under a configured root or not.)
+recorded path, under a configured root or not, by the rule above.)
 
 ## Holding an original until it has been played
 
@@ -359,7 +395,8 @@ Every refusal exits non-zero and has changed **nothing** on disk.
 - **The file at that path is not the one holdfast swapped in.** The record carries the
   `size:mtime` fingerprint of what the swap left behind. If it has moved - a
   re-download, an *arr upgrade, a human - restoring would destroy that newer content
-  exactly as a swap over a rewritten source would. Both fingerprints are named.
+  exactly as a swap over a rewritten source would. Both fingerprints are named. Where nothing at all
+  is at that path there is nothing to destroy, and the original is put back.
 - **A file has appeared at the original's own path** after a container-changing swap
   removed it. Restoring would clobber it, so it does not.
 

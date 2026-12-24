@@ -806,6 +806,45 @@ type Retained struct {
 // claim is its time, negative, in ExpiresAt, which is then no expiry to show anybody.
 func (r Retained) BeingReleased() bool { return r.ExpiresAt < 0 }
 
+// KeptReason is why an original is kept past its undo window with no end set: the copy it was
+// swapped for is not there to take its place (docs/undo.md#the-copy-is-looked-at-first).
+type KeptReason string
+
+const (
+	KeptCopyMissing KeptReason = "copy-missing" // nothing is at the copy's path, nor beside it
+	KeptCopyDamaged KeptReason = "copy-damaged" // what is there is empty, or much smaller than the copy was
+)
+
+// keptExpiry is the expiry that stands for each reason: a time no window reaches. A build that does
+// not know them reads a window that is still open, and keeps the original too.
+var keptExpiry = map[KeptReason]int64{KeptCopyMissing: 1 << 41, KeptCopyDamaged: 1<<41 + 1}
+
+// Expiry is what ExpiresAt holds for an original kept for this reason.
+func (k KeptReason) Expiry() int64 { return keptExpiry[k] }
+
+// Kept is why the original is kept past its window for want of its copy, or "". ExpiresAt is then
+// no expiry to show anybody.
+func (r Retained) Kept() KeptReason {
+	for k, at := range keptExpiry {
+		if r.ExpiresAt == at {
+			return k
+		}
+	}
+	return ""
+}
+
+// KeptWithoutCopy counts the live retentions among rows that are kept for reason, and sums their
+// bytes.
+func KeptWithoutCopy(rows []Retained, reason KeptReason) (count, bytes int64) {
+	for _, r := range rows {
+		if r.RestoredAt == nil && r.Kept() == reason {
+			count++
+			bytes += r.SourceBytes
+		}
+	}
+	return count, bytes
+}
+
 // ErrRetentionLive is Retain refusing to replace a live record of another original.
 var ErrRetentionLive = errors.New("a live undo record already holds an earlier original of this path")
 
@@ -924,6 +963,12 @@ type Store interface {
 	// carrying GuardRestoredOriginal. Reports whether a row actually moved, so a caller
 	// counts what it changed rather than what it asked for.
 	Reopen(ctx context.Context, path, fingerprint string, clearFailures bool) (bool, error)
+
+	// RefusesClaim reports whether Claim, with the same arguments, would refuse because of the row
+	// at path+fingerprint. It is a read. It is for a file that has a row under another name of
+	// its folder: that row holds the file as if it were claimed under that name.
+	RefusesClaim(ctx context.Context, path, fingerprint string, maxFailures int,
+		current DecisionInputs, supersede ...string) (bool, error)
 
 	// TerminalHolds reports which fingerprints recorded AT THIS PATH would turn a Claim
 	// away because their row is terminal and its recorded decision inputs still match what
@@ -1271,6 +1316,11 @@ type Store interface {
 	// path is eligible again on the next scan, exactly as it was before it was withheld:
 	// the engine's guard clears its own stale row when the withholding is gone.
 	UnexcludePath(ctx context.Context, path string) (bool, error)
+
+	// HeldPaths returns every path the ledger holds a file by until somebody acts, whatever the
+	// configuration says: withheld, restored, parked at maxFailures, or parked by a swap nobody can
+	// vouch for. It reads the whole ledger, so it is for once per pass.
+	HeldPaths(ctx context.Context, maxFailures int) ([]string, error)
 
 	// ExcludedPaths returns every withholding in force, oldest first. It is what the
 	// operator's own surface renders: a withholding nobody can see is a file that silently

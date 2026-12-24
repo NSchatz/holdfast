@@ -82,6 +82,7 @@ func (f *unrootedFixture) retain(t *testing.T, src string, onDisk bool) store.Re
 		if err := os.WriteFile(src, []byte("swap"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		written(t, src, time.Unix(1_700_000_001, 0))
 	}
 	if err := f.st.Retain(context.Background(), r); err != nil {
 		t.Fatalf("Retain: %v", err)
@@ -278,6 +279,7 @@ func TestUndo_ReleaseExpired_TheWindowClosesAtItsExpirySecondAndNotOneSecondSoon
 		if err := os.WriteFile(src, []byte("swap"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		written(t, src, time.Unix(1_700_000_001, 0))
 		if err := f.st.Retain(context.Background(), r); err != nil {
 			t.Fatalf("Retain: %v", err)
 		}

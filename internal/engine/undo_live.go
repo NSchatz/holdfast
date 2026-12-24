@@ -130,6 +130,11 @@ func (e *Engine) heldArgs(f string, rec *store.Retained) []any {
 	if rec.BeingReleased() {
 		closes = "being released"
 	}
+	if kept := rec.Kept(); kept != "" {
+		closes = "kept: " + string(kept)
+		next = "the copy that original was swapped for is missing or damaged, so the original is kept until it is restored (with nothing at " +
+			rec.SwappedPath + ", `holdfast restore " + rec.SourcePath + "`), deleted by hand, or another version is there"
+	}
 	return []any{"file", f, "record", rec.SourcePath, "swapped", rec.SwappedPath, "retained", rec.RetainedPath,
 		"window_closes", closes, "next", next}
 }

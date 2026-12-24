@@ -94,6 +94,14 @@ func (c *countingStore) HeldBySource(context.Context) ([]store.HeldSource, error
 	return nil, nil
 }
 
+// ListRetained is the read behind the summary's kept originals, counted with the other undo reads.
+func (c *countingStore) ListRetained(context.Context) ([]store.Retained, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held++
+	return nil, nil
+}
+
 func (c *countingStore) RootTotals(context.Context) ([]store.RootTotal, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

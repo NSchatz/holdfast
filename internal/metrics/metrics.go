@@ -64,6 +64,8 @@ type Metrics struct {
 	playback *playbackCollector
 	// undoRetain is the retention-past-the-window series, off until SetUndoRetention.
 	undoRetain *undoRetainCollector
+	// undoKept is the originals kept for want of their copy, off until SetUndoKept.
+	undoKept *undoKeptCollector
 }
 
 // SetLiveEngine says whether the process publishing this metric set runs with
@@ -178,6 +180,8 @@ func New(st store.Store, log *slog.Logger) *Metrics {
 	m.reg.MustRegister(m.playback)
 	m.undoRetain = newUndoRetainCollector(log)
 	m.reg.MustRegister(m.undoRetain)
+	m.undoKept = newUndoKeptCollector(log)
+	m.reg.MustRegister(m.undoKept)
 	m.reg.MustRegister(collectors.NewGoCollector())
 	m.reg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m

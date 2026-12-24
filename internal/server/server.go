@@ -442,6 +442,10 @@ type controlState struct {
 	// UndoRetention is what undo_retain_until_played holds past the undo window (undoretain.go),
 	// null while that key is not written.
 	UndoRetention *undoRetentionDTO `json:"undo_retention"`
+
+	// UndoKept is the originals kept past their window because the copy they were swapped for is
+	// missing or damaged (undoretain.go), null where that could not be read.
+	UndoKept *undoKeptDTO `json:"undo_kept_without_copy"`
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
@@ -467,6 +471,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		RootsUnattributed:      unattributed,
 		RootsAgeSeconds:        rootsAge,
 		UndoRetention:          s.undoRetention(r.Context(), time.Now()),
+		UndoKept:               s.undoKept(r.Context()),
 	})
 }
 

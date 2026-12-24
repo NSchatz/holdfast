@@ -98,7 +98,9 @@ func (r *undoRig) forget() {
 	r.rec.outs = nil
 }
 
-// replace puts another film at path, as a download or an upgrade does, and returns its bytes.
+// replace puts another film at path, as a download or an upgrade does, and returns its bytes. Its
+// noise makes it larger than the encode that was there, as an upgrade is: a much smaller file is
+// taken for damage (tooSmall).
 func (r *undoRig) replace(t *testing.T, path string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -106,7 +108,7 @@ func (r *undoRig) replace(t *testing.T, path string) string {
 	}
 	_ = os.Remove(path)
 	ff(t, r.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-		"-i", "testsrc=duration=2:size=320x240:rate=10",
+		"-i", "testsrc=duration=2:size=320x240:rate=10,noise=alls=30:allf=t",
 		"-c:v", "libx264", "-preset", "ultrafast", "-qp", "1", "-pix_fmt", "yuv420p", "--", path)
 	return sha256f(t, path)
 }

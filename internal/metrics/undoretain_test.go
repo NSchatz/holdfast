@@ -49,3 +49,25 @@ func TestMetrics_UndoRetentionSeries(t *testing.T) {
 		t.Error("a retention series names a file")
 	}
 }
+
+// The kept originals are published whatever the retention is set to, by reason, and a zero is a
+// zero: an alert needs the series to be there.
+func TestMetrics_KeptWithoutCopySeries(t *testing.T) {
+	st := openStore(t)
+	m := New(st, nil)
+	m.SetUndoKept(st)
+	if body := scrape(t, m); !strings.Contains(body, `holdfast_undo_originals_kept_without_copy{reason="copy-missing"} 0`) {
+		t.Errorf("no series before anything is kept:\n%s", body)
+	}
+	if err := st.Retain(context.Background(), store.Retained{SourcePath: "/lib/a.mkv", SwappedPath: "/lib/a.mkv", RetainedPath: "/lib/.holdfast-undo/a",
+		SourceBytes: 300, RetainedAt: 1, ExpiresAt: store.KeptCopyDamaged.Expiry()}); err != nil {
+		t.Fatal(err)
+	}
+	body := scrape(t, m)
+	for _, want := range []string{`holdfast_undo_originals_kept_without_copy{reason="copy-damaged"} 1`,
+		`holdfast_bytes_kept_without_copy{reason="copy-damaged"} 300`, `holdfast_undo_originals_kept_without_copy{reason="copy-missing"} 0`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the scrape does not carry %q", want)
+		}
+	}
+}

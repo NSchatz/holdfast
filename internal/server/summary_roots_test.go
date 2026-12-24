@@ -276,8 +276,11 @@ func TestS0169_AC1_RootsInConfigurationOrderBesideEveryOldField(t *testing.T) {
 	if _, ok := top["roots_age_seconds"]; !ok {
 		t.Errorf("the summary does not carry %q", "roots_age_seconds")
 	}
-	if len(top) != 11 {
-		t.Errorf("the summary carries %d top-level fields, want the 6 it had, the 3 added here, undo_retention and roots_age_seconds: %v", len(top), top)
+	if _, ok := top["undo_kept_without_copy"]; !ok {
+		t.Errorf("the summary does not carry %q", "undo_kept_without_copy")
+	}
+	if len(top) != 12 {
+		t.Errorf("the summary carries %d top-level fields, want the 6 it had, the 3 added here, undo_retention, roots_age_seconds and undo_kept_without_copy: %v", len(top), top)
 	}
 }
 
