@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/startup"
 	"github.com/NSchatz/holdfast/internal/store"
 )
@@ -36,6 +37,8 @@ import (
 // the parent does.
 func TestMain(m *testing.M) {
 	startupPlatform = func() startup.Platform { return startup.System(fixedType("ext4"), nil) }
+	// A stuck ffmpeg ends as a stalled encode that names itself, well inside the package's time limit.
+	procwatch.LimitForTests(time.Minute)
 	if os.Getenv(subprocessEnv) != "" {
 		// A name of this test binary's, and holdfast refuses a HOLDFAST_ name nothing reads.
 		if err := os.Unsetenv(subprocessEnv); err != nil {
@@ -45,6 +48,12 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// oneFrameThread is a line of configuration under which libx265 encodes one frame at a time. With more
+// it now and then never finishes an encode (docs/encode-stall.md). HP-RUN (happy_path_log_test.go)
+// keeps the shipped defaults. A shared fixture that runs ffmpeg itself (encodeFixture, hevcFixture)
+// asks for one thread too.
+const oneFrameThread = "x265_cpus: 3\n"
 
 func fixedType(t string) func(string) (string, error) {
 	return func(string) (string, error) { return t, nil }

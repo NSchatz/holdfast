@@ -200,7 +200,7 @@ func TestHardening_CrashBetweenRenameAndDeleteLosesNothing(t *testing.T) {
 	cfg := baseCfg(d) // ContainerExt "mkv" => movie.mp4's target is movie.mkv (ext change)
 	ts := newTestStore(t, d)
 	prober := probe.New(ffmpeg, ffprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, ts, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts, discardLogger())
 
 	// --- the crash: fire once, after the rename, before the delete ---
 	crashed := false

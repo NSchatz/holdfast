@@ -30,7 +30,7 @@ import (
 func deinterlacedEncode(t *testing.T, ffmpeg, ffprobe string, cfg config.Config, src, out string) {
 	t.Helper()
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}.ForProfile(cfg.TopLevelProfile())
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}.ForProfile(cfg.TopLevelProfile())
 	if err := enc.Encode(context.Background(), src, out, prober.VideoProps(context.Background(), src)); err != nil {
 		t.Fatalf("encoding %s: %v", src, err)
 	}

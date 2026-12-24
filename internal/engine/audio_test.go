@@ -52,7 +52,7 @@ func audioRun(t *testing.T, mutate func(*config.Config), mkEnc func(ffmpeg strin
 	}
 	st = newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	if mkEnc != nil {
 		enc = mkEnc(ffmpeg)
 	}

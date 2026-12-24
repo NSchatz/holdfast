@@ -125,7 +125,7 @@ func TestX265OpenGOP_ReachesTheBitstream(t *testing.T) {
 			cfg := config.Config{Encoder: "cpu", CRF: 30, Preset: "ultrafast", PixelFormat: "yuv420p",
 				ContainerExt: "source", X265OpenGOP: c.v}
 			out := filepath.Join(t.TempDir(), "out.mkv")
-			enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}.ForProfile(cfg.TopLevelProfile())
+			enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}.ForProfile(cfg.TopLevelProfile())
 			if err := enc.(ProgressEncoder).EncodeWithProgress(context.Background(), src, out, nil, nil); err != nil {
 				t.Fatalf("encode: %v", err)
 			}

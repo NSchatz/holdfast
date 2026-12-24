@@ -39,7 +39,7 @@ func factsEngine(t *testing.T, ffmpeg, ffprobe, root string, cfg config.Config) 
 	countedFFprobe, ffprobeLog := countingWrapper(t, d, "ffprobe", ffprobe)
 	ts := newTestStore(t, root)
 	prober := probe.New(countedFFmpeg, countedFFprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: countedFFmpeg, Cfg: cfg, Probe: prober}, ts, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: countedFFmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts, discardLogger())
 	return factsRig{
 		eng: eng, ts: ts,
 		probes:  func() int { return countCalls(t, ffprobeLog) },
