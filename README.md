@@ -367,6 +367,9 @@ and could not read. So "how big is this library, and how much of it will holdfas
 answer with the difference named, rather than a gap between this report and a census that applies no
 filter. A directory an exclude pattern reaches whole is not listed at all, so the files beneath it are
 in no figure and it is counted among the directories not read; no reclaim is projected per root.
+`unmatched_patterns` names every `exclude_paths`, `include_paths` and `encode_profiles` pattern that
+matched nothing in the library: a folder such a pattern was meant to protect is not protected
+([docs/profiles.md](docs/profiles.md#unmatched-patterns)).
 `holdfast analyze` withholds a filtered file from its sources under the mechanism `path filter`, so
 the two commands agree.
 

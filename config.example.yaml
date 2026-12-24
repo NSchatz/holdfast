@@ -212,7 +212,11 @@ dry_run: false
 # it, so `movies/tv` does not also exclude `movies/tv-archive`. A pattern that does not
 # begin with / is weighed against the path relative to its library root; one that does is
 # weighed against the path as configured. A pattern naming a directory covers everything
-# under it. `**` must be its own path component: `Extras**` behaves as `Extras*`.
+# under it, written as `Extras`, `Extras/` or `./Extras`. `**` must be its own path
+# component: `Extras**` behaves as `Extras*`. Upper and lower case count.
+#
+# `holdfast plan` lists every pattern that matched nothing in the library, and a run warns
+# about each when it starts: `**/extras` does not protect a directory named Extras.
 #
 # EXCLUDE WINS. A file matched by both lists is excluded - the fail-safe direction for a
 # tool that deletes sources is to touch fewer files. An empty or absent include_paths
@@ -580,7 +584,11 @@ dry_run: false
 #   - a "/" in the pattern   -> matched against the WHOLE path, segment by
 #                               segment. `*`, `?` and `[...]` do not cross a
 #                               separator; `**` matches zero or more whole
-#                               segments (`**/4K/**`).
+#                               segments (`**/4K/**`), and a final "/" means
+#                               everything under that folder (`**/4K/`).
+#                               Unlike exclude_paths this is not weighed below
+#                               the library root: `4K/**` selects NOTHING, and
+#                               `holdfast validate` says so.
 #   - an EMPTY match         -> selects every source (the catch-all; only ever
 #                               reached by what no earlier profile matched).
 #
