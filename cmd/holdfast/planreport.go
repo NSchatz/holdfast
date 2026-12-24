@@ -41,6 +41,9 @@ type plan struct {
 	Roots    []*planRoot  `json:"roots"`
 	Profiles []*planGroup `json:"profiles"`
 	Total    *planGroup   `json:"total"`
+	// Unmatched is every configured path pattern that matched nothing in this library, an
+	// empty list where each matched something.
+	Unmatched []config.UnmatchedPattern `json:"unmatched_patterns"`
 	// Declined is every enumerated path the pipeline refuses outright, which is in no
 	// figure above because a run claims, probes and records nothing about one either.
 	Declined planDeclinedPaths `json:"declined"`
@@ -363,6 +366,17 @@ func (p *plan) writeReport(w io.Writer) {
 	fmt.Fprintf(w, "\nlibrary roots - what each holds before the path filters, and what of it is in scope\n")
 	for _, r := range p.Roots {
 		r.writeReport(w)
+	}
+
+	fmt.Fprintf(w, "\nunmatched %8d configured pattern(s) that matched nothing in this library\n", len(p.Unmatched))
+	for _, u := range p.Unmatched {
+		fmt.Fprintf(w, "    %s %q\n", u.Key, u.Pattern)
+		if u.Hint != "" {
+			fmt.Fprintf(w, "      %s\n", wrapAt(u.Hint, 86, "      "))
+		}
+	}
+	if len(p.Unmatched) > 0 {
+		fmt.Fprintf(w, "          %s\n", wrapAt(unmatchedNote, 88, "          "))
 	}
 
 	// Per profile FIRST and the total last, because the per-profile figures are the ones an

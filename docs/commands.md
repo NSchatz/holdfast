@@ -60,6 +60,10 @@ figure, and it is counted among the directories not read. No reclaim is projecte
 `holdfast analyze` withholds a filtered file from its sources under the mechanism `path filter`, so the two
 commands agree.
 
+`plan` also names every `exclude_paths`, `include_paths` and `encode_profiles` pattern that matched nothing in
+the library (`unmatched_patterns` in the JSON document). A folder such a pattern was meant to protect is not
+protected: [a pattern that matched nothing](profiles.md#unmatched-patterns).
+
 The reclaim figure is an **estimate and says so wherever it appears**. It is derived from the size ratios of
 encodes **this install has already completed**, and published with the sample size and the spread it came
 from. On an install that has never completed one it is **refused outright with the reason**, rather than

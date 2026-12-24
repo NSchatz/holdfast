@@ -61,11 +61,19 @@ whether a source is destroyed.
 A glob over the source's path:
 
 - a pattern with **no `/`** is matched against the file's **basename** (`*.mkv`)
-- a pattern **containing `/`** is matched against the **whole path**, segment by
-  segment. `*`, `?` and `[...]` do not cross a separator; `**` matches zero or more
-  whole segments (`**/4K/**`)
+- a pattern **containing `/`** is matched against the **whole path**, from its leading
+  `/`, segment by segment. `*`, `?` and `[...]` do not cross a separator; `**` matches
+  zero or more whole segments (`**/4K/**`). A final `/` means everything under that
+  folder: `**/4K/` is `**/4K/**`
 - an **empty** `match` selects every source: the catch-all, only ever reached by what no
   earlier profile matched
+
+The whole path is not what a [path filter](#path-filters) is weighed against: `4K/**` in
+`exclude_paths` is the folder `4K` below the library root, and as a `match` it selects
+nothing, because a whole path begins with `/`. `holdfast validate` lists every encode
+profile with its match, and warns about one that can select no file under any library root,
+with the spelling that would (`**/4K/**`). `run` and `serve` log the same warning when they
+start.
 
 A pattern that cannot be parsed is an error at **every** path, never a silent non-match
 for the files that happen to fall out of the scan early.
@@ -477,6 +485,10 @@ configured (`/mnt/media/movies/4k/x.mkv`). A pattern naming a directory
 against every directory path containing it within the root, so `**/Extras` reaches the
 files inside an `Extras` directory and not merely the directory itself.
 
+A directory may be written with a final `/`, a leading `./` or a doubled `/`. All three are
+read as the directory they name, in both keys: `Extras/`, `./Extras` and `Extras` are one
+pattern. Upper and lower case count: `**/extras` does not reach a directory named `Extras`.
+
 A pattern that is not valid in this language is a **startup refusal** naming the key, the
 pattern and, when it came from a `library_roots` entry, that root - never a silent
 non-match for a directory the operator believes is protected. A pattern that is valid but
@@ -524,6 +536,24 @@ describes a configuration and walks no library, so it never counts matching file
 `holdfast plan` is where the files are counted: per library root it publishes the patterns in
 force, the source-named library under the root before any filter, and the part of it a path
 filter kept out (`excluded_by_path_filter`), beside what is covered and eligible after them.
+
+### A pattern that matched nothing
+
+<a id="unmatched-patterns"></a>
+
+A pattern that names nothing in the library protects nothing, and nothing else shows it. So
+`holdfast plan` lists every `exclude_paths`, `include_paths` and encode profile pattern that
+matched no directory and no source (`unmatched_patterns` in the JSON document), and `run`
+and `serve` log one warning for each when they start. `run --file` does not: it looks at one
+file, not at the library. Where the pattern differs from a directory or a file only in upper
+and lower case, which is the usual reason, that path is named beside it.
+
+It is a report and refuses nothing: a filter may guard a directory that does not exist yet.
+A pattern counts as matched as soon as one path has it, under any library root it applies
+to. An encode profile's pattern is weighed against the sources the path filters leave, since
+those are the files it can decide. Nothing was looked for inside a directory the start did
+not list, so a pattern for something inside a directory another pattern keeps out is listed
+too.
 
 ## `rules` - per-resolution-band overrides inside one library root
 

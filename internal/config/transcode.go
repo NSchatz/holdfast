@@ -40,7 +40,8 @@ type EncodeProfile struct {
 	//     segment, where `*` and `?` and `[...]` are path.Match's and do not cross
 	//     a separator, and `**` matches zero or more whole segments. So
 	//     `**/4K/**` selects everything under any directory named 4K, and
-	//     `/srv/media/films/*.mkv` selects one directory's mkvs.
+	//     `/srv/media/films/*.mkv` selects one directory's mkvs. A final "/" is
+	//     read as "everything under this folder": `**/4K/` is `**/4K/**`.
 	//
 	// An EMPTY match selects every source. That is the catch-all profile - "and
 	// everything else gets these settings" - and it is only ever reached by the
@@ -237,7 +238,18 @@ func MatchSource(pattern, sourcePath string) (bool, error) {
 		return path.Match(pattern, filepath.Base(sourcePath))
 	}
 	name := strings.Split(filepath.ToSlash(filepath.Clean(sourcePath)), "/")
-	return matchSegments(strings.Split(pattern, "/"), name)
+	return matchSegments(strings.Split(matchSpelling(pattern), "/"), name)
+}
+
+// matchSpelling is a match pattern carrying a "/" as the files it names: the path filters'
+// reading of a folder (folderSpelling), and a final "/" as everything under that folder. A
+// match selects files, so a folder on its own would select nothing.
+func matchSpelling(pattern string) string {
+	spelled := folderSpelling(pattern)
+	if strings.HasSuffix(pattern, "/") {
+		return strings.TrimSuffix(spelled, "/") + "/**"
+	}
+	return spelled
 }
 
 // ValidateMatch reports whether a match pattern can be parsed at all. It is what
