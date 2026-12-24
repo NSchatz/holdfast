@@ -31,6 +31,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 	"github.com/NSchatz/holdfast/internal/store"
 	"github.com/NSchatz/holdfast/internal/subtitle"
 	"github.com/NSchatz/holdfast/internal/vmaf"
@@ -278,6 +279,18 @@ type Engine struct {
 	// storageRefusals is what reportStorageRefused has already warned about: the refused
 	// directory, and why.
 	storageRefusals sync.Map
+
+	// linksTested is what linksShowOneFile found, by filesystem, and lookAtLink is its look at one
+	// of the two names, nil in production.
+	linksTested sync.Map
+	lookAtLink  func(path string) (os.FileInfo, error)
+
+	// linkRule is who may link a file, and ownersSaid the owners whose files are reported.
+	linkRule   linkRule
+	ownersSaid sync.Map
+
+	// dryRecords is the undo records as a dry run's pass read them, nil outside one.
+	dryRecords atomic.Pointer[listedOnce]
 
 	// carried is the entry information one startup walk collected, waiting for the FIRST
 	// scan after that walk (see listings.go). RunOneshot takes it atomically, so a second
@@ -767,6 +780,11 @@ func (e *Engine) runPass(ctx context.Context, b Bound) error {
 	// its two recorded paths - plus every recorded replacement path still carrying a
 	// live exclusion - are withheld from the sweep, from the scan and from the workers.
 	e.held.Store(e.loadHoldBacks(ctx))
+
+	if e.Cfg.DryRun && e.Store != nil {
+		e.dryRecords.Store(&listedOnce{LedgerReader: e.Store})
+		defer e.dryRecords.Store(nil)
+	}
 
 	// IN FLIGHT from here - after the snapshot above is published, never before - until this
 	// returns, so every route into ProcessFile meanwhile is judged against that snapshot
@@ -1374,6 +1392,12 @@ type sink struct {
 	excluded func(path string)
 	held     func(path string)
 
+	// looked, when non-nil, is told of every directory the enumeration has just listed or
+	// tried to, and why where it could not. It is a REPORT, with no say in what is offered:
+	// the health sweep asks there and then whether the storage was there to be listed. A
+	// listing that fails is tried once more for it, since a sweep has no next pass to rely on.
+	looked func(dir string, err error)
+
 	// decided, when non-nil, reports that this pass would not offer path if it were handed
 	// over now. The queue ordering asks it before it probes a file for its place in the
 	// queue, and leaves out one it answers true for: the file is not offered, and its
@@ -1408,6 +1432,13 @@ func (s sink) sawExcluded(path string) {
 func (s sink) sawHeld(path string) {
 	if s.held != nil {
 		s.held(path)
+	}
+}
+
+// sawDir tells the sink of a directory the enumeration listed or tried to.
+func (s sink) sawDir(dir string, err error) {
+	if s.looked != nil {
+		s.looked(dir, err)
 	}
 }
 
@@ -1469,9 +1500,13 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			got, ok := pass.take(dir)
 			if !ok {
 				ents, err := e.listDir(dir)
+				if err != nil && to.looked != nil {
+					ents, err = e.listDir(dir)
+				}
 				got = listed{entries: ents, err: err}
 				pass.selfListed++
 			}
+			to.sawDir(dir, got.err)
 			if got.err != nil {
 				e.reportUnlistedDirectory(dir, got.err)
 				continue
@@ -1541,6 +1576,9 @@ func (e *Engine) enumerateStream(pass *listings, to sink) map[string]bool {
 			break
 		}
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if d != nil && d.IsDir() {
+				to.sawDir(path, err)
+			}
 			if err != nil {
 				// WalkDir reports a directory it could not read by calling back a SECOND
 				// time for it, carrying the error. Withdraw what was marked on the way in:
@@ -2127,6 +2165,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	held := func(working string) (stop bool, err error) {
 		rec, err := e.recordInTheWay(ctx, f, key, f, final)
 		if err == nil && rec == nil {
+			rec, err = recordAtThePlace(ctx, e.ledger(), f, final)
+		}
+		if err == nil && rec == nil {
 			return false, nil
 		}
 		if working != "" {
@@ -2160,7 +2201,21 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// ctx-cancel leaves it orphaned for cleanStaleTemps to sweep on the next startup. The
 	// path is the build's own construction (see swap.go).
 
+	// cannotUndo skips a file whose original the undo window could not keep, ahead of the encode. It
+	// is settled again right before the swap, which is where it counts; found out only there, a
+	// directory nobody can write to costs a full encode on every pass.
+	cannotUndo := func(why error) {
+		e.sayNotRetained(f, key, "nothing was encoded", why)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+	}
+
 	if e.Cfg.DryRun {
+		if e.Cfg.UndoEnabled() {
+			if err := e.undo().cannotRetain(ctx, f, key); err != nil {
+				cannotUndo(err)
+				return nil
+			}
+		}
 		// A DRY RUN'S DECISION IS RECORDED: the file passed every guard, so a run with
 		// dry_run off would transcode it, which is the question an operator turns dry_run on
 		// to answer. Nothing is encoded, swapped or deleted - this returns before the temp
@@ -2250,9 +2305,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			"keep_commentary", prof.CommentaryKept())
 	}
 
-	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode. Both are settled again right before the swap,
-	// which is where they count; found out only there, a directory nobody can write to costs a full
-	// encode on every pass.
+	// WHAT THE UNDO WINDOW NEEDS, ahead of the encode, and settled again right before the swap.
 	//
 	// leftoverStays stops a job whose original has a leftover link that is still there, with the
 	// window off, and removes working, this job's own file, first.
@@ -2288,13 +2341,15 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		return nil
 	}
 	if e.Cfg.UndoEnabled() {
-		if err := e.undo().cannotRetain(f, key); err != nil {
+		if err := e.undo().cannotRetain(ctx, f, key); err != nil {
 			if storageMoved("read this file", "") {
 				return nil
 			}
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - nothing was encoded)",
-				"file", f, "err", err)
-			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+			cannotUndo(err)
+			return nil
+		}
+		if err := e.linksShowOneFile(dir); err != nil {
+			cannotUndo(err)
 			return nil
 		}
 	} else if err := e.undo().removeLeftover(ctx, f, key); err != nil {
@@ -2649,6 +2704,11 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			e.Log.Warn("FAIL (encode aborted for memory, source untouched)", "file", f,
 				"rss_bytes", mem.RSS, "memory_limit_bytes", mem.Limit, "memory_threshold_bytes", mem.Threshold)
 			out.FailureClass = store.FailureTransient
+		} else if stall := (*procwatch.StallError)(nil); errors.As(err, &stall) {
+			// Transient for the same reason: a stuck ffmpeg says nothing about the file, and
+			// max_failures ends the retries of one that sticks every time.
+			e.Log.Warn("FAIL (encode stalled, source untouched)", "file", f, "nothing_moved_for", stall.Quiet.String())
+			out.FailureClass = store.FailureTransient
 		} else if e.nodeFailure(f, err) {
 			// A lease that ended without an output, or a node's output refused before the
 			// gates. It leaves through this same branch and is transient on purpose: the
@@ -2972,11 +3032,17 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			if storageMoved(swapping, tmp) {
 				// retain may have made its area on the storage that took this one's place. This
 				// removes it only while it is empty.
-				_ = os.Remove(filepath.Join(dir, UndoDirName))
+				pruneUndoDir(filepath.Join(dir, UndoDirName))
 				return nil
 			}
-			e.Log.Info("skip (the original could not be retained, so the swap could not be undone - source untouched)",
-				"file", f, "err", rerr)
+			if errors.Is(rerr, errSourceReplaced) {
+				e.Log.Warn("FAIL (source changed before the swap - refusing to overwrite the newer content)", "file", f, "err", rerr)
+				_ = os.Remove(tmp)
+				out.Reason = "source changed before the swap"
+				record(store.Failed, GateSwap, out)
+				return nil
+			}
+			e.sayNotRetained(f, key, "source untouched", rerr)
 			_ = os.Remove(tmp)
 			record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 			return nil
@@ -3052,8 +3118,8 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	srcRec, srcErr := probe.StatAttributes(f)
 	replRec, replErr := probe.StatAttributes(tmp)
 	if srcErr != nil || replErr != nil {
+		abandon()
 		if storageMoved(swapping, tmp) {
-			abandon()
 			return nil
 		}
 		e.Log.Warn("FAIL (could not record the pre-swap attributes, source untouched - refusing a swap whose outcome could not be established)",
@@ -3080,6 +3146,21 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	// It is dropped only in the branch that ESTABLISHED the source untouched; under an
 	// applied-despite-error or an indeterminate outcome the retained link may be the
 	// only remaining name for the original's bytes, so it is held.
+	//
+	// Right before it, the link is looked at once more: it is the window's whole promise, and the
+	// rename takes the original's other name. Another process that reached this file by another name
+	// and gave up its own swap may have removed it, and so may a release.
+	if retained != "" && !stillTheOriginal(f, key, retained) {
+		abandon()
+		if storageMoved(swapping, tmp) {
+			return nil
+		}
+		e.Log.Warn("skip (the link to the original is gone, or no longer holds the file at the source path, so the swap could not "+
+			"be undone - source untouched)", "file", f, "retained", retained)
+		_ = os.Remove(tmp)
+		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
+		return nil
+	}
 	if err := e.rename(tmp, final); err != nil {
 		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil

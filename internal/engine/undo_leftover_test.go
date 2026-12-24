@@ -238,11 +238,16 @@ func TestUndoLeftover_ASourceReplacedWhileTheLedgerIsAskedKeepsTheLink(t *testin
 					return errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link))
 				}
 			}
-			next := ""
+			next, early := "", tc.change != nil // the records are listed once more before that removal
 			r.eng.Store = &askedStore{r.ts, func() {
-				if next == "" && exists(link) {
-					next = r.replace(t, src)
+				if next != "" || !exists(link) {
+					return
 				}
+				if early {
+					early = false
+					return
+				}
+				next = r.replace(t, src)
 			}}
 			r.process(t, src)
 			if next == "" {
@@ -519,13 +524,18 @@ func TestUndoLeftover_ARetentionBoundToFailCostsNoEncode(t *testing.T) {
 // A job may reuse a link an earlier run recorded. Once nobody can say whether its swap happened,
 // that record must not delete what may be the last copy.
 func TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord(t *testing.T) {
-	r := newUndoRig(t, nil, "tv")
-	src, link := r.leftover(t, retainedPathFor)
-	sum := sha256f(t, src)
-	if err := r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src)); err != nil {
+	r, linked, src := twoNames(t)
+	r.restart(t, nil)
+	key, sum := probe.Fingerprint(src), sha256f(t, src)
+	link := retainedPathFor(src, key)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Link(src, link),
+		r.eng.undo().record(context.Background(), src, src, link, probe.FileSize(src))); err != nil {
 		t.Fatal(err)
 	}
-	r.eng.renameFn = failingRename(errSwap)
+	// And another process can record it under the film's other name in the meantime.
+	r.eng.renameFn = func(from, to string) error {
+		return errors.Join(errSwap, r.eng.undo().record(context.Background(), linked, linked, retainedPathFor(linked, key), 1))
+	}
 	r.eng.fsLookup = lookups("nfs")
 	r.process(t, src)
 	if row, ok := ledgerRowFor(t, r.ts, src); !ok || row.Status != store.Indeterminate {
@@ -534,6 +544,9 @@ func TestUndoLeftover_ASwapNobodyCanVouchForOutlivesAnEarlierRecord(t *testing.T
 	r.eng.undoNow = func() time.Time { return time.Now().Add(9999 * time.Hour) }
 	r.eng.ReleaseExpired(context.Background())
 	if !exists(link) || sha256f(t, link) != sum {
-		t.Error("the link was deleted when the earlier record's window closed")
+		t.Error("the link was deleted when an earlier record's window closed")
+	}
+	if n := len(retainedRows(t, r.ts)); n != 0 {
+		t.Errorf("%d live record(s) of a link nobody can vouch for", n)
 	}
 }

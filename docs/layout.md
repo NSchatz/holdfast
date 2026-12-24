@@ -41,10 +41,13 @@ Where each part of the repository lives and what it owns.
   encode per encoder, read back. It is apart so that what only reads the registry does not import `internal/probe`.
 - `internal/hwdevice` - the render nodes a hardware encoder can open, and the one VAAPI and QSV are each assigned.
 - `internal/store` - the persistent job and outcome state.
+- `internal/store/storetest` - test support only: a new ledger for a test, copied from one that is migrated once per process.
 - `internal/fsclass` - the one enumeration of what this build calls local.
 - `internal/diskfree` - free space on a path's filesystem, the one answer the startup floor and the per-job space check share.
 - `internal/cpuquota`, `internal/memlimit` - the cgroup CPU quota and memory limit this process really has: they size
   the libvmaf and libx265 threads and set the resident memory at which an encode is aborted.
+- `internal/procwatch` - ends a child process in which nothing has moved for the limit, and bounds how long what it
+  leaves behind can hold its caller.
 - `internal/schedule` - host-fair run windows.
 - `internal/server` - the HTTP surface, with the webhook intake and the node lease routes. It serves the web UI
   at `/` to a request for HTML; the UI shows and drives only what the JSON API offers, which remains the full

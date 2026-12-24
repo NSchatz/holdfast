@@ -581,15 +581,15 @@ deletes or repairs a file, and there is no endpoint that does.
 | field | meaning |
 |---|---|
 | `enabled`, `interval_hours` | whether this daemon's configuration schedules a sweep, and `health_sweep_interval_hours` |
-| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now |
-| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words |
+| `state` | `off` (no sweep configured), `idle` (not due), `running`, or `waiting` - due or under way, and no new decode may start now, or only files on [storage that is away](design/health-sweep.md#storage-away) are left |
+| `waiting` | why, while `state` is `waiting`: the pause, the run window, the load cap or the streaming pause, in the scheduler's words, or the storage that is away. Where storage is back and still named here, restart holdfast |
 | `next_due_at` | Unix seconds the next sweep is due: the last one's finish plus the interval. `null` while a sweep is under way, before any has finished, or with the sweep off |
 | `current` | the sweep under way - or interrupted and waiting to resume - or `null` |
-| `last_completed` | the newest sweep that ran to the end, or `null` |
+| `last_completed` | the newest sweep that ran to the end, or `null`. A sweep does not end while library storage is away, so this stays the last one that saw all of it. A [folder it could not read](design/health-sweep.md#unread-folders) is a problem of its own, and the counts then include the last results for the files in it |
 
 Each sweep carries `id`, `started_at`, `finished_at` (`null` while it runs), `checked` (the files
 it has recorded a result for; a sweep under way does not know how many are still to come),
-`ok`, `corrupt`, `unreadable`, and `problems`: the files it found corrupt or unreadable, by path,
+`ok`, `corrupt`, `unreadable`, and `problems`: the files it found corrupt, and the files and folders it could not read, by path,
 at most 500, with `problems_truncated` saying the list was cut. Each problem is `path`, `result`,
 `reason` (for `corrupt`, the last error ffmpeg printed), `checked_at` and `size`. Every time is
 Unix seconds.
@@ -1271,7 +1271,8 @@ The job store (`<state_dir>/jobs.db`) carries a schema version in SQLite's `PRAG
 migrated forward on startup, in a transaction per step, so the version and the shape move together or not
 at all. **A migration failure is a refusal to start**, never a silent downgrade to a partial schema - and
 a database written by a *newer* holdfast is likewise refused rather than opened and quietly written
-through a schema that cannot see all of its columns.
+through a schema that cannot see all of its columns. What to copy before an upgrade, and how to go
+back: [upgrading.md](upgrading.md).
 
 **Every step asserts its row counts.** Each step declares what it means to do to each table's row count,
 and the migration counts every table before and after the step, inside the same transaction that applies
@@ -1333,7 +1334,7 @@ response and no `holdfast export` line carries it, and the shapes documented abo
   | `holdfast_bytes_held_past_undo_window` | the bytes of those originals, read at scrape time | the part of `holdfast_bytes_held_by_undo_window` held only because the retention kept it past the window: the space a playback, the ceiling or `undo_retain_min_free_gb` will return. Absent on the same terms |
   | `holdfast_health_sweep_files_checked_total{result}` | files the library health sweep fully decoded and recorded, by result (`ok`, `corrupt`, `unreadable`; each pre-created at `0`) | the sweep's progress, and its findings as they arrive. A rise in `corrupt` is damage on disk the encode pipeline never looked for. Flat while a sweep is due means it is waiting on the run window, the load cap or a pause |
   | `holdfast_health_sweep_corrupt_files` | files the newest FINISHED health sweep found corrupt, read at scrape time | the damage the library holds as of that sweep. Absent until a sweep has finished: nobody having looked is not zero. Alert on any rise |
-  | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |
+  | `holdfast_health_sweep_unreadable_files` | files the newest finished health sweep could not read at all, and [folders](design/health-sweep.md#unread-folders) counted as one each, read at scrape time | permissions, a non-regular file under a video name, or a file that kept changing. Absent until a sweep has finished |
   | `holdfast_health_sweep_last_completed_timestamp_seconds` | Unix time the newest health sweep finished, read at scrape time | whether the sweep is keeping up. Older than the interval plus a sweep's length means it is not; absent until one has finished |
   | `holdfast_playback_suspect_files` | swapped files whose playback evidence is a suspected stall - recent sessions ending at one point well before the end, on two or more clients or with a resume that got nowhere - read at scrape time through the reporting door | replacements real viewers cannot get through. Alert on any rise: each is named, with the restore command while its original is retained, on `GET /api/playback` and in a `warn` record. Absent unless `playback_source` is set and until a poll has read the history to its end |
   | `holdfast_playback_played_through_files` | swapped files a session has played through since the swap and no stall is suspected in, read at scrape time | context for the figure above: how much of what was swapped has been watched to the end. Absent on the same terms |

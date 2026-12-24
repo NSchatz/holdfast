@@ -61,7 +61,7 @@ func TestBuildReport_ACurrentAndALastCompletedSweep(t *testing.T) {
 	record(t, st, first.ID, "/lib/a.mkv", store.HealthOK, "", t0)
 	record(t, st, first.ID, "/lib/b.mkv", store.HealthCorrupt, "File ended prematurely", t0.Add(time.Minute))
 	record(t, st, first.ID, "/lib/c.mkv", store.HealthUnreadable, "not a regular file", t0.Add(2*time.Minute))
-	if err := st.FinishHealthSweep(ctx, first.ID, t0.Add(time.Hour)); err != nil {
+	if err := st.FinishHealthSweep(ctx, first.ID, t0.Add(time.Hour), store.HealthUnread{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +134,7 @@ func TestBuildReport_TheProblemListIsBounded(t *testing.T) {
 			t.Errorf("%d problems: listed %d truncated=%v counted %d", n, len(r.Current.Problems),
 				r.Current.ProblemsTruncated, r.Current.Corrupt)
 		}
-		if err := st.FinishHealthSweep(ctx, sw.ID, t0); err != nil {
+		if err := st.FinishHealthSweep(ctx, sw.ID, t0, store.HealthUnread{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -155,11 +155,11 @@ func TestLedger_AStartedSweepPrunesTheChecksOfEverySweepOlderThanTheLastFinished
 		}
 		ids = append(ids, sw.ID)
 		record(t, st, sw.ID, "/lib/a.mkv", store.HealthCorrupt, "x", t0)
-		if err := st.FinishHealthSweep(ctx, sw.ID, t0); err != nil {
+		if err := st.FinishHealthSweep(ctx, sw.ID, t0, store.HealthUnread{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := st.FinishHealthSweep(ctx, ids[2], t0); err == nil {
+	if err := st.FinishHealthSweep(ctx, ids[2], t0, store.HealthUnread{}); err == nil {
 		t.Error("finishing a finished sweep again was accepted")
 	}
 	for i, want := range []int64{0, 1, 1} {

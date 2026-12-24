@@ -416,8 +416,9 @@ leasable, a node that could not run its lease - is one more encode on the server
 `workers`, and `node_gate_slots` is what bounds how many of those run at once.
 
 **Known limit: a lease has no maximum lifetime.** A node that keeps heartbeating holds its job
-for as long as it does, as a hung local encode holds its worker. Nothing ends such a lease but
-the node, a restart of either side, or the pass being cancelled.
+for as long as it does. Nothing ends such a lease but the node, a restart of either side, or the
+pass being cancelled. The node ends an encode in which nothing has moved for 30 minutes
+([docs/encode-stall.md](../encode-stall.md)); any other step of its job that hangs keeps the lease.
 
 <a id="worker"></a>
 
