@@ -152,7 +152,8 @@ func reportRequeue(ctx context.Context, st store.Store, sel engine.RequeueSelect
 	}
 	next := "the next scan runs the guards over them again."
 	if res.Unseen {
-		next = sel.Path + " cannot be looked at now, so nothing is decided about it until it can be."
+		next = "a scan that finds the file runs the guards over it again.\n" + sel.Path +
+			" cannot be looked at now, so its rows under other names are told by file name, size and time only."
 	}
 	fmt.Fprintf(stdout, "re-opened %d row(s); %s\n", len(res.Reopened), next)
 	if sel.Path == "" {

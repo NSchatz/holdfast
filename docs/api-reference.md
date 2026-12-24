@@ -337,12 +337,16 @@ not valid JSON, not a JSON object, no `paths` key, `paths` that is not an array,
 not by this one, so they carry that gate's body rather than this envelope.
 
 **What the 202 cannot tell you** is what was *decided* about the file, because it comes
-back before anything looked at it. Two outcomes are therefore reported in the **log**
+back before anything looked at it. Three outcomes are therefore reported in the **log**
 rather than in the response: a submission whose file a terminal row still holds out says
 so by name (nothing was re-encoded and the row was left exactly as it was - see
-[docs/requeue.md](requeue.md) for the lever), and a submission whose file a record holds
+[docs/requeue.md](requeue.md) for the lever); a submission whose file a record holds
 back - a parked incident's source or replacement - is logged as not processed, with the
-reason. Neither writes a ledger row, because neither is a decision anybody took.
+reason; and one left for the next scan, because the ledger holds a file by a name of its
+folder that cannot be looked at now, is warned of each time. A row can be under
+[another name of the folder](filesystem.md#a-folder-with-several-names) than the one you
+sent, so the first line names the path it is recorded under (`recorded_as`). None of the
+three writes a ledger row, because none is a decision anybody took.
 
 **Hold-backs are read when the file is processed**, not when the daemon started. A swap
 that parks an incident records two paths that must not be touched again, and the next
