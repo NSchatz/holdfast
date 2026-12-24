@@ -528,22 +528,20 @@ dry_run: false
 #                         # cannot be established: deinterlacing telecined content
 #                         # produces judder no perceptual metric flags well.
 
-# max_height: 1080       # an absent key (the DEFAULT) leaves every source at the
-#                         # resolution it already has, which is what this tool has
-#                         # always done. A positive EVEN number of pixels is an
-#                         # OUTPUT HEIGHT CEILING: a source taller than it is scaled to
-#                         # it in the source's own aspect ratio before it is encoded, one
-#                         # at or below it is left alone, and the replacement then carries
-#                         # FEWER PIXELS than the source the swap deletes. It is the only
-#                         # knob in this file that makes a replacement a different picture
-#                         # rather than a re-encoding of the same one, so a root or a rule
-#                         # that sets it earns a startup notice saying so. READ THE
-#                         # README'S NON-GOALS SECTION FIRST: that is the one place the
-#                         # whole posture is written down, and nothing else in this
-#                         # repository restates it. Every gate still applies at full
-#                         # strength, and the perceptual gate scales the OUTPUT back up
-#                         # and scores at the source's own resolution, so it measures what
-#                         # the trade cost rather than hiding it.
+# max_height: 1080       # Leave this key OUT (the DEFAULT) and every source keeps the
+#                         # resolution it already has; no value means off. A positive
+#                         # EVEN number of pixels is an OUTPUT HEIGHT CEILING: a source
+#                         # taller than it is scaled to it in the source's own aspect
+#                         # ratio before it is encoded, one at or below it is left alone,
+#                         # and the replacement then carries FEWER PIXELS than the source
+#                         # the swap deletes. That is a different picture and not a
+#                         # re-encoding of the same one, so a root or a rule that sets it
+#                         # earns a startup notice saying so. READ
+#                         # `docs/features.md#downscaling-posture` FIRST: that is the one
+#                         # place the whole posture is written down. Every gate still
+#                         # applies at full strength, and the perceptual gate scales the
+#                         # OUTPUT back up and scores at the source's own resolution, so it
+#                         # measures what the trade cost rather than hiding it.
 #                         # An odd height, a zero, or anything that is not a whole number
 #                         # of pixels REFUSES TO START naming the key and the value: a
 #                         # 4:2:0 picture, which nearly every film is, has no
@@ -618,8 +616,8 @@ dry_run: false
 #                           # rest of the library keeps the crf above
 #     priority: -5         # offered after the rest of the library
 
-# --- HDR / colour + source-property fidelity (TRANSCODE-3; not separately
-# configurable - always on) ---
+# --- HDR / colour + source-property fidelity (TRANSCODE-3; always on, except where a
+# key is named) ---
 # SKIPPED, never silently converted:
 #   - an interlaced source (field_order tt/bb/tb/bt), unless `deinterlace` above is set
 #   - Dolby Vision and HDR10+, wherever the dynamic metadata cannot be carried and proven

@@ -99,7 +99,7 @@ in the umbrella spec): the bytes an encode saves depend on the source's bitrate 
 not on its size, and largest-first also puts the slowest jobs first.
 
 **The estimate orders and is never published.** No per-file estimated saving appears in `plan`,
-the API, a metric or a log record; `README.md` rules it out deliberately. The key-reading pass logs
+the API, a metric or a log record; [`plan`](../commands.md#plan-versus-dry-run) rules it out deliberately. The key-reading pass logs
 how many keys it read and how many it could not, never a figure.
 
 ### The inputs
