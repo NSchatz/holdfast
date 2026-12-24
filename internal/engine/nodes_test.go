@@ -197,7 +197,7 @@ func newNodeRigHub(t *testing.T, mutate func(*config.Config), hubTune func(*node
 		argv: newArgvLog(), logs: &lockedBuf{}, clock: &leaseClock{now: time.Now()}, stages: map[string]int{}}
 	log := slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, argvObserver: r.argv.record}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: r.argv.record}
 	r.eng = New(cfg, prober, enc, r.ts, log)
 	r.eng.encodePlanObserver = func(stage string, _ *EncodePlan) {
 		r.stageMu.Lock()
@@ -1950,7 +1950,7 @@ func TestNodes_ARecoveredLeaseWhoseJobDoesNotComeBackIsAbandonedBeforeReady(t *t
 func (r *nodeRig) replaceEngine(cfg config.Config) {
 	prober := probe.New(r.ffmpeg, r.ffprobe)
 	r.cfg = cfg
-	r.eng = New(cfg, prober, FFmpegEncoder{FFmpeg: r.ffmpeg, Cfg: cfg, Probe: prober, argvObserver: r.argv.record}, r.ts, r.log)
+	r.eng = New(cfg, prober, FFmpegEncoder{FFmpeg: r.ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: r.argv.record}, r.ts, r.log)
 }
 
 // TestNodes_ARecoveredLeaseNotTakenBackInTimeIsAbandonedAndStartUpIsNotHeld: a recovered

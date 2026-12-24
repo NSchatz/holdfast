@@ -101,7 +101,7 @@ func runProfiles(t *testing.T, ffmpeg, ffprobe string, cfg config.Config) (*test
 	log := newArgvLog()
 	prober := probe.New(ffmpeg, ffprobe)
 	ts := newTestStore(t, filepath.Dir(cfg.LibraryRoots[0]))
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, argvObserver: log.record}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: log.record}
 	eng := New(cfg, prober, enc, ts, discardLogger())
 	if err := eng.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("RunOneshot: %v", err)

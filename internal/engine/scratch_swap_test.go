@@ -59,7 +59,7 @@ func TestScratchSwap_TheRenameAlwaysReadsAPathInTheSourcesOwnDirectory(t *testin
 	mkH264(t, ffmpeg, src, "8M")
 
 	eng := buildEngine(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.ScratchDir = scratch })
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 
 	var log renameLog
@@ -188,7 +188,7 @@ func TestScratchSwap_TheSourceRefingerprintGuardStillRefusesOnTheScratchPath(t *
 	before := md5f(t, src)
 
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.ScratchDir = scratch })
-	real := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}
+	real := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}
 	eng.Enc = EncoderFunc(func(ctx context.Context, in, out string, props *probe.VideoProps) error {
 		if err := real.Encode(ctx, in, out, props); err != nil {
 			return err

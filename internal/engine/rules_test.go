@@ -424,7 +424,7 @@ vmaf_enable: false
 `)
 	log := newArgvLog()
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: relaxed, Probe: prober, argvObserver: log.record}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: relaxed, Probe: prober, X265: oneFrameThread, argvObserver: log.record}
 	if err := New(relaxed, prober, enc, ts, discardLogger()).RunOneshot(context.Background()); err != nil {
 		t.Fatalf("second RunOneshot: %v", err)
 	}
@@ -504,7 +504,7 @@ encoder: cpu
 vmaf_enable: false
 `)
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: unbanded, Probe: prober}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: unbanded, Probe: prober, X265: oneFrameThread}
 	if err := New(unbanded, prober, enc, ts, discardLogger()).RunOneshot(context.Background()); err != nil {
 		t.Fatalf("second RunOneshot: %v", err)
 	}
@@ -677,7 +677,7 @@ func s0165Rescan(t *testing.T, ffmpeg, ffprobe string, cfg config.Config, ts *te
 	t.Helper()
 	log := newArgvLog()
 	prober := probe.New(ffmpeg, ffprobe)
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, argvObserver: log.record}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: log.record}
 	if err := New(cfg, prober, enc, ts, discardLogger()).RunOneshot(context.Background()); err != nil {
 		t.Fatalf("rescan RunOneshot: %v", err)
 	}
