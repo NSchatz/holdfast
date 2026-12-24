@@ -78,22 +78,23 @@ func TestPairing_AFaithfulEncodeIsDoneWhateverClockItsFileKeeps(t *testing.T) {
 
 // TestPairing_AnOutputWithItsPicturesOutOfPlaceIsRefused: two outputs that every other check
 // passes, the timing check included, because each presents the source's number of frames at the
-// source's own times. In the first the first picture is lost and the last one shown twice, so
-// every time carries the picture after its own. The second is a faithful encode whose pictures are
-// timed in the order the file stores them, so its B-frames are shown out of order. Pairing by
-// frame count alone would score the second as perfect.
+// source's own intervals. In the first the first picture is lost and the last one shown twice. Each
+// picture it does carry is shown when the source shows it, so pairing by time scores it as
+// faithful. The second is a faithful encode whose pictures are timed in the order the file stores
+// them, so its B-frames are shown out of order, and pairing by a plain count scores it as perfect.
 func TestPairing_AnOutputWithItsPicturesOutOfPlaceIsRefused(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	encode := func(ctx context.Context, in, out string, vf ...string) error {
-		return exec.CommandContext(ctx, ffmpeg, append(append([]string{"-hide_banner", "-loglevel", "error", "-y", "-i", in},
-			vf...), "-c:v", "libx265", "-preset", "ultrafast", "-crf", "10", "-x265-params", "log-level=error",
-			"-pix_fmt", "yuv420p10le", "-fps_mode", "passthrough", "-enc_time_base:v", "demux", "-f", "matroska", "--", out)...).Run()
+		return exec.CommandContext(ctx, ffmpeg, append(append([]string{"-hide_banner", "-loglevel", "error", "-y", "-i", in,
+			"-map", "0", "-c", "copy"}, vf...), "-c:v", "libx265", "-preset", "ultrafast", "-crf", "10",
+			"-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le", "-fps_mode", "passthrough",
+			"-enc_time_base:v", "demux", "-f", "matroska", "--", out)...).Run()
 	}
 	for _, tc := range []struct {
 		name string
 		enc  EncoderFunc
 	}{
-		{"every time carries the picture after its own",
+		{"the first picture is lost and the last one shown twice",
 			func(ctx context.Context, in, out string, _ *probe.VideoProps) error {
 				return encode(ctx, in, out, "-vf", "trim=start_frame=1,tpad=stop=1:stop_mode=clone")
 			}},
@@ -107,19 +108,21 @@ func TestPairing_AnOutputWithItsPicturesOutOfPlaceIsRefused(t *testing.T) {
 				for i, at := range positions(timesOf(t, ffprobe, faithful)) {
 					times = append(times, "eq(N,"+strconv.Itoa(i)+")*"+strconv.FormatInt(at, 10))
 				}
-				return exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", faithful, "-c", "copy",
-					"-bsf:v", "setts=pts='"+strings.Join(times, "+")+"'", "-f", "matroska", "--", out).Run()
+				return exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", faithful,
+					"-map", "0", "-c", "copy", "-bsf:v", "setts=pts='"+strings.Join(times, "+")+"'",
+					"-f", "matroska", "--", out).Run()
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			src := filepath.Join(root, "movie.mkv")
-			mkMoving(t, ffmpeg, src, nil)
+			// The sound starts the container, so a picture that starts late starts late in the file.
+			mkMoving(t, ffmpeg, src, nil, "-f", "lavfi", "-i", "sine=duration=2", "-c:a", "flac")
 			before := md5f(t, src)
 			st, events := timingRun(t, ffmpeg, ffprobe, root, tc.enc, scored)
 
 			if md5f(t, src) != before {
-				t.Fatal("the source changed: it was replaced by an output that shows its pictures at each other's times")
+				t.Fatal("the source changed: it was replaced by an output whose pictures are not in the source's places")
 			}
 			if row := onlyRow(t, st); row.Status != store.Failed || row.Outcome.VmafMean == nil {
 				t.Fatalf("row %s %q with a VMAF mean of %v, want failed on a measured score",
