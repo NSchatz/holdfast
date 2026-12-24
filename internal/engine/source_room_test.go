@@ -113,7 +113,7 @@ func TestSourceRoom_AJobThatCannotFitIsRefusedBeforeEncodingAndTheScanContinues(
 	bigSum := sha256f(t, big)
 
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 	logs := captureLogs(eng)
 	eng.freeBytes = func(path string) (uint64, error) {
@@ -158,7 +158,7 @@ func TestSourceRoom_TheHostsFiguresAreARefusal(t *testing.T) {
 		sum := sha256f(t, src)
 
 		eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
-		rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+		rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 		eng.Enc = rec
 		logs := captureLogs(eng)
 		eng.freeBytes = func(string) (uint64, error) { return hostAvail, nil }
@@ -207,7 +207,7 @@ func TestSourceRoom_ExactlyEnoughProceedsAndOneByteShortIsRefused(t *testing.T) 
 			sum := sha256f(t, src)
 
 			eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
-			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+			rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 			eng.Enc = rec
 			logs := captureLogs(eng)
 			eng.freeBytes = func(string) (uint64, error) { return avail, nil }
@@ -243,7 +243,7 @@ func TestSourceRoom_RetainedOriginalsAreNeverCreditedBack(t *testing.T) {
 	mkH264Long(t, ffmpeg, first, "8M")
 
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.UndoWindowHours = 1 })
-	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}}
+	rec := &realEncode{enc: FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}}
 	eng.Enc = rec
 	avail := uint64(1) << 50
 	eng.freeBytes = func(path string) (uint64, error) {
@@ -343,7 +343,7 @@ func TestSourceRoom_TwoJobsOnOneFilesystemCannotBothPassOnTheSameFreeBytes(t *te
 
 	eng, ts := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, func(c *config.Config) { c.Workers = 2 })
 	gate := &gatedEncode{
-		enc:      FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe},
+		enc:      FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread},
 		recorded: make(chan struct{}),
 		finished: make(chan struct{}),
 		second:   make(chan struct{}),
@@ -426,7 +426,7 @@ func TestSourceRoom_AJobStopsBeingHeldTheMomentItExits(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		eng, _ := buildEngineAndStore(t, ffmpeg, ffprobe, root, nil, nil)
-		production := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe}
+		production := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: eng.Cfg, Probe: eng.Probe, X265: oneFrameThread}
 		eng.Enc = EncoderFunc(func(c context.Context, in, out string, props *probe.VideoProps) error {
 			if in != x {
 				return production.Encode(c, in, out, props)

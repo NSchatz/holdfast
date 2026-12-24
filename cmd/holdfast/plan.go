@@ -137,6 +137,8 @@ func runPlan(ctx context.Context, cfg *config.Config, opt planOptions, stdout, s
 		return 1
 	}
 
+	unmatched := unmatchedPatterns(cfg, res) // before the engine takes the walk's listings
+
 	eng, ledger, ledgerNote, code := planEngine(ctx, cfg, res, stderr)
 	if code != 0 {
 		return code
@@ -163,6 +165,7 @@ func runPlan(ctx context.Context, cfg *config.Config, opt planOptions, stdout, s
 	}
 
 	p := buildPlan(ctx, cfg, res, pass, ledger, ledgerNote)
+	p.Unmatched = unmatched
 
 	if opt.JSON {
 		if err := p.writeJSON(stdout); err != nil {

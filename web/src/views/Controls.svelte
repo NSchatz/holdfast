@@ -368,7 +368,7 @@
     {@render answer(exclusionOutcome)}
 
     {#if gate?.kind === "ok"}
-      {@const list = gate.value}
+      {const list = $derived(gate.value)}
       <p>Read at {formatTime(exclusions.readAt)}. <button type="button" onclick={exclusions.refresh}>Refresh</button></p>
       {#if list.runtimeState !== null}
         <p class="muted">{list.runtimeState}</p>

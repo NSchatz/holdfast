@@ -402,7 +402,7 @@ func newS0173Library(t *testing.T, extra string, sources map[string]string) *s01
 	t.Setenv("HOLDFAST_FFPROBE", proberPath)
 
 	body := "library_roots:\n  - " + l.lib + "\nstate_dir: " + l.state +
-		"\nvmaf_enable: false\nmin_bitrate_kbps: 0\npreset: ultrafast\nqueue_order: path\n" + extra
+		"\nvmaf_enable: false\nmin_bitrate_kbps: 0\npreset: ultrafast\nqueue_order: path\n" + oneFrameThread + extra
 	if err := os.WriteFile(l.cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
