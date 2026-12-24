@@ -110,13 +110,13 @@
   {/if}
 
   {#if history.result?.kind === "ok"}
-    {@const h = history.result.value}
+    {const h = $derived(history.result.value)}
     <p data-testid="history-total">
       Page {page}: {h.rows.length} rows.
       {#if h.total !== null && h.total.count !== null && h.rows.length > h.total.count}
         {totalBehind(h.total.count, h.total.ageSeconds)}
       {:else if h.total !== null && h.total.count !== null}
-        {@const age = ageNote(h.total.ageSeconds)}
+        {const age = $derived(ageNote(h.total.ageSeconds))}
         The ledger holds {h.total.count} rows{statuses.length > 0 ? " matching this filter" : ""}{h
           .total.covers === null
           ? ""
@@ -163,7 +163,7 @@
         </thead>
         <tbody>
           {#each h.rows as row, i (i)}
-            {@const saved = saving(row.sourceBytes, row.outputBytes)}
+            {const saved = $derived(saving(row.sourceBytes, row.outputBytes))}
             <tr>
               <td>{row.status}</td>
               <th scope="row" class="path">{row.path}</th>

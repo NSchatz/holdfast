@@ -92,7 +92,7 @@
   />
 
   {#if health.result?.kind === "ok"}
-    {@const h = health.result.value}
+    {const h = $derived(health.result.value)}
     <dl class="facts">
       <div>
         <dt>State</dt>

@@ -31,7 +31,10 @@ const (
 	// InterlacingDocFile is where the statement lives today. It is named so a failure
 	// points somewhere, and the check is not narrowed to it: the statement is satisfied by
 	// the anchor wherever in the shipped corpus it appears.
-	InterlacingDocFile = "README.md"
+	InterlacingDocFile = "docs/features.md"
+
+	// GuardTableDocFile is where the skip-guard table lives today, named for the same reason.
+	GuardTableDocFile = "docs/api-reference.md"
 
 	// AnchorInterlacing introduces the posture statement, and AnchorSkipGuards introduces
 	// the guard table. Both are FIXED constants, because a check free to pick its own
@@ -225,7 +228,7 @@ func CheckGuardTable(tokens, files []string) error {
 	if file == "" {
 		return fmt.Errorf("no shipped document carries the anchor %q, so there is no guard table: a skip "+
 			"token reaches an operator on a stored row and a metrics label, and one nobody can look up is "+
-			"a verdict with no explanation (it belongs in %s)", AnchorSkipGuards, InterlacingDocFile)
+			"a verdict with no explanation (it belongs in %s)", AnchorSkipGuards, GuardTableDocFile)
 	}
 	if len(documented) == 0 {
 		return fmt.Errorf("%s: the anchor %q introduces no table row naming a guard - an anchor with no "+

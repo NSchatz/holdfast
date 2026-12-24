@@ -132,7 +132,7 @@ replacement of it. Read this before you switch.
   transformations this tool will make on request are deinterlacing, an output height ceiling,
   cropping black bars (`crop: auto`) and the audio keys - re-encoding lossless audio tracks, an added stereo downmix and two-pass EBU R128
   loudness ([docs/design/audio.md](design/audio.md)) - each off by default and each stated in full
-  in the [README's non-goals](../README.md#non-goals).
+  in [docs/features.md](features.md#on-request).
 
 <a id="server-and-nodes"></a>
 
@@ -189,16 +189,15 @@ is in [docs/docker.md](docker.md#worker-nodes).
 ### What you get
 
 - **The source is never replaced before the replacement is verified.** This is the reason the
-  project exists. Tdarr has a documented history of replacing the original file before (or
-  regardless of) its health check ([#355](https://github.com/HaveAGitGat/Tdarr/issues/355),
-  [#511](https://github.com/HaveAGitGat/Tdarr/issues/511),
-  [#683](https://github.com/HaveAGitGat/Tdarr/issues/683)). `holdfast` encodes to a temp file
+  project exists. Tdarr's own health check runs after the new file has taken the original's place,
+  and a check before that is a step you have to add to the flow yourself
+  ([comparison.md](comparison.md#tdarr) has the sources). `holdfast` encodes to a temp file
   beside the source, and the source is replaced only by an atomic same-filesystem rename, only
   after the output passes *every* gate: correct codec, duration, packet and timestamp parity, strictly
   smaller, per-type stream-count parity, full decode-integrity, and VMAF. Any failure discards
   the temp and leaves the source untouched.
-- **Config-as-code.** Your configuration is a reviewable YAML file in git, not UI state in a
-  database that a container rebuild can lose.
+- **Config-as-code.** Your configuration is a reviewable YAML file in git, not settings kept in an
+  application's database.
 - **Open source**, AGPL-3.0.
 
 ### Migrating
