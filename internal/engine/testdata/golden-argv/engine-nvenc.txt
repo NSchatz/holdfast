@@ -14,7 +14,7 @@ row: failed temp missing or empty
 -hide_banner -nostdin -loglevel error -y -i <library>/hdr10.mkv -map 0 -map -0:d? -c copy -c:v hevc_nvenc -pix_fmt p010le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -vf setparams=color_primaries=bt2020:color_trc=smpte2084 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/hdr10.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
 == container-mkv-to-mp4
--hide_banner -nostdin -loglevel error -y -i <library>/sdr.mkv -map 0 -map -0:d? -c copy -c:v hevc_nvenc -pix_fmt p010le -color_range tv -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/sdr.__transcoding__.mp4.holdfast-part
+-hide_banner -nostdin -loglevel error -y -i <library>/sdr.mkv -map 0 -map -0:d? -c copy -c:v hevc_nvenc -tag:v:0 hvc1 -pix_fmt p010le -color_range tv -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/sdr.__transcoding__.mp4.holdfast-part
 row: failed temp missing or empty
 == source-422/every-encoder
 -hide_banner -nostdin -loglevel error -y -i <library>/422.mkv -map 0 -map -0:d? -c copy -c:v hevc_nvenc -pix_fmt p210le -color_range tv -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/422.__transcoding__.mkv.holdfast-part
@@ -62,7 +62,7 @@ row: failed temp missing or empty
 -hide_banner -nostdin -loglevel error -y -i <library>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/sdr.__transcoding__.mkv.holdfast-part
 row: failed temp missing or empty
 == cover-mp4
--hide_banner -nostdin -loglevel error -y -i <library>/cover.mp4 -map 0 -map -0:d? -c copy -c:v hevc_nvenc -c:v:1 copy -pix_fmt p010le -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/cover.__transcoding__.mp4.holdfast-part
+-hide_banner -nostdin -loglevel error -y -i <library>/cover.mp4 -map 0 -map -0:d? -c copy -c:v hevc_nvenc -c:v:1 copy -tag:v:0 hvc1 -pix_fmt p010le -fps_mode passthrough -enc_time_base:v demux -rc vbr -cq 22 -b:v 0 -preset p5 -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <library>/cover.__transcoding__.mp4.holdfast-part
 row: failed temp missing or empty
 == pictures-font/audio-eng-fre
 -hide_banner -nostdin -loglevel error -y -i <library>/pictures-font.mkv -map 0:10 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- ./pictures-font.__transcoding__.mkv.holdfast-part.picture0

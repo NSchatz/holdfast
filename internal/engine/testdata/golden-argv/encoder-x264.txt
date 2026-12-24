@@ -434,7 +434,7 @@ error: cannot establish the video streams of "<fixtures>/sdr.ts" (ffprobe did no
 == container-m2ts
 -hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx264 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -f mpegts -mpegts_m2ts_mode 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.m2ts
 == container-m4v
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx264 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -f ipod -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.m4v
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx264 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.m4v
 == container-mkv
 -hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx264 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
 == container-mov
