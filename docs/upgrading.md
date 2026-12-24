@@ -106,8 +106,8 @@ tries again and repeats it, so stop it while you look.
   and the undo records there, logs a `warn`, and carries on with the rest of the library. Some
   cases stay held until a restart:
   [storage that goes away](filesystem.md#storage-that-goes-away).
-- **Three new skip reasons**, `no-room`, `storage-not-accepted` and `earlier-original-held`. None
-  counts as a failure, and the file is tried again on later scans:
+- **Four new skip reasons**, `no-room`, `storage-not-accepted`, `earlier-original-held` and
+  `undo-leftover-not-removed`. None counts as a failure, and the file is tried again on later scans:
   [the list of reasons](api-reference.md#skip-guards).
 - **With the undo window on, a file can wait.** While holdfast still holds an earlier original for
   the same path, it does not replace the file there:

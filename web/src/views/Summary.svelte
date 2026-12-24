@@ -125,7 +125,7 @@
   />
 
   {#if summary.result?.kind === "ok"}
-    {@const s = summary.result.value}
+    {const s = $derived(summary.result.value)}
     <dl class="facts">
       <div><dt>Paused</dt><dd>{yesNo(s.paused)}</dd></div>
       <div><dt>Scanning</dt><dd>{yesNo(s.scanning)}</dd></div>

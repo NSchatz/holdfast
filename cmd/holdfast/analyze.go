@@ -58,7 +58,7 @@ func cmdAnalyze(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "write the census as one JSON document instead of a table")
 	health := fs.Bool("health", false,
-		"also fully decode every enumerated source and report the ones that fail (slow: it reads every byte)")
+		"also decode the video of every enumerated source to its end and report the ones that fail (slow: it reads every byte)")
 	cfg, code := loadConfig(fs, args, stderr)
 	if cfg == nil {
 		return code
@@ -981,8 +981,8 @@ func storageVerdictOf(res startup.Result) storageVerdict {
 
 // ---- the health pass ----------------------------------------------------------
 
-// runHealth writes the cost statement, then fully decodes every enumerated source and
-// reports the ones that fail. It repairs nothing, moves nothing and records nothing:
+// runHealth writes the cost statement, then decodes the video of every enumerated source to
+// its end and reports the ones that fail. It repairs nothing, moves nothing and records nothing:
 // the report IS the whole of it (AC2a).
 func (c *census) runHealth(ctx context.Context, cfg *config.Config, costTo io.Writer) bool {
 	h := &healthReport{Set: "every source this census enumerated, under every configured library root"}
@@ -1000,7 +1000,7 @@ func (c *census) runHealth(ctx context.Context, cfg *config.Config, costTo io.Wr
 	// BEFORE the first decode, and it is the whole point of the statement: a full decode
 	// of every source is the expensive thing this tool can be asked to do, and an
 	// operator is owed the size of the bill while they can still stop it.
-	fmt.Fprintf(costTo, "\ndecode-integrity pass: about to FULLY DECODE %d file(s), %d byte(s) in total. "+
+	fmt.Fprintf(costTo, "\ndecode-integrity pass: about to FULLY DECODE the video of %d file(s), %d byte(s) in total. "+
 		"Every byte of every source is read; nothing is written, moved or repaired.\n", h.Files, h.Bytes)
 
 	prober := probe.New(ffmpegBin, ffprobeBin)

@@ -304,8 +304,7 @@ RUN set -eu; \
 # The UI (web/) is built here, by the same commands `make check` proves it with, on the
 # Node that web/.node-version pins: scripts/check-pins.sh section 12 holds this tag to
 # that file, and section 7 holds the reference to a tag and a digest written on this line.
-# The digest is the multi-arch index node:24.23.0-trixie-slim resolved to on
-# registry-1.docker.io (dependabot, 2026-12-21).
+# The digest is the multi-arch index that tag resolved to on registry-1.docker.io when pinned.
 # Node 24 is the Active LTS line until 2026-10-20 and maintained until 2028-04-30
 # (https://raw.githubusercontent.com/nodejs/Release/main/schedule.json, read 2026-09-29).
 #
@@ -313,7 +312,7 @@ RUN set -eu; \
 # HTML, the same bytes for every target architecture, so the arm64 image needs no QEMU
 # here either. Nothing of this stage reaches the runtime image but those files, embedded
 # in the Go binary: no Node, no pnpm and no node_modules ship.
-FROM --platform=$BUILDPLATFORM node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS ui
+FROM --platform=$BUILDPLATFORM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS ui
 
 # The same question the build stage asks of its Go image, for the same reason: the digest
 # is what Docker pulls and the tag beside it is a label nothing enforces, so ask the image
