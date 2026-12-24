@@ -200,7 +200,7 @@ func preflightLibrary(t *testing.T, extraCfg string) (cfgPath, lib, state, src s
 		t.Fatalf("build fixture: %v\n%s", err, out)
 	}
 	cfgPath = filepath.Join(dir, "config.yaml")
-	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\nmin_bitrate_kbps: 0\n" + extraCfg
+	body := "library_roots:\n  - " + lib + "\nstate_dir: " + state + "\nmin_bitrate_kbps: 0\n" + oneFrameThread + extraCfg
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -54,7 +54,7 @@ func metadataEngine(t *testing.T, ffmpeg, ffprobe, root string, log *slog.Logger
 	if log == nil {
 		log = discardLogger()
 	}
-	return New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, ts, log), ts
+	return New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts, log), ts
 }
 
 // chownRequest is one ownership change the swap asked for.

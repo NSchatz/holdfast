@@ -56,7 +56,7 @@ func gopRun(t *testing.T, name string, mkEnc func(t *testing.T) Encoder, mutate 
 	}
 	st = newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	if mkEnc != nil {
 		enc = mkEnc(t)
 	}

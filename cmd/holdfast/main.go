@@ -229,6 +229,7 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 	// from and where that quota came from are printed before the first file goes.
 	fmt.Fprintln(stdout, workersLine(cfg.WorkerPlan()))
 	printResolvedProfiles(stdout, cfg)
+	printEncodeProfiles(stdout, cfg)
 	// What this configuration MEANS, before what it has weakened. A disabled undo
 	// window is the shipped default and not a weakened gate, but it is the setting in
 	// which a swap is final - so it is stated here rather than silently absorbed.
@@ -254,6 +255,7 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 	for _, u := range cfg.UnreachablePatterns() {
 		fmt.Fprintf(stdout, "warning: %s\n", u)
 	}
+	printUnreachableMatches(stdout, cfg)
 	return 0
 }
 
@@ -1131,6 +1133,10 @@ func startupCheck(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope 
 		res.WriteRefusal(stderr)
 		return res, exitError
 	}
+	// A run scoped to one file walked one root at most, so it has not met what a pattern is for.
+	if !scope.scoped() {
+		logUnmatchedPatterns(cfg, res, log)
+	}
 	return res, exitOK
 }
 
@@ -1365,6 +1371,7 @@ func logPathFilters(cfg *config.Config, log *slog.Logger) {
 			"continues; if this was meant to protect a directory, it is not protecting one",
 			"key", u.Key, "pattern", u.Pattern, "library_roots", u.Roots)
 	}
+	logUnreachableMatches(cfg, log)
 }
 
 // runServer is the serve core, parameterized on ctx so it is testable without
