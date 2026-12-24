@@ -117,6 +117,7 @@ holdfast-slices:
       - TestLengthParity_TheDurationToleranceIsInclusiveAtItsExactValue
       - TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo
       - TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings
+      - TestLargestAccepted_IsTheSizeGatesOwnRule
       - TestVerify_RejectsAnOutputMissingAVideoStream
       - TestVerify_RejectsAnOutputMissingAnIntendedStream
       - TestVerify_RejectsAnOutputCarryingAStreamTheMapDoesNotIntend

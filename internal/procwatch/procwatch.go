@@ -1,5 +1,5 @@
-// Package procwatch ends a child process that has stopped doing anything, and bounds how long
-// what it leaves behind can hold its caller.
+// Package procwatch ends a child process that has stopped doing anything, or whose output has
+// outgrown what its caller can use, and bounds how long what it leaves behind can hold its caller.
 //
 // A process is STUCK when nothing it does has moved for the whole limit: no progress its caller
 // saw, no change in its output's size, next to no CPU time and next to no I/O. How long it has
@@ -58,7 +58,10 @@ func (e *StallError) Error() string {
 type Options struct {
 	// Output is the file the process writes, "" where there is none.
 	Output string
-	Limit  time.Duration
+	// MaxSize is the largest size Output may have: a process whose output is larger is ended. 0 is
+	// no limit.
+	MaxSize int64
+	Limit   time.Duration
 	// Every is how often the process is looked at, and Grace how long it has to end after SIGTERM.
 	Every, Grace time.Duration
 	// ProcRoot replaces /proc.
@@ -91,8 +94,9 @@ type Watch struct {
 	moved  atomic.Bool
 	exited chan struct{}
 	done   chan struct{}
-	// stall is written before done is closed, and read only after.
-	stall *StallError
+	// stall and oversize are written before done is closed, and read only after.
+	stall    *StallError
+	oversize int64
 }
 
 // Start watches p until Stop.
@@ -134,6 +138,9 @@ func (w *Watch) Stop() *StallError {
 	return w.stall
 }
 
+// Oversize is the size over MaxSize that the watch ended the process for, or 0. Call it after Stop.
+func (w *Watch) Oversize() int64 { return w.oversize }
+
 func (w *Watch) run() {
 	defer close(w.done)
 	tick := time.NewTicker(w.o.Every)
@@ -157,6 +164,11 @@ func (w *Watch) run() {
 		}
 		seen := false
 		s.size, seen = size.look()
+		if w.o.MaxSize > 0 && s.size > w.o.MaxSize {
+			w.oversize = s.size
+			w.end()
+			return
+		}
 		stuck := j.step(s, err == nil && seen, w.moved.Swap(false), now.Sub(last))
 		last = now
 		if stuck {

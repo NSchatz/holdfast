@@ -113,4 +113,4 @@ request runs against what the schedule runs, and how to reproduce either by hand
 `docs/hardware-reports.md` how a hardware report is run, what it records and what it redacts · `docs/client-reports.md` the same for the owner's live check of Plex, Jellyfin, Sonarr and Radarr ·
 `docs/encode-memory.md` the encode memory watchdog, the mux-queue bounds on every ffmpeg argv, and the
 reproduction attempt behind them · `docs/encode-stall.md` why an encode can get stuck, when it counts as stuck, what the
-limit rests on and what ending it does.
+limit rests on and what ending it does, and the encode that is ended because its output is already too large.

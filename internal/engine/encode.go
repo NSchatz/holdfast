@@ -196,8 +196,8 @@ type FFmpegEncoder struct {
 	// a test drives the "the sample could not be read" path. Production leaves it "".
 	procRoot string
 
-	// stall replaces the stall watch's timings. Unexported test seam: every invocation is
-	// watched (docs/encode-stall.md), and production leaves the defaults.
+	// stall are the settings of the watch on every invocation (docs/encode-stall.md). Production
+	// sets MaxSize alone, on a job's own encode (runEncode); a test replaces the timings too.
 	stall procwatch.Options
 
 	// newProgressPipe, when non-nil, replaces os.Pipe when opening the channel ffmpeg
@@ -524,6 +524,12 @@ func (e FFmpegEncoder) runCarrying(ctx context.Context, in, out string, job *Enc
 // report has nowhere to go would have loudnorm fail to open it, and nothing has been written.
 func (e FFmpegEncoder) runEncode(ctx context.Context, in, out string, job *EncodePlan,
 	sink ProgressSink, pre, body []string) error {
+	// An output the engine's gates will judge - its plan was handed in - is held to the size gate
+	// while it grows, and its encode ended once it is over (docs/encode-stall.md#too-large). Not where
+	// a file is there already: until ffmpeg opens it, its size is not this encode's.
+	if e.Job != nil && probe.FileSize(out) == 0 {
+		e.stall.MaxSize = largestAccepted(probe.FileSize(in), job.Profile)
+	}
 	n := len(job.AudioTracks.Normalised())
 	if n == 0 {
 		return e.runFFmpeg(ctx, in, out, sink, pre, body)
@@ -672,13 +678,13 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	stall := procwatch.Start(cmd.Process, watched)
 
 	drained := make(chan struct{})
+	last := -1.0 // the position reported last, the drain's until drained is closed
 	if pr != nil {
 		// The child now holds the only writer, so closing ours is what lets the reader
 		// below ever see EOF.
 		_ = pw.Close()
 		go func() {
 			defer close(drained)
-			last := -1.0
 			scanProgressStream(pr, func(positionSec float64) {
 				if positionSec != last {
 					last = positionSec
@@ -716,6 +722,11 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 	if pr != nil {
 		_ = pr.Close()
 	}
+	// An ffmpeg that exits 0 had finished, since any signal makes it exit 255: its output goes to
+	// the gates, the size gate among them.
+	if size := stall.Oversize(); size > 0 && err != nil {
+		return &TooLargeError{Size: size, Largest: watched.MaxSize, PositionSec: last}
+	}
 	// An aborted encode is a failed encode even where the process exited 0 after being
 	// asked to stop: what it wrote is a truncated file, and verification never sees it.
 	if abort != nil {
@@ -728,6 +739,31 @@ func (e FFmpegEncoder) runFFmpegWith(ctx context.Context, in, out string, sink P
 		return fmt.Errorf("ffmpeg encode: %w: %s", err, truncate(outb.String(), 500))
 	}
 	return nil
+}
+
+// TooLargeError is the error of an encode that was ended because its unfinished output was already
+// larger than the size gate accepts. That is proof and not a forecast: no muxer in outputContainers
+// ever makes its file shorter (TestTooLarge_NoContainerShortensItsFile). So it is that gate's
+// rejection (judge), not a failed encode: nothing tries the job again, hw_fallback included.
+type TooLargeError struct {
+	// Size is what the output had when it was looked at, and Largest the most the gate accepts.
+	Size, Largest int64
+	// PositionSec is how far into the film the encode had got, not above 0 where that is not known,
+	// and FilmSec the film's length, nil where it is not.
+	PositionSec float64
+	FilmSec     *float64
+}
+
+func (e *TooLargeError) Error() string {
+	at := ""
+	if e.PositionSec > 0 {
+		at = fmt.Sprintf(", %.1fs into the film", e.PositionSec)
+		if e.FilmSec != nil {
+			at += fmt.Sprintf(" of %.1fs", *e.FilmSec)
+		}
+	}
+	return fmt.Sprintf("stopped early%s, because the unfinished output was already over the %dB this gate accepts",
+		at, e.Largest)
 }
 
 // openProgressPipe opens the channel the encoder writes -progress reports to, or returns

@@ -186,9 +186,8 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// a source this configuration cannot beat produces the identical arithmetic every time.
 	sin := probe.FileSize(in)
 	sout := probe.FileSize(tmp)
-	limit := float64(sin) * (1 - float64(prof.MinSavingsPercent)/100.0)
-	if !(sout > 0 && float64(sout) <= limit && sout < sin) {
-		return none, GateSize, store.FailureDeterministic, fmt.Errorf("size-increase reject (in=%dB out=%dB min_savings=%d%%)", sin, sout, prof.MinSavingsPercent)
+	if sout <= 0 || sout > largestAccepted(sin, prof) {
+		return none, GateSize, store.FailureDeterministic, sizeReject(sin, sout, prof)
 	}
 
 	// 5. THE INTENDED-STREAM CHECK: the output carries exactly the streams this job meant
@@ -366,6 +365,28 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 		return e.vmafGate(ctx, tmp, in, prof, job.Picture.Deinterlace, job.Picture.Crop.Rect, job.Picture.Downscale)
 	}
 	return none, "", "", nil
+}
+
+// judge is the gates' verdict on one encode: verifyAgainst's on an output that was finished, and the
+// size gate's on one whose encode was ended because the output had already outgrown that gate.
+func (e *Engine) judge(ctx context.Context, job *EncodePlan, early *TooLargeError) (vmafProof, string, store.FailureClass, error) {
+	if early == nil {
+		return e.verifyAgainst(ctx, job)
+	}
+	return vmafProof{}, GateSize, store.FailureDeterministic,
+		fmt.Errorf("%w: %w", sizeReject(probe.FileSize(job.Source), early.Size, job.Profile), early)
+}
+
+// largestAccepted is the size of the largest output the size gate accepts for a source of sin bytes:
+// what min_savings_percent leaves of it, and always less than the source. The gate asks here and so
+// does the watch on a running encode (runEncode), so the two cannot disagree.
+func largestAccepted(sin int64, prof config.Profile) int64 {
+	return min(int64(float64(sin)*(1-float64(prof.MinSavingsPercent)/100.0)), sin-1)
+}
+
+// sizeReject is the size gate's refusal.
+func sizeReject(sin, sout int64, prof config.Profile) error {
+	return fmt.Errorf("size-increase reject (in=%dB out=%dB min_savings=%d%%)", sin, sout, prof.MinSavingsPercent)
 }
 
 // addedStreams are the streams the plan's audio adds after every carried one, each as the

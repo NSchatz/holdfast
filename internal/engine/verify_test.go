@@ -1580,8 +1580,9 @@ func TestLengthParity_PacketParityIsInclusiveAtTwoPercentPlusTwo(t *testing.T) {
 // its boundary. With min_savings_percent 0 the savings limit is the source's own size, so
 // the strict comparison is the only thing refusing an output of exactly that size: a
 // byte-identical copy of an HEVC source (right codec, same length, same streams) is
-// rejected by the size gate and by nothing before it. Kills, in verify.go verifyAgainst,
-// `sout < sin` CONDITIONALS_BOUNDARY (`<` to `<=`).
+// rejected by the size gate and by nothing before it. Once the source is one byte longer, the
+// same copy is accepted. Kills, in verify.go, `sin-1` in largestAccepted and
+// `sout > largestAccepted` CONDITIONALS_BOUNDARY (`>` to `>=`).
 func TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
@@ -1608,5 +1609,13 @@ func TestVerify_AnOutputTheSizeOfItsSourceIsRejectedAtZeroSavings(t *testing.T) 
 	}
 	if gate != GateSize || class != store.FailureDeterministic || !strings.Contains(err.Error(), "size-increase reject") {
 		t.Errorf("gate=%q class=%q err=%v, want the size gate's deterministic rejection", gate, class, err)
+	}
+
+	if err := os.WriteFile(src, append(body, 0), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, gate, _, err := eng.verifyOutput(context.Background(), src, tmp, top, "hevc",
+		planFor(t, eng, src, top), deinterlace.Filter{}, downscale.Scale{}); err != nil {
+		t.Errorf("an output one byte smaller than its source: gate=%q err=%v, want it accepted", gate, err)
 	}
 }

@@ -2,7 +2,8 @@
 
 An ffmpeg that has stopped doing anything is ended and its job fails, which gives the worker back. An
 encode is never ended for how long it takes: there is no total limit. Some cases still hold a worker;
-they are listed under [What is not ended](#what-is-not-ended).
+they are listed under [What is not ended](#what-is-not-ended). An encode whose output is
+[already too large](#too-large) is ended too.
 
 ## The known cause
 
@@ -85,3 +86,17 @@ hardware encode is retried in software, as any failed one is.
 The watch never cancels the job's own context, so stopping the daemon is still an interruption and
 not a failure. A worker node watches its own encodes in the same way and reports `encode_failed`
 to the server; its own log carries the reason.
+
+<a id="too-large"></a>
+
+## An output that is already too large
+
+The same look ends an encode whose unfinished output is over the size the size gate accepts for this
+source (`min_savings_percent`), so that the rest of the film is not encoded for nothing. That is not a
+forecast: none of the containers holdfast writes ever makes its file shorter, so the finished output
+would be over too.
+
+It is the size gate's refusal and is recorded as one: gate `size`, final at once, no software retry
+under `hw_fallback: software`. The reason adds that the encode was `stopped early`, and how far into the
+film. An output that is finished is judged by the gate, as every output is. An encode on a worker node
+is not ended for its size.

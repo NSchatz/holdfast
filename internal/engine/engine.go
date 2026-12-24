@@ -2683,6 +2683,12 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			err = e.encodeAt(ctx, worker, key, fi, f, work, props, job)
 		}
 	}
+	// An encode ended because its output was already too large is no failed encode: the size gate's
+	// verdict on it is known, and the job leaves by the gates' own branch below.
+	var early *TooLargeError
+	if ctx.Err() == nil && errors.As(err, &early) {
+		early.FilmSec, err = sourceDuration(props), nil
+	}
 	if err != nil {
 		if ctx.Err() != nil { // interrupted: discard temp, DON'T finish - leave active for RecoverStale
 			_ = os.Remove(tmp)
@@ -2745,7 +2751,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	}
 
 	e.advance(ctx, f, key, store.Verifying)
-	proof, gate, class, reason := e.verifyAgainst(ctx, job)
+	proof, gate, class, reason := e.judge(ctx, job, early)
 	leaveGateFlight()
 	// Record whatever VMAF measured, on the reject path too: the numbers that rejected an
 	// encode are exactly the ones an operator wants to see.

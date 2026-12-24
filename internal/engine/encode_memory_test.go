@@ -49,6 +49,8 @@ type s0157Script struct {
 	// EncodeFirst runs the real ffmpeg on the argv to completion before anything else, so the
 	// working file is a complete, valid encode.
 	EncodeFirst bool `json:"encode_first"`
+	// PadTo then makes that file, an MP4, exactly this many bytes long.
+	PadTo int64 `json:"pad_to"`
 	// Grow is how many bytes of resident memory to map and touch.
 	Grow int64 `json:"grow"`
 	// Hold is how long to hold that memory; "" holds until the process is ended.
@@ -108,6 +110,12 @@ func s0157Helper(scriptPath string) int {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			_, _ = os.Stderr.Write(out)
 			return 1
+		}
+	}
+	if s.PadTo > 0 {
+		if err := padMP4(args[len(args)-1], s.PadTo); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 4
 		}
 	}
 	stallHelper(s, args[len(args)-1])

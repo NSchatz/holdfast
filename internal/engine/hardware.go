@@ -118,14 +118,15 @@ func mustLookup(key string) encoder.Spec {
 }
 
 // encodeFallback is the software encoder a failed encode of job is retried with, or "" where
-// none is: the encode failed (err), was not interrupted, was not aborted for memory, ran a
-// hardware encoder, and the root's hw_fallback is software.
+// none is: the encode failed (err), was not interrupted, was not aborted for memory or ended for
+// its output's size, ran a hardware encoder, and the root's hw_fallback is software.
 func (e *Engine) encodeFallback(ctx context.Context, prof config.Profile, job *EncodePlan, err error) string {
 	if err == nil || ctx.Err() != nil || prof.HWFallbackMode() != config.HWFallbackSoftware {
 		return ""
 	}
 	var mem *MemoryAbortError
-	if errors.As(err, &mem) || !job.Video.Encoder.Hardware {
+	var large *TooLargeError
+	if errors.As(err, &mem) || errors.As(err, &large) || !job.Video.Encoder.Hardware {
 		return ""
 	}
 	return encoder.SoftwareFallback(job.Video.Encoder).Key

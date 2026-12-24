@@ -37,7 +37,9 @@ servers start it ([playability](#playability)).
 
 Any gate failure discards the temp and leaves the source byte-for-byte intact.
 There is no half-written state left behind to clean up, and no moment at which the
-source is gone and the replacement is not yet in place.
+source is gone and the replacement is not yet in place. An encode whose unfinished output is
+already larger than the size gate accepts is ended there and then, as that gate's refusal
+([an output that is already too large](../encode-stall.md#too-large)).
 
 The rename is made durable rather than merely atomic. A rename is atomic for a
 concurrent reader, but POSIX does not make it persistent until the containing

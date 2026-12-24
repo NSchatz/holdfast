@@ -638,6 +638,7 @@ dry_run: false
 # --- data-safety guards (do not loosen without understanding them) ---
 # min_bitrate_kbps: 2500     # skip sources below this - re-encoding them only bloats
 # min_savings_percent: 0     # accept only if output <= input*(1-this/100); 0 = strictly smaller
+#                              (an encode is ended as soon as its output is over that)
 # duration_tolerance_sec: 1  # reject if output duration drifts more than this
 # max_failures: 3            # attempts to spend on a failure that MAY come out differently
 # skip_hardlinked: true      # skip files with >1 hard link (an active seed/dup)
