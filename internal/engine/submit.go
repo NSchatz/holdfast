@@ -294,9 +294,12 @@ func (s *Submissions) process(ctx context.Context, worker, path string) {
 	// "holdfast did not touch the file I just told it about" is precisely the outcome that
 	// otherwise looks like the endpoint silently failing.
 	if res.HeldByTerminalRow() {
+		reopens := "the row is re-opened by a configuration change it can reason about, or by the local `holdfast requeue`"
+		if res.Before == store.Failed {
+			reopens = "a failure has parked the file, and only the local `holdfast requeue` re-opens the row"
+		}
 		s.eng.Log.Info("targeted submission reached a file its recorded outcome still holds out - nothing was "+
-			"re-encoded and the row was left exactly as it was; the row is re-opened by a configuration change "+
-			"it can reason about, or by the local `holdfast requeue` (see docs/requeue.md)",
+			"re-encoded and the row was left exactly as it was; "+reopens+" (see docs/requeue.md)",
 			"file", path, "recorded", string(res.Before))
 	}
 }

@@ -119,16 +119,20 @@ func (p *Prober) Usable(ctx context.Context) bool {
 	return answered && v != ""
 }
 
-// BitrateKbps returns the source video bitrate in kbps, preferring the video
-// stream's bit_rate and falling back to the container bit_rate. It returns 0 when
+// BitrateKbps returns the source video bitrate in kbps, preferring the video stream's
+// bit_rate and falling back to the container's or the track's tag. It returns 0 when
 // neither is known - an UNKNOWN bitrate must NOT trigger the low-bitrate skip, so
 // callers only skip on a known-and-low value (br > 0 && br < min).
 func (p *Prober) BitrateKbps(ctx context.Context, f string) int {
-	br := firstLine(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=bit_rate", "-of", "default=nw=1:nk=1", "--", f)
-	// resolveBitrate applies the container fallback + kbps conversion, shared with the
-	// VideoProps snapshot (TRANSCODE-PERF) so the two can never disagree.
-	return p.resolveBitrate(ctx, f, br)
+	out, err := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=bit_rate:"+bitrateTagEntries, "-of", "default=nw=1", "--", f).Output()
+	if err != nil {
+		out = nil
+	}
+	// resolveBitrate applies the fallback + kbps conversion, shared with the VideoProps
+	// snapshot (TRANSCODE-PERF) so the two can never disagree.
+	br, _ := p.resolveBitrate(ctx, f, parseFields(string(out)))
+	return br
 }
 
 // DurationSec returns the container duration (falling back to the video stream's)

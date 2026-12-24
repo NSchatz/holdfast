@@ -3476,10 +3476,14 @@ func (e *Engine) guardSource(ctx context.Context, f string, root config.Root, pr
 	}
 
 	if br := props.BitrateKbps(); br > 0 && br < prof.MinBitrateKbps {
+		said := []any{"kbps", br, "min", prof.MinBitrateKbps, "library_root", root.Clean}
+		if tag := props.BitrateTag(); tag != "" {
+			said = append(said, "kbps_from", "the video track's "+tag+" tag")
+		}
 		return props, sourceVerdict{guard: SkipLowBitrate, codec: codec,
 			inputs:  []string{InputMinBitrateKbps},
 			log:     "skip (low bitrate)",
-			logArgs: []any{"kbps", br, "min", prof.MinBitrateKbps, "library_root", root.Clean}}
+			logArgs: said}
 	}
 
 	// THE FINAL-SWAP GUARD, and it stands here because it is a refusal about the
@@ -4020,12 +4024,12 @@ func withSourceDimensions(o *store.Outcome, props *probe.VideoProps) *store.Outc
 // machine, and this says the same thing to whoever is reading the row.
 //
 // It states the SCOPE of the finality as well as the fact, because the finality is
-// relative to a configuration and not absolute - the same file under a different
-// min_savings_percent, a different encoder or a different VMAF floor is a different
-// question, and an operator who reads "final" as "this file is hopeless" has been
-// misled by a row that meant "final while nothing changes".
+// relative to a configuration and not absolute: under a different min_savings_percent,
+// encoder or VMAF floor the same file may pass, and "final" must not read as "this file is
+// hopeless". It also names the one thing that offers the file again. A changed configuration
+// does not: what holds a parked row is its attempt count, which only a requeue resets.
 const finalVerdictPrefix = "FINAL under this configuration (parked now, not retried; " +
-	"a configuration change or a requeue is what revisits it): "
+	"only `holdfast requeue` offers it again): "
 
 // failureReason composes what a failed row records. A transient failure records the
 // error text alone, exactly as every failure always has. A deterministic one records

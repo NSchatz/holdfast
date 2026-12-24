@@ -95,7 +95,7 @@ build can record is here, and a token with no row fails the documentation check.
 |---|---|
 | `already-at-target-codec` | the source is already in the codec this configuration targets |
 | `better-codec-family` | the source is already in a codec family ranked above the one this configuration targets (H.264 < HEVC < AV1): an H.264 target leaves HEVC and AV1 sources alone, an HEVC target leaves AV1 sources alone. A codec holdfast does not write has no rank and is never skipped by this guard |
-| `low-bitrate` | the source is below `min_bitrate_kbps`: there is nothing worth reclaiming |
+| `low-bitrate` | the source's video is below `min_bitrate_kbps`: there is nothing worth reclaiming. A Matroska track states no rate, so there the smaller of the whole file's rate and the track's `BPS` tag is read, and the log line says so where it was the tag |
 | `hardlinked` | the source has more than one link and `skip_hardlinked` is on - replacing it by rename would break the link and reclaim nothing |
 | `symlinked-source` | the source is a symbolic link; the swap would replace the LINK and orphan its target |
 | `interlaced` | the source is interlaced and no `deinterlace` is configured for its root (see the README's interlacing posture) |

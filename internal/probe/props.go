@@ -38,8 +38,9 @@ type VideoProps struct {
 	ctx context.Context // stored so the lazy probes run under the caller's cancellation
 	f   string
 
-	fields  map[string]string // scalar stream entries, verbatim ffprobe values (eager)
-	bitrate int               // resolved kbps (stream, else format fallback); 0 = unknown
+	fields     map[string]string // scalar stream entries, verbatim ffprobe values (eager)
+	bitrate    int               // resolved kbps (see resolveBitrate); 0 = unknown
+	bitrateTag string            // the statistics tag it was read from, "" where it was none
 
 	brOnce   sync.Once
 	sideOnce sync.Once
@@ -99,7 +100,13 @@ const scalarStreamEntries = "codec_name,bit_rate,field_order,codec_tag_string,pi
 // `format=format_name` rides along for the same reason: it names the demuxer, which is how a
 // line on this process's stderr is attributed to the container rather than to a decoder (see
 // ContainerDamage). No stream section prints that key, so it overwrites nothing.
-const snapshotEntries = "stream=" + scalarStreamEntries + ":format=duration,format_name"
+//
+// The bitrate tags ride along too, and their values are text out of the file: see parseFields.
+const snapshotEntries = "stream=" + scalarStreamEntries + ":" + bitrateTagEntries + ":format=duration,format_name"
+
+// bitrateTagEntries asks for the statistics tags mkvmerge writes a track's own average rate
+// in, in bits per second: BPS, and the same name with the language it gives its tags.
+const bitrateTagEntries = "stream_tags=BPS,BPS-eng"
 
 // VideoProps takes one snapshot of f's source properties. The constructor runs a
 // single ffprobe (all scalar stream fields at once); the side-data probes and the
@@ -133,24 +140,39 @@ func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 // answer about the file, and reporting it would call a file damaged on the strength of a
 // probe nobody let finish.
 func (p *Prober) scalarFields(ctx context.Context, f string) (map[string]string, *diagnostics) {
-	m := map[string]string{}
 	diag := &diagnostics{}
 	cmd := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", snapshotEntries, "-of", "default=nw=1", "--", f)
 	cmd.Stderr = diag
 	out, err := cmd.Output()
 	if err != nil {
-		return m, &diagnostics{}
+		return map[string]string{}, &diagnostics{}
 	}
 	diag.flush()
-	for _, line := range strings.Split(string(out), "\n") {
+	return parseFields(string(out)), diag
+}
+
+// parseFields reads the `key=value` lines of one ffprobe answer. ffprobe prints a tag's value
+// as it is, newlines included, so a tag can hold a line that looks like a field of the stream,
+// and the guards decide on those. After the first tag, therefore, only the container's own
+// fields are read: ffprobe prints them last, so they replace whatever a tag said.
+func parseFields(out string) map[string]string {
+	m := map[string]string{}
+	tagged := false
+	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
-		m[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		switch k = strings.TrimSpace(k); {
+		case strings.HasPrefix(k, "TAG:"):
+			tagged = true
+		case tagged && k != "duration" && k != "format_name":
+			continue
+		}
+		m[k] = strings.TrimSpace(v)
 	}
-	return m, diag
+	return m
 }
 
 // ContainerDamage returns what the source's DEMUXER reported at error level while the
@@ -270,14 +292,21 @@ func (vp *VideoProps) Codec() string { return vp.fields["codec_name"] }
 
 // BitrateKbps returns the resolved source bitrate in kbps (0 = unknown), identical to
 // Prober.BitrateKbps: the video stream's bit_rate (already in the eager scalar probe),
-// falling back to the container's. The fallback probe fires lazily and at most once,
-// and only when the stream carries no usable bit_rate - so a file that skipped before
-// this guard never triggered it.
+// falling back to the container's or the track's tag. The fallback probe fires lazily and at
+// most once, and only when the stream carries no usable bit_rate - so a file that skipped
+// before this guard never triggered it.
 func (vp *VideoProps) BitrateKbps() int {
 	vp.brOnce.Do(func() {
-		vp.bitrate = vp.p.resolveBitrate(vp.ctx, vp.f, vp.fields["bit_rate"])
+		vp.bitrate, vp.bitrateTag = vp.p.resolveBitrate(vp.ctx, vp.f, vp.fields)
 	})
 	return vp.bitrate
+}
+
+// BitrateTag names the statistics tag BitrateKbps was read from, and is "" where the number is
+// the stream's own or the container's.
+func (vp *VideoProps) BitrateTag() string {
+	vp.BitrateKbps()
+	return vp.bitrateTag
 }
 
 // DurationSec returns the CONTAINER duration in seconds from the eager snapshot probe,
@@ -467,15 +496,30 @@ func normFieldOrder(v string) string {
 // container's format bit_rate when the stream carries none - an UNKNOWN bitrate stays
 // 0 (never coerced), so a caller only skips on a known-and-low value. Shared by
 // Prober.BitrateKbps and VideoProps so the fallback logic cannot drift.
-func (p *Prober) resolveBitrate(ctx context.Context, f, streamBR string) int {
-	br := streamBR
-	if !intRe.MatchString(br) {
-		br = firstLine(ctx, p.FFprobe, "-v", "error",
-			"-show_entries", "format=bit_rate", "-of", "default=nw=1:nk=1", "--", f)
+//
+// No Matroska track states a rate, and the container's counts every sound track with the
+// video, so there the track's statistics tag is read as well, and named where it is the
+// SMALLER of the two. A tag is text that can outlive the video it was written for: one that is
+// too high changes nothing, and one that is too low can only leave a file alone.
+func (p *Prober) resolveBitrate(ctx context.Context, f string, fields map[string]string) (br int, tag string) {
+	if own := fields["bit_rate"]; intRe.MatchString(own) {
+		return kbpsOf(own), ""
 	}
-	if intRe.MatchString(br) {
-		n, _ := strconv.Atoi(br)
-		return n / 1000
+	br = kbpsOf(firstLine(ctx, p.FFprobe, "-v", "error",
+		"-show_entries", "format=bit_rate", "-of", "default=nw=1:nk=1", "--", f))
+	for _, name := range []string{"BPS", "BPS-eng"} {
+		if n := kbpsOf(fields["TAG:"+name]); n > 0 && n < br {
+			br, tag = n, name
+		}
 	}
-	return 0
+	return br, tag
+}
+
+// kbpsOf reads a whole number of bits per second as kbps, and anything else as 0, unknown.
+func kbpsOf(bps string) int {
+	if !intRe.MatchString(bps) {
+		return 0
+	}
+	n, _ := strconv.Atoi(bps)
+	return n / 1000
 }

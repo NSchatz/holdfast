@@ -642,6 +642,12 @@ dry_run: false
 # max_failures: 3            # attempts to spend on a failure that MAY come out differently
 # skip_hardlinked: true      # skip files with >1 hard link (an active seed/dup)
 #
+# min_bitrate_kbps is compared with the VIDEO's rate. Matroska states none for a track, so
+# there it is the whole file's rate, sound included, or the rate mkvmerge wrote on the video
+# track (its BPS tag) where that is the smaller of the two. A tag that is wrong and too low
+# leaves the film alone: the log line names the tag, and
+# `mkvpropedit --add-track-statistics-tags <file>` writes a true one.
+#
 # max_failures BOUNDS THE RETRIES THAT ARE WORTH SOMETHING, and only those. It governs a
 # failure a later attempt could answer differently - a full disk, an OOM-killed encoder, a
 # store error - and such a file is retried up to this many times before it is parked.
@@ -654,9 +660,10 @@ dry_run: false
 # feature-length source at preset slow) to reach the identical rejection. The row says so:
 # its reason names the gate that rejected the file AND states that the verdict is final.
 #
-# Final means final UNDER THIS CONFIGURATION, never "this file is hopeless". Change what
-# the verdict depends on - min_savings_percent, the encoder, crf/preset, a VMAF floor - and
-# it is a different question, to be asked again.
+# Final means final UNDER THIS CONFIGURATION, never "this file is hopeless": with another
+# min_savings_percent, encoder, crf, preset or VMAF floor it may well pass. But no change to
+# this file offers it again. Only `holdfast requeue` does, with --failed for every parked
+# file or with the path of one (docs/requeue.md).
 
 # --- Playability gate (on for every encode) ---
 # The output decoded the way a player or a media server starts it, not only linearly from

@@ -149,6 +149,7 @@ type planGroup struct {
 	Eligible       figure          `json:"eligible"`
 	SkippedByGuard []bucket        `json:"skipped_by_guard"`
 	Skipped        int64           `json:"skipped_total"`
+	Parked         figure          `json:"parked_after_failure"`
 	Unaccounted    planUnaccounted `json:"unaccounted"`
 	Projection     planProjection  `json:"projection"`
 
@@ -224,7 +225,10 @@ func newPlanGroup(digest string) *planGroup {
 		Covered: figure{Set: "every file a scan under this profile would enumerate, whatever the " +
 			"guards then concluded about it"},
 		Eligible: figure{Set: "the files a run under this profile would transcode: every covered " +
-			"file that passed every skip guard"},
+			"file that passed every skip guard and is not parked after a failure"},
+		Parked: figure{Set: "the covered files parked after a failure. A run does nothing with them, so " +
+			"they are not eligible and nothing is projected from them; `holdfast requeue --failed` offers " +
+			"them again"},
 		guards: map[string]int64{},
 		Unaccounted: planUnaccounted{Note: "covered files this plan could not read or probe. They are " +
 			"in NO figure above: a file whose size or codec could not be established is one this " +
@@ -244,6 +248,8 @@ func (g *planGroup) add(f engine.PlanFile) {
 	case f.Guard != "":
 		g.Skipped++
 		g.guards[f.Guard]++
+	case f.Parked:
+		g.Parked.add(f.Bytes)
 	default:
 		g.Eligible.Files++
 		g.Eligible.Bytes += f.Bytes
@@ -429,6 +435,11 @@ func (g *planGroup) writeReport(w io.Writer, heading string) {
 	for _, b := range g.SkippedByGuard {
 		fmt.Fprintf(w, "    %-26s %6d file(s)\n", b.Key, b.Count)
 	}
+	fmt.Fprintf(w, "  parked after a failure: %d file(s), %d byte(s)", g.Parked.Files, g.Parked.Bytes)
+	if g.Parked.Files > 0 {
+		fmt.Fprint(w, "; `holdfast requeue --failed` offers them again")
+	}
+	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  unaccounted for: %d file(s)\n", g.Unaccounted.Files)
 	fmt.Fprintf(w, "            %s\n", wrapAt(g.Unaccounted.Note, 88, "            "))
 	for _, u := range g.Unaccounted.Reasons {

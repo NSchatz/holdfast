@@ -29,7 +29,8 @@ import (
 
 // LedgerReader is the whole of what a read-only pass asks the ledger, and every one of them
 // is a read: the two record-based hold-backs the enumeration applies, the live retentions that
-// say which of a file's extra hard links this tool holds itself, and the ones that name a path.
+// say which of a file's extra hard links this tool holds itself, the ones that name a path, and
+// the row a run would claim a file by.
 //
 // It is an interface rather than store.Store because a pass whose contract is "the state
 // directory is byte-for-byte what it was" must be able to hold a handle that CANNOT write
@@ -40,6 +41,7 @@ type LedgerReader interface {
 	ExcludedReplacementPaths(ctx context.Context) ([]string, error)
 	ListRetained(ctx context.Context) ([]store.Retained, error)
 	LiveRetentionsAt(ctx context.Context, path string) ([]store.Retained, error)
+	Get(ctx context.Context, path, fingerprint string) (status store.Status, failCount int, exists bool, err error)
 }
 
 // PlanFile is one covered file and the verdict the guard chain reached on it.
@@ -63,6 +65,9 @@ type PlanFile struct {
 	// Guard is the token that stopped the file, empty when every guard passed and a run
 	// would transcode it.
 	Guard string
+	// Parked marks a file parked after a failure: a run is refused the claim, so the pass does
+	// not probe the file either.
+	Parked bool
 	// Unreadable marks the one verdict that is not a skip: the probe reported no video
 	// stream, so this file is one the plan could not account for rather than one a guard
 	// decided (AC-13's rule at the file level).
@@ -71,9 +76,9 @@ type PlanFile struct {
 	Detail string
 }
 
-// Eligible reports whether a run would transcode this file: every guard passed and the
-// probe answered.
-func (f PlanFile) Eligible() bool { return f.Guard == "" && !f.Unreadable }
+// Eligible reports whether a run would transcode this file: it is not parked, every guard
+// passed and the probe answered.
+func (f PlanFile) Eligible() bool { return f.Guard == "" && !f.Unreadable && !f.Parked }
 
 // PlanDeclined is one enumerated path the pipeline refuses OUTRIGHT (Declined): a run
 // claims, probes and records nothing about it, so it is in no figure of the plan either.
@@ -290,6 +295,20 @@ func (e *Engine) planFile(ctx context.Context, f string, ledger LedgerReader,
 		if links := probe.NLink(f); links > 1 &&
 			links > 1+heldLinksIn(ctx, f, probe.Fingerprint(f), ledger, e.Log) {
 			pf.Guard = SkipHardlinked
+			return pf
+		}
+	}
+
+	// Where ProcessFile takes its claim, which a row parked after a failure refuses until a
+	// requeue, whatever the configuration now says.
+	if ledger != nil {
+		st, fails, _, err := ledger.Get(ctx, f, probe.Fingerprint(f))
+		if err != nil {
+			pf.Unreadable, pf.Detail = true, errText(err)
+			return pf
+		}
+		if st == store.Failed && fails >= e.Cfg.MaxFailures {
+			pf.Parked = true
 			return pf
 		}
 	}

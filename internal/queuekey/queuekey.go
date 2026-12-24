@@ -25,8 +25,9 @@ import (
 // Source is what the engine's probe established about one candidate. Every field must be
 // established and positive, or the key cannot be read (see Estimate).
 type Source struct {
-	// VideoKbps is the source's video bitrate in kbit/s: the video stream's bit_rate, else
-	// the container's, as the engine's probe resolves it (probe.VideoProps.BitrateKbps).
+	// VideoKbps is the source's video bitrate in kbit/s: the video stream's bit_rate, else the
+	// smaller of the container's and the track's statistics tag, as the engine's probe
+	// resolves it (probe.VideoProps.BitrateKbps).
 	VideoKbps int
 	// Width and Height are the coded picture dimensions in pixels.
 	Width, Height int

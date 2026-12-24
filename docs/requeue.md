@@ -191,7 +191,9 @@ A row parked at `max_failures` is the exception, because what holds it is its **
 count** and not a verdict: re-opening one resets that count, whether `--failed` or the
 file's own path named it. So a parked file you requeue by name really does come back, and
 whatever failed that encode will be attempted again - which is the one case where
-re-opening does lead to an encode.
+re-opening does lead to an encode. Until then a run does nothing with it, so `holdfast plan`
+counts parked files on a line of their own, outside the eligible ones and the estimated
+reclaim.
 
 It **refuses**, non-zero and having changed nothing, when:
 

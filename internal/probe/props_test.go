@@ -60,6 +60,7 @@ type cannedStream struct {
 	codecName      string
 	streamBitRate  string // stream-level bit_rate ("" = absent → format fallback)
 	formatBitRate  string // container bit_rate (the fallback)
+	bps, bpsEng    string // the BPS and BPS-eng stream tags ("" = the track has none)
 	fieldOrder     string
 	codecTag       string
 	pixFmt         string
@@ -162,6 +163,22 @@ var scenarios = map[string]cannedStream{
 	"nobr.mkv": {
 		codecName: "h264", streamBitRate: "", formatBitRate: "6000000", fieldOrder: "progressive",
 		codecTag: "avc1", pixFmt: "yuv420p",
+		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
+		formatDuration: "42.000000",
+	},
+	// What mkvmerge writes: no stream rate, and the track's own in its statistics tags.
+	"tagged.mkv": {
+		codecName: "h264", formatBitRate: "4616104", bps: "1043000", bpsEng: "1043000",
+		fieldOrder: "progressive", codecTag: "[0][0][0][0]", pixFmt: "yuv420p",
+		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
+		formatDuration: "42.000000",
+	},
+	// A tag's text is the file's own and ffprobe prints it as it is, so one with newlines in
+	// it prints lines that look like the stream's fields and the container's.
+	"tagtext.mkv": {
+		codecName: "h264", formatBitRate: "4616104",
+		bps:        "1043000\ncodec_name=hevc\nfield_order=progressive\npix_fmt=yuv420p\nbit_rate=9\nduration=1",
+		fieldOrder: "tt", codecTag: "[0][0][0][0]", pixFmt: "yuv422p10le",
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "42.000000",
 	},
@@ -284,6 +301,12 @@ func fakeFFprobeMain() {
 			for _, f := range strings.Split(fields, ",") {
 				v := ""
 				switch name {
+				case "stream_tags":
+					// A tag the track does not carry prints no line at all.
+					if v = map[string]string{"BPS": s.bps, "BPS-eng": s.bpsEng}[f]; v == "" {
+						continue
+					}
+					f = "TAG:" + f
 				case "stream":
 					v = val(f)
 				case "format":
@@ -404,6 +427,67 @@ func TestVideoProps_BitrateContainerFallback(t *testing.T) {
 	vp := p.VideoProps(context.Background(), "/lib/nobr.mkv")
 	if got := vp.BitrateKbps(); got != 6000 {
 		t.Fatalf("BitrateKbps()=%d, want 6000 (6000000 container bit_rate / 1000)", got)
+	}
+}
+
+// TestVideoProps_BitrateIsTheTracksOwnWhereItsTagSaysSo: a Matroska track states no rate, and
+// the container's counts every sound track with it.
+func TestVideoProps_BitrateIsTheTracksOwnWhereItsTagSaysSo(t *testing.T) {
+	t.Setenv(fakeFFprobeEnv, "1")
+	vp := fakeProber().VideoProps(context.Background(), "/lib/tagged.mkv")
+	if tag := vp.BitrateTag(); tag != "BPS" {
+		t.Errorf("BitrateTag() = %q, want BPS", tag)
+	}
+	if got := vp.BitrateKbps(); got != 1043 {
+		t.Errorf("BitrateKbps() = %d, want 1043 (its tag, not the container's 4616)", got)
+	}
+}
+
+// TestResolveBitrate_ReadsTheSmallerOfTheContainerAndTheTag: the tag is text that can outlive
+// the video it was written for, so it only ever lowers a rate the container states, and it is
+// named only where it did.
+func TestResolveBitrate_ReadsTheSmallerOfTheContainerAndTheTag(t *testing.T) {
+	t.Setenv(fakeFFprobeEnv, "1")
+	const at6000, unstated = "/lib/nobr.mkv", "/lib/nodur.ts" // the container's own rate
+	for _, tc := range []struct {
+		name, file, own, bps, eng string
+		want                      int
+		tag                       string
+	}{
+		{name: "no tag", file: at6000, want: 6000},
+		{name: "a smaller tag", file: at6000, bps: "1043999", want: 1043, tag: "BPS"},
+		{name: "the tag with a language alone", file: at6000, eng: "1043000", want: 1043, tag: "BPS-eng"},
+		{name: "both, alike", file: at6000, bps: "1043000", eng: "1043000", want: 1043, tag: "BPS"},
+		{name: "both, the second smaller", file: at6000, bps: "2000000", eng: "1043000", want: 1043, tag: "BPS-eng"},
+		{name: "a tag that is too high", file: at6000, bps: "9000000", want: 6000},
+		{name: "a tag that says the same", file: at6000, bps: "6000000", want: 6000},
+		{name: "a tag that is no number", file: at6000, bps: "about 1000000", want: 6000},
+		{name: "a tag below one kbps", file: at6000, bps: "999", want: 6000},
+		{name: "a stream with its own rate", file: at6000, own: "8000000", bps: "1043000", want: 8000},
+		{name: "a container that states none", file: unstated, bps: "1043000", want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, tag := fakeProber().resolveBitrate(context.Background(), tc.file,
+				map[string]string{"bit_rate": tc.own, "TAG:BPS": tc.bps, "TAG:BPS-eng": tc.eng})
+			if got != tc.want || tag != tc.tag {
+				t.Errorf("resolveBitrate = %d kbps from tag %q, want %d from %q", got, tag, tc.want, tc.tag)
+			}
+		})
+	}
+}
+
+// TestVideoProps_ATagCannotStateTheStreamsFields: the guards decide on these fields, so the
+// text of a tag must never be read as one of them.
+func TestVideoProps_ATagCannotStateTheStreamsFields(t *testing.T) {
+	t.Setenv(fakeFFprobeEnv, "1")
+	vp := fakeProber().VideoProps(context.Background(), "/lib/tagtext.mkv")
+	sec, known := vp.DurationSec()
+	if vp.Codec() != "h264" || vp.FieldOrder() != "tt" || vp.PixFmt() != "yuv422p10le" || sec != 42 || !known {
+		t.Errorf("codec %q, field order %q, pixel format %q, duration %v: a tag's text replaced the probe's own answer",
+			vp.Codec(), vp.FieldOrder(), vp.PixFmt(), sec)
+	}
+	if got := vp.BitrateKbps(); got != 1043 {
+		t.Errorf("BitrateKbps() = %d, want 1043", got)
 	}
 }
 

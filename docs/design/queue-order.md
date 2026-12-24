@@ -105,7 +105,7 @@ how many keys it read and how many it could not, never a figure.
 ### The inputs
 
 Read once per candidate per pass - except for one the scan has [already decided](#decided-files) -
-from the snapshot probe every job already takes (`probe.VideoProps`): the source's video bitrate (the stream's, else the container's), its coded
+from the snapshot probe every job already takes (`probe.VideoProps`): the source's video bitrate (the stream's, else the smaller of the container's and the track's `BPS` tag), its coded
 width and height, and its container duration. Any of them missing, zero or not finite - or the probe
 finding no video stream, failing, or the file having vanished - is an unreadable key.
 

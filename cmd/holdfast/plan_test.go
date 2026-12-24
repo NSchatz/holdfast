@@ -266,6 +266,75 @@ func TestPlan_ReportsEligibleSkippedAndBytes(t *testing.T) {
 	}
 }
 
+// seedFailure records one failed attempt on path under its real fingerprint, the key a run
+// claims by. A deterministic failure parks the file at once; a transient one is an attempt.
+func seedFailure(t *testing.T, state, path string, class store.FailureClass) {
+	t.Helper()
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(state, "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	ctx, key := context.Background(), probe.Fingerprint(path)
+	if ok, err := st.Claim(ctx, path, key, "w0", 3, store.DecisionInputs{}); err != nil || !ok {
+		t.Fatalf("seed claim %s: ok=%v err=%v", path, ok, err)
+	}
+	if err := st.Finish(ctx, path, key, store.Failed,
+		&store.Outcome{Reason: "the size gate refused it", FailureClass: class}, 3); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPlan_AFileParkedAfterAFailureIsNotWork: a run does nothing with a parked file, so the
+// plan counts it apart and projects no saving from it. The daemon's own pass over the same
+// ledger says which file that is.
+func TestPlan_AFileParkedAfterAFailureIsNotWork(t *testing.T) {
+	cfgPath, lib, state := planLibrary(t, "")
+	digest := rootDigests(t, cfgPath)[0]
+	seedCompletedEncodes(t, state, digest, [2]int64{1000, 250})
+	parked, tried := filepath.Join(lib, "movie.mkv"), filepath.Join(lib, "show", "ep1.mkv")
+	seedFailure(t, state, parked, store.FailureDeterministic)
+	seedFailure(t, state, tried, store.FailureTransient)
+
+	p := planJSON(t, cfgPath)
+	for _, g := range []*planGroup{p.Total, p.Profiles[0]} {
+		if g.Covered.Files != 3 || g.Skipped != 1 || g.Unaccounted.Files != 0 {
+			t.Errorf("covered %d, skipped %d, unaccounted %d; want 3, 1 and 0",
+				g.Covered.Files, g.Skipped, g.Unaccounted.Files)
+		}
+		if g.Eligible.Files != 1 || g.Eligible.Bytes != sizeOf(t, tried) {
+			t.Errorf("eligible = %d file(s), %d byte(s); want the one a run takes, %d bytes",
+				g.Eligible.Files, g.Eligible.Bytes, sizeOf(t, tried))
+		}
+		if g.Parked.Files != 1 || g.Parked.Bytes != sizeOf(t, parked) {
+			t.Errorf("parked = %d file(s), %d byte(s); want 1 and %d", g.Parked.Files, g.Parked.Bytes, sizeOf(t, parked))
+		}
+		if !g.Projection.Made || g.Projection.Reclaim.Bytes != sizeOf(t, tried)*3/4 {
+			t.Errorf("projection = %+v, want three quarters of that one file", g.Projection)
+		}
+	}
+	if got := p.Roots[0].Eligible.Files; got != 1 {
+		t.Errorf("the root has %d eligible file(s), want 1", got)
+	}
+
+	if p.Probes != 2 {
+		t.Errorf("the pass took %d probe(s), want 2: a run does not open a parked file", p.Probes)
+	}
+	want := fmt.Sprintf("parked after a failure: 1 file(s), %d byte(s); `holdfast requeue --failed` offers them again", sizeOf(t, parked))
+	if got := planReport(t, cfgPath); !strings.Contains(got, want) {
+		t.Errorf("the report never says %q:\n%s", want, got)
+	}
+
+	ran := daemonPassPaths(t, cfgPath)
+	if ran[parked] != string(store.Failed) || ran[tried] != string(store.WouldTranscode) {
+		t.Errorf("a run left the parked file %q and the other %q; want it to take the other alone",
+			ran[parked], ran[tried])
+	}
+}
+
 // TestPlan_WritesNoJobRows is AC-2, and it is the criterion that keeps this command a read:
 // after it has run - in both output forms, over a library with a real ledger beside it - no
 // job has been claimed, the ledger holds exactly the rows it held before, and every byte
