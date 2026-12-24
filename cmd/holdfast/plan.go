@@ -101,11 +101,6 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
-	if rest := fs.Args(); len(rest) > 0 {
-		fmt.Fprintf(stderr, "holdfast: plan takes no positional arguments (got %q)\n\n", rest[0])
-		fs.Usage()
-		return 2
-	}
 	// An interrupted plan is a plan that was not made: the signal cancels every probe in
 	// flight, and there is nothing written to undo.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

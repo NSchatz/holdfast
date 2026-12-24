@@ -118,9 +118,15 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	case "validate":
 		return cmdValidate(args[1:], stdout, stderr)
 	case "version", "-v", "--version":
+		if len(args) > 1 {
+			return refuseArguments(stderr, "version", args[1:], "It has no flags")
+		}
 		fmt.Fprintln(stdout, version.String())
 		return 0
 	case "-h", "--help", "help":
+		if len(args) > 1 {
+			return refuseArguments(stderr, "help", args[1:], "`holdfast <command> -h` lists the flags of one command")
+		}
 		fmt.Fprint(stdout, usage)
 		return 0
 	default:
@@ -149,7 +155,15 @@ func loadConfigWith(fs *flag.FlagSet, args []string, stderr io.Writer,
 		}
 		return nil, 2
 	}
+	// Before the configuration is opened: a command line that is partly ignored does nothing.
+	if fs.NArg() > 0 && !takesPath[fs.Name()] {
+		return nil, refuseArguments(stderr, fs.Name(), fs.Args(), insteadOfArgument(fs, *path))
+	}
 	if *path == "" {
+		if fs.NArg() > 0 {
+			fmt.Fprintf(stderr, "holdfast: --config is required, before %q: a flag after an argument is not read\n", fs.Arg(0))
+			return nil, 2
+		}
 		fmt.Fprintln(stderr, "holdfast: --config is required")
 		return nil, 2
 	}

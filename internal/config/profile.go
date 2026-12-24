@@ -940,6 +940,9 @@ func parseRootMapping(i int, m map[string]any, file string) (rootEntry, error) {
 		if err := checkPlayabilityValue(where, key, val); err != nil {
 			return rootEntry{}, err
 		}
+		if err := checkWritten(where, key, val); err != nil {
+			return rootEntry{}, err
+		}
 		override[key] = val
 	}
 	if len(override) == 0 {

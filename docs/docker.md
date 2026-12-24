@@ -53,6 +53,12 @@ YAML file, so a baked-in default would silently override your config-as-code - a
 `server_addr` it would quietly widen a deliberate `127.0.0.1` fail-safe. The compose file sets
 container paths in the open, where you can review them.
 
+**Pass a variable that may be missing by its bare name: `- HOLDFAST_DRY_RUN`.** The line
+`- HOLDFAST_DRY_RUN=${HOLDFAST_DRY_RUN:-}` sets it empty when nothing provides one, and holdfast
+[refuses to start](profiles.md#what-refuses-to-start) on an empty variable: it used to switch
+`dry_run` off over a config file that said `true`. A list has no outer quotes in this form, because
+they would be part of the value: `- HOLDFAST_EXCLUDE_PATHS=["4K", "TV"]`.
+
 **Changing to a newer release, or back to an older one**, is in [upgrading.md](upgrading.md). Copy
 the ledger first: an older build cannot open one a newer build has started on.
 

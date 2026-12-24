@@ -63,10 +63,6 @@ func cmdAnalyze(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
-	if rest := fs.Args(); len(rest) > 0 {
-		fmt.Fprintf(stderr, "holdfast: analyze takes no positional arguments (got %q)\n", rest[0])
-		return 2
-	}
 	// An interrupted census is a census that was not taken: the signal cancels every
 	// probe and decode in flight, and nothing has been written to undo.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

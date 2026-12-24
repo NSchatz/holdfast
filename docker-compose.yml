@@ -61,7 +61,8 @@ services:
       # the variable - to "" when you have no .env - and an env var BEATS the YAML file,
       # so it would silently wipe a reference you had configured in config.yaml and leave
       # rescan/pause/resume returning 403 for no visible reason. The bare form passes the
-      # variable only when it is actually set, so config.yaml keeps working.
+      # variable only when it is actually set, so config.yaml keeps working. Use it for every
+      # HOLDFAST_ variable: holdfast refuses to start on any other one that is set and empty.
       - HOLDFAST_SERVER_AUTH_TOKEN
 
     volumes:

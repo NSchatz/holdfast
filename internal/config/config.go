@@ -3,8 +3,9 @@
 // Load is layered (TRANSCODE-2, koanf): built-in defaults ← the YAML file ← the
 // environment (HOLDFAST_*). Loading defaults as their own layer means an explicit
 // zero in the file/env OVERRIDES a default while an absent key keeps it - resolving
-// the zero-vs-absent ambiguity a plain struct-zero default has. Unknown YAML keys
-// are rejected (a typo is a loud error, never a silent default). Validate() is the
+// the zero-vs-absent ambiguity a plain struct-zero default has. A key or a variable
+// nothing reads is rejected (a typo is a loud error, never a silent default), and so is
+// a value that would be read as another one (written.go, environment.go). Validate() is the
 // fail-safe backstop: a delete-capable tool must never start pointed at "/", a
 // home directory, or a symlink that resolves to either.
 package config
@@ -12,10 +13,12 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1326,8 +1329,8 @@ var ErrNoConfig = errors.New("no config path provided")
 // Load builds the effective config from three layers, later overriding earlier:
 // built-in defaults ← the YAML file at path ← the environment (HOLDFAST_*). It
 // does NOT validate - callers run Validate() explicitly so `validate` and `run`
-// share one code path. Unknown top-level keys in the file are rejected (a typo is a
-// loud error, never a silent default). A returned Config is fully defaulted.
+// share one code path. An unknown key is rejected in the file and in the environment (a
+// typo is a loud error, never a silent default). A returned Config is fully defaulted.
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, ErrNoConfig
@@ -1342,7 +1345,7 @@ func Load(path string) (*Config, error) {
 	// 2. the YAML file - loaded into its own instance first so we can reject unknown
 	// keys before merging (koanf itself does not error on unknown keys).
 	kf := koanf.New(".")
-	if err := kf.Load(file.Provider(path), yaml.Parser()); err != nil {
+	if err := kf.Load(file.Provider(path), oneDocument{yaml.Parser()}); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 	// explicitTop is the set of top-level keys the file or the environment actually
@@ -1350,8 +1353,8 @@ func Load(path string) (*Config, error) {
 	// level or is simply the built-in default - they are the same value - and `validate`
 	// has to print which layer supplied each of a root's knobs.
 	explicitTop := make(map[string]bool, len(knownKeys))
-	for _, key := range kf.Keys() {
-		top := topLevelKey(key)
+	// The keys as WRITTEN: `quality.nvenc: 24` is one key, and nothing reads it.
+	for _, top := range slices.Sorted(maps.Keys(kf.Raw())) {
 		if top == rulesKey {
 			return nil, misplacedRulesError(path)
 		}
@@ -1366,7 +1369,8 @@ func Load(path string) (*Config, error) {
 			return nil, misplacedWatchError(top, path)
 		}
 		if !knownKeys[top] {
-			return nil, fmt.Errorf("unknown config key %q in %s (typo?)", top, path)
+			return nil, fmt.Errorf("unknown config key %q in %s (typo?): the nearest key is %s", top, path,
+				nearestName(top, slices.Collect(maps.Keys(knownKeys))))
 		}
 		explicitTop[top] = true
 	}
@@ -1386,8 +1390,18 @@ func Load(path string) (*Config, error) {
 	// WeaklyTypedInput (below) coerces them to the field types. Loaded into its own
 	// instance first, for the same reason the file is: what it CARRIED has to be
 	// readable, not merely what it left behind.
+	values, err := environmentValues(os.Environ())
+	if err != nil {
+		return nil, err
+	}
 	ke := koanf.New(".")
-	err := ke.Load(koanfenv.Provider(envPrefix, ".", envKey), nil)
+	err = ke.Load(koanfenv.ProviderWithValue(envPrefix, ".", func(name, _ string) (string, any) {
+		sets, ok := values[name]
+		if !ok {
+			return "", nil // not a configuration key: the provider leaves it out
+		}
+		return envKey(name), sets
+	}), nil)
 	if err != nil {
 		return nil, fmt.Errorf("load env overrides: %w", err)
 	}
@@ -1515,8 +1529,8 @@ func Load(path string) (*Config, error) {
 	}
 
 	// The playability keys are a boolean and a whole number, checked against the value the
-	// file or the environment CARRIED for preserve_mtime's reason. A key written with no value
-	// is the absent key, the default.
+	// file or the environment CARRIED for preserve_mtime's reason. One written with no value is
+	// refused below, with every other key.
 	for _, key := range []string{playabilityColdStartsKey, playabilitySegmentsKey} {
 		if !explicitTop[key] {
 			continue
@@ -1545,6 +1559,12 @@ func Load(path string) (*Config, error) {
 		if _, err := ceilingValue("the top level of "+path, k.Get(maxHeightKey)); err != nil {
 			return nil, err
 		}
+	}
+
+	// Every other key, against the value the file or the environment CARRIED, and ahead of
+	// resolveRoots, which decodes the knobs: past it 0.5 is 0 and a key with no value is one.
+	if err := checkWrittenKeys(explicitTop, k, kf, ke, path); err != nil {
+		return nil, err
 	}
 
 	// The per-root profiles, resolved once, here. library_roots is the one key whose
@@ -1579,51 +1599,22 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	// bitrate_kbps is a WHOLE NUMBER OF KBPS and scratch_min_free_gb a whole number
-	// of gibibytes, and the decoder below would turn `8000.5` into 8000, `"8000"`
-	// into 8000 and `true` into 1 without a word - three bitrates the operator did
-	// not write, on the knob that decides what the encoder aims at. Same discipline
-	// as the retention check above and the unknown-key rejection: loud, never a
-	// silent default. (A NEGATIVE whole number decodes faithfully and is refused by
-	// Validate, with the rest of the range checks.)
-	if err := requireWholeKbps(k.Get(bitrateKey), bitrateKey, "kbps", path); err != nil {
-		return nil, err
-	}
-	if err := requireWholeKbps(k.Get(scratchFloorKey), scratchFloorKey, "gibibytes", path); err != nil {
-		return nil, err
-	}
-	if err := requireWholeKbps(k.Get(jobMinFreeKey), jobMinFreeKey, "gibibytes", path); err != nil {
-		return nil, err
-	}
-	// x265_cpus is a whole number of CPUs for the same reason: 2.5 would decode as 2, a
-	// budget nobody wrote on the knob that sizes every encode. Its range is checked after
-	// the decode, below.
-	if err := requireWholeKbps(k.Get(x265CPUsKey), x265CPUsKey, "CPUs", path); err != nil {
-		return nil, err
-	}
-	// The retention's ceiling and floor are whole hours and whole gibibytes for the same reason.
-	if err := requireWholeKbps(k.Get(undoRetainCeilingKey), undoRetainCeilingKey, "hours", path); err != nil {
-		return nil, err
-	}
-	if err := requireWholeKbps(k.Get(undoRetainFloorKey), undoRetainFloorKey, "gibibytes", path); err != nil {
-		return nil, err
-	}
-	// Each quality.<key> is a whole number on its encoder's scale, for the same reason:
-	// the decoder would read 20.5 as 20, a quality nobody wrote.
+	// Each quality.<key> is a whole number on its encoder's scale: the decoder would read
+	// 20.5 as 20, a quality nobody wrote.
 	if err := requireWholeQuality(k.Get(qualityKey), path); err != nil {
 		return nil, err
 	}
 	for i, raw := range profileMaps(kf.Get("encode_profiles")) {
-		if v, ok := raw["bitrate_kbps"]; ok {
-			key := fmt.Sprintf("encode_profiles[%d].bitrate_kbps", i)
-			if err := requireWholeKbps(v, key, "kbps", path); err != nil {
+		where := fmt.Sprintf("encode_profiles[%d] in %s", i, path)
+		for _, key := range slices.Sorted(maps.Keys(raw)) {
+			if err := checkWritten(where, key, raw[key]); err != nil {
 				return nil, err
 			}
 		}
 		// A profile's priority is read RAW, for the same reason: the decoder would read 2.5
 		// as 2 and `true` as 1, priorities nobody wrote.
 		if v, ok := raw[priorityKey]; ok {
-			if _, err := priorityValue(fmt.Sprintf("encode_profiles[%d] in %s", i, path), v); err != nil {
+			if _, err := priorityValue(where, v); err != nil {
 				return nil, err
 			}
 		}
@@ -1803,17 +1794,6 @@ func checkProfileKeys(raw any, path string) error {
 		}
 	}
 	return nil
-}
-
-// requireWholeKbps refuses a value for a whole-number key that is not one, naming
-// the key, the unit and the offending value. It runs against the RAW layered value
-// for the reason requireWholeRows does: the decoder is WeaklyTypedInput and would
-// truncate, coerce or invent a number rather than report one.
-func requireWholeKbps(raw any, key, unit, path string) error {
-	if isWholeNumber(raw) {
-		return nil
-	}
-	return fmt.Errorf("%s must be a whole number of %s: %#v in %s is not one", key, unit, raw, path)
 }
 
 // requireWholeRows refuses a value for a row-count key that is not a whole number of

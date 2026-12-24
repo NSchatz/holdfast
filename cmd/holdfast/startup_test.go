@@ -37,6 +37,10 @@ import (
 func TestMain(m *testing.M) {
 	startupPlatform = func() startup.Platform { return startup.System(fixedType("ext4"), nil) }
 	if os.Getenv(subprocessEnv) != "" {
+		// A name of this test binary's, and holdfast refuses a HOLDFAST_ name nothing reads.
+		if err := os.Unsetenv(subprocessEnv); err != nil {
+			panic(err)
+		}
 		os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

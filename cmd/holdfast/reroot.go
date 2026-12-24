@@ -115,11 +115,6 @@ func cmdReroot(args []string, stdout, stderr io.Writer) int {
 	if cfg == nil {
 		return code
 	}
-	if rest := fs.Args(); len(rest) > 0 {
-		fmt.Fprintf(stderr, "holdfast: reroot takes no arguments (got %q)\n\n", rest)
-		fs.Usage()
-		return exitUsage
-	}
 	if *from == "" || *to == "" {
 		fmt.Fprint(stderr, "holdfast: reroot needs both --from and --to\n\n")
 		fs.Usage()

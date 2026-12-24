@@ -5,8 +5,13 @@
 #
 # Every knob below has a sensible default and may be omitted. Any value can be
 # overridden by an environment variable named HOLDFAST_<KEY> (e.g. HOLDFAST_CRF=20,
-# HOLDFAST_LOG_LEVEL=debug) - env wins over the file. An unknown key here is a hard
-# error (typo protection).
+# HOLDFAST_LOG_LEVEL=debug) - env wins over the file. A list goes in brackets there too:
+# HOLDFAST_EXCLUDE_PATHS=["4K", "TV"].
+#
+# Nothing written here is ignored in silence. holdfast refuses to start on a key or a
+# HOLDFAST_ variable it does not know, on one with no value, on a fraction where a whole
+# number belongs, on a list written as one text (4K,TV), and on a second document below a
+# `---` line. The message says what to write: docs/profiles.md#what-refuses-to-start.
 #
 # Running in a container? Three keys change: library_roots and state_dir become the
 # paths you MOUNTED, and server_addr must be 0.0.0.0 (127.0.0.1 inside a container
