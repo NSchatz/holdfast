@@ -119,6 +119,13 @@ tries again and repeats it, so stop it while you look.
 - **The default audio or subtitle track of a new encode can differ.** If a language selection
   drops the default track, another kept track takes its place, and a source with no default track
   no longer gains one: [stream selection](profiles.md#stream-selection).
+- **A path pattern with a final `/` or a leading `./` now works.** `Extras/`, `./Extras` and `Extras`
+  name one directory. The first two used to match nothing, so an `exclude_paths` entry written like
+  that starts to protect its directory, an `include_paths` entry starts to offer it, and an encode
+  profile with `match: "**/4K/"` starts to apply. An older build reads them as nothing again: write
+  them without the slash before you go back.
+- **A pattern that matches nothing in the library is named**, with a `warn` at each start and in
+  `holdfast plan`: [the list](profiles.md#unmatched-patterns).
 - **A new ledger is readable by holdfast's own account only** (mode `0600`). **Yours keeps the
   mode it has.** After a new install, or if you start again with an empty ledger, a backup or an
   `export` that runs as another account needs access of its own:
