@@ -1,6 +1,7 @@
 package procwatch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,10 +49,10 @@ func readStat(root string, pid int) (stat, bool) {
 }
 
 // readIO is the bytes a process has read and written, whatever they were read from.
-func readIO(root string, pid int) (int64, bool) {
+func readIO(root string, pid int) (int64, error) {
 	b, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "io"))
 	if err != nil {
-		return 0, false
+		return 0, err
 	}
 	var sum int64
 	found := 0
@@ -62,22 +63,26 @@ func readIO(root string, pid int) (int64, bool) {
 		}
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			return 0, false
+			return 0, err
 		}
 		sum += n
 		found++
 	}
-	return sum, found == 2
+	if found != 2 {
+		return 0, fmt.Errorf("/proc/%d/io names no rchar and wchar", pid)
+	}
+	return sum, nil
 }
 
-// read samples pid and its descendants. ok is false unless pid itself could be read whole.
-func read(root string, pid int, output string) (s sample, ok bool) {
+// read samples pid and its descendants, all but the output's size. It fails unless pid itself could
+// be read whole.
+func read(root string, pid int) (s sample, err error) {
 	self, ok := readStat(root, pid)
 	if !ok {
-		return sample{}, false
+		return sample{}, fmt.Errorf("/proc/%d/stat cannot be read", pid)
 	}
-	if s.io, ok = readIO(root, pid); !ok {
-		return sample{}, false
+	if s.io, err = readIO(root, pid); err != nil {
+		return sample{}, err
 	}
 	for _, p := range append(descendants(root, pid), self) {
 		s.cpu += p.cpu
@@ -87,12 +92,7 @@ func read(root string, pid int, output string) (s sample, ok bool) {
 			s.io += n
 		}
 	}
-	if output != "" {
-		if fi, err := os.Stat(output); err == nil {
-			s.size = fi.Size()
-		}
-	}
-	return s, true
+	return s, nil
 }
 
 // descendants is every process below pid.

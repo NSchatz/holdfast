@@ -1,7 +1,23 @@
 # What ends a stuck encode
 
-An ffmpeg that has stopped doing anything is ended and its job fails, so it cannot keep a worker
-for ever. An encode is never ended for how long it takes: there is no total limit.
+An ffmpeg that has stopped doing anything is ended and its job fails, which gives the worker back. An
+encode is never ended for how long it takes: there is no total limit. Two cases still hold a worker:
+an output on a mount that does not answer, and a process the kernel cannot kill
+([below](#what-is-not-ended)).
+
+## The known cause
+
+libx265 now and then never finishes an encode. At the very end, a frame thread can go to sleep just
+after the signal that no more frames are coming, and nothing wakes it again. Every thread is then
+asleep, a frame or so short of the end. It can happen once per encode, however long the film, and
+only with more than one frame thread. The pinned ffmpeg has it, and so do newer builds. How often
+it strikes depends on the machine: about one in 500 encodes of a 2 second clip in one setting, and
+none in several thousand in others.
+
+`x265_cpus: 3` (or `2` or `1`) avoids it: libx265 then uses one frame thread, and at most that many
+threads in all. One frame thread alone cost about 5% more time on a 4-core machine and made the file
+0.3% smaller, at the same SSIM (a synthetic 5 second 1080p clip). On a machine with many cores the
+key costs far more, because the rest of them stay idle. holdfast does not set it for you.
 
 ## When an encode is stuck
 
@@ -26,21 +42,31 @@ A healthy encode's position can stand still for a long time. Each such phase mov
 | `+faststart` rewriting the whole output | bytes read and written |
 | a large attachment or subtitle stream | the output, or bytes read and written |
 | a disk spinning up | nothing, for seconds |
-| a network mount that does not answer | nothing, until it answers |
+| the output's mount does not answer | nothing; that time is not counted |
+| the source's mount does not answer, the output is elsewhere (`scratch_dir`) | nothing, until it answers |
 | a suspended machine, a stopped or frozen process | nothing; that time is not counted |
 
-So the limit rests on the one phase in which nothing moves and the clock runs: a mount that does
-not answer. Thirty minutes is far above a server's restart and still gives the worker back the same
-hour. A mount that is away for longer fails the job as `transient`, and the file is tried again.
-There is no configuration key: a slow machine does not need a higher limit, because the limit does
-not measure speed.
+So the limit rests on the one phase in which nothing moves and the clock runs: a source on a mount
+that does not answer, with the output on another. Thirty minutes is far above a server's restart and
+still gives the worker back the same hour. A source that is away for longer fails the job as
+`transient`, and the file is tried again. There is no configuration key: a slow machine does not need
+a higher limit, because the limit does not measure speed.
 
 Time is not counted while the process is stopped (`SIGSTOP`, a debugger), and one look never counts
-for more than ten seconds, so neither a suspended machine nor a frozen container adds to it. Where
-`/proc` cannot be read nothing is ended.
+for more than ten seconds, so neither a suspended machine nor a frozen container adds to it.
 
-An ffmpeg that is stuck but keeps a CPU busy is **not** ended: from outside it is the same as a very
-slow encode, and ending a healthy one is the worse mistake.
+<a id="what-is-not-ended"></a>
+
+## What is not ended
+
+- **An encode whose output cannot be looked at.** By default the working file lies beside the source,
+  so when that mount stops answering, the size of the output is unknown and nothing is concluded from
+  it. The 30 minutes start again when the mount answers.
+- **An ffmpeg whose `/proc` entry cannot be read.** One `warn` record says that it cannot be watched.
+- **An ffmpeg that is stuck but keeps a CPU busy.** From outside it is the same as a very slow encode,
+  and ending a healthy one is the worse mistake.
+- **A process in an uninterruptible wait in the kernel**, as on a hard NFS mount. It is sent the
+  signals and holds its worker until the kernel lets go of it.
 
 ## What happens then
 
