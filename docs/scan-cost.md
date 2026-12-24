@@ -69,14 +69,14 @@ holds costs no probe; a file still to be decided pays its probe and asks the que
 time when its turn comes. See
 [docs/design/queue-order.md](design/queue-order.md#decided-files).
 
-Nothing here nests, and with one exception no per-file work grows with the size of the library or of
-the ledger. The exception is a film with the file name of paths the ledger holds a file by: each of
-those paths is looked at once for each such film. It takes a library that calls all its films alike,
-and has many of them withheld or parked, to notice. What a pass costs beyond the per-file figure is fixed: one `RecoverStale`, the undo
-window's expiry sweep, the temp sweep, and one read of the ledger for the paths it holds a file by
-(withheld, restored, parked), once per pass whatever the library holds. A file submitted outside a
-pass takes that ledger read for itself: it can be held by a name this start did not meet, and only the
-ledger has that name.
+Nothing here nests, and with one exception no per-file work grows with the size of the library
+or of the ledger. The exception is a film with the file name of paths the ledger holds a file
+by: each of those paths is looked at once for each such film. It takes a library that calls all
+its films alike, and has many of them withheld or parked, to notice. What a pass costs beyond
+the per-file figure is fixed: one `RecoverStale`, the undo window's expiry sweep, the temp
+sweep, and one read of the ledger for the paths it holds a file by (withheld, restored, parked),
+once per pass whatever the library holds. A file submitted outside a pass takes that ledger read
+for itself: it can be held by a name this start did not meet, and only the ledger has that name.
 
 The store work is SERIALIZED. The ledger is opened with a single write connection
 (`SetMaxOpenConns(1)`), deliberately, because the claim's mutual exclusion is the only
