@@ -19,10 +19,13 @@ import (
 // owner whose record is somewhere else: usually in another folder, since the default state_dir is
 // taken from the folder the command runs in. So each of them finds the ledger here first.
 
-// findLedger is the absolute path of the ledger, or an error that says where it looked. so is what
-// it means for the command that there is none.
+// ledgerPath is where cfg puts the ledger, as an absolute path.
+func ledgerPath(cfg *config.Config) string { return filepath.Join(stateDirPath(cfg), "jobs.db") }
+
+// findLedger is ledgerPath, or an error that says there is no ledger there. so is what that means
+// for the command.
 func findLedger(cfg *config.Config, so string) (string, error) {
-	path := filepath.Join(stateDirPath(cfg), "jobs.db")
+	path := ledgerPath(cfg)
 	_, err := os.Stat(path)
 	switch {
 	case err == nil:
@@ -51,7 +54,7 @@ func openLedger(cfg *config.Config, so string) (*store.SQLite, error) {
 
 // startLedger opens the ledger for `run` and `serve`, and makes one where there is none.
 func startLedger(cfg *config.Config, log *slog.Logger) (*store.SQLite, error) {
-	path := filepath.Join(stateDirPath(cfg), "jobs.db")
+	path := ledgerPath(cfg)
 	st, err := store.Open(path)
 	if err == nil {
 		if err = st.CheckWritable(context.Background()); err != nil {

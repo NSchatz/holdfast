@@ -1241,7 +1241,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if n, last := eng.LedgerFailures(); n > 0 {
 		fmt.Fprintf(stderr, "holdfast: the scan ended, but the ledger %s failed for %d file(s) and does not say what "+
 			"became of them. The last error was: %v. Each has a warning in the log, and the next run looks at it again\n",
-			surveyedLedger(cfg), n, last)
+			ledgerPath(cfg), n, last)
 		return exitError
 	}
 	log.Info("scan complete")

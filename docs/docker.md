@@ -166,8 +166,8 @@ store under `/state` is single-writer: one holdfast process serializes every acc
 that serialization does not reach across processes. A second process pointed at the same
 `state_dir` contends for a store that is neither built nor proven to be shared, so this is not a
 deployment to tune - it is one not to build. (`holdfast restore`, `resolve` and `requeue` are made
-to run beside the daemon: each writes a row or a few, and the two wait for each other.) Pointing
-two processes at the same **library** is
+to run beside the daemon: each writes one row at a time, and the two wait for each other.)
+Pointing two processes at the same **library** is
 worse still, for the reason two different transcoders must not share one: both write a temp file
 beside the source and both delete sources.
 
