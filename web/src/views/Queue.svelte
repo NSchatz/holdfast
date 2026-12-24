@@ -45,12 +45,12 @@
   />
 
   {#if queue.result?.kind === "ok"}
-    {@const q = queue.result.value}
+    {const q = $derived(queue.result.value)}
     <p data-testid="queue-total">
       {#if q.total !== null && q.total.count !== null && q.rows.length > q.total.count}
         Showing {q.rows.length} pending and active jobs. {totalBehind(q.total.count, q.total.ageSeconds)}
       {:else if q.total !== null && q.total.count !== null}
-        {@const age = ageNote(q.total.ageSeconds)}
+        {const age = $derived(ageNote(q.total.ageSeconds))}
         Showing {q.rows.length} of {q.total.count} pending and active jobs{q.total.cap === null
           ? ""
           : ` (the server sends at most ${q.total.cap})`}{age === "" ? "" : `, total ${age}`}.
