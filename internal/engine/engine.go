@@ -2524,6 +2524,23 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		dynamic = prep
 		e.logDynamic(f, prof, prep)
 	}
+	// THE CLOSED CAPTIONS inside the video, which no stream map can carry and only the encoder can
+	// write again (docs/design/encode-plan.md#closed-captions). A remux copies them with the
+	// pictures, so nothing looks for them there.
+	var captions sourceCaptions
+	if !plan.RemuxOnly() {
+		var err error
+		if captions, err = e.captionsIn(ctx, f, codec); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if storageMoved("read this file", "") {
+				return nil
+			}
+			e.Log.Warn("whether this file's video carries closed captions could not be read, so its replacement may lose "+
+				"some without a word (it is encoded all the same)", "file", f, "err", err)
+		}
+	}
 
 	// tmp is the path the SWAP will read. Without a scratch directory it is the
 	// working file itself, exactly as before. With one it becomes the copy made
@@ -2588,7 +2605,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	job, err := deriveEncodePlan(planInputs{
 		settings: ts, prof: prof, source: f, output: work, streams: plan, devices: e.Devices,
 		snapshot:        func() (*probe.VideoProps, error) { return props, nil },
-		measureLoudness: measureLoudness, crop: cropIn, cropL5: cropL5, dynamic: dynamic,
+		measureLoudness: measureLoudness, crop: cropIn, cropL5: cropL5, dynamic: dynamic, captions: captions,
 	})
 	// A crop whose bars are not black is refused BEFORE anything is encoded, and the file is
 	// encoded uncropped in this same attempt from a plan derived again with the refusal: the
@@ -2607,7 +2624,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 			job, err = deriveEncodePlan(planInputs{
 				settings: ts, prof: prof, source: f, output: work, streams: plan, devices: e.Devices,
 				snapshot:        func() (*probe.VideoProps, error) { return props, nil },
-				measureLoudness: measureLoudness, audio: &sameAudio, crop: cropIn, cropL5: cropL5, dynamic: dynamic,
+				measureLoudness: measureLoudness, audio: &sameAudio, crop: cropIn, cropL5: cropL5, dynamic: dynamic, captions: captions,
 			})
 		}
 	}
@@ -2672,7 +2689,7 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		again, derr := deriveEncodePlan(planInputs{
 			settings: ts, prof: prof, source: f, output: work, streams: plan, devices: e.Devices,
 			snapshot:        func() (*probe.VideoProps, error) { return props, nil },
-			measureLoudness: measureLoudness, audio: &sameAudio, crop: cropIn, cropL5: cropL5, dynamic: dynamic,
+			measureLoudness: measureLoudness, audio: &sameAudio, crop: cropIn, cropL5: cropL5, dynamic: dynamic, captions: captions,
 		})
 		if derr != nil {
 			err = derr
@@ -2799,6 +2816,9 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 	if out.AudioTracks.Recorded() {
 		e.Log.Info("audio", "file", f, "tracks", out.AudioTracks.String())
 	}
+	// WHAT BECAME OF THE CLOSED CAPTIONS inside the source's video, as the fidelity gate read them
+	// off the output. Nothing on a job whose source carries none, so its row is what it always was.
+	out.ClosedCaptions = job.captionsSeen
 	if proof.Skipped != "" {
 		e.Log.Warn("the VMAF gate did not run on this job", "file", f, "why", proof.Skipped,
 			"established_instead", "every carried video stream is identical to the source stream it came from")
@@ -2821,6 +2841,13 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		out.Reason = failureReason(class, reason.Error())
 		record(store.Failed, gate, out)
 		return nil
+	}
+
+	if out.ClosedCaptions == CaptionsLost {
+		// The swap goes on, as it always has: said here, and on the row, because the source that
+		// has them is about to go.
+		e.Log.Warn("this file's video carries closed captions and its replacement does not", "file", f,
+			"encoder", ts.Encoder, "why", job.Video.Captions.whyLost(), "caption_pairs", captions.Pairs)
 	}
 
 	// THE PLAY HOLD, before the swap: every gate has passed, and a playback that began while

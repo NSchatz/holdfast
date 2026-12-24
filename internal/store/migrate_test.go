@@ -1251,6 +1251,7 @@ func TestMigrations_ShippedTextIsNeverEdited(t *testing.T) {
 		{"playback evidence", "5c0b869c4f1b48943cf792023358912ff4b4df8e2083035633f9bbb43eb17a43"},
 		{"paged ledger read index", "b3c0a37b085b209308cfd7a0046b857965f251eaed69f5ec9f954d5d9e920587"},
 		{"per-root totals index", "4dca38d8ed8f330d02d0e983357e0ac27af0d3dfa58e744b6d509c144e4e305b"},
+		{"closed captions", "3d90f763e3d77395ee1523a751e48f500a3c988452ab3d8620330d41ed93d1bf"},
 	}
 	if len(migrations) < len(shipped) {
 		t.Fatalf("migrations has %d entries, fewer than the %d that have shipped - an entry was "+
@@ -1323,11 +1324,10 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 	// A fixture below this build's version must be recognisably an OLDER database rather
 	// than this one wearing an older number, and what says so is the shape the NEWEST step
-	// adds. That shape is an INDEX (the per-root totals'), so the question is asked of
-	// sqlite_master.
-	if version < len(migrations) && hasIndex(t, db, newestStepIndex) {
-		t.Fatalf("a v%d fixture already carries the %s index, which the newest step creates - it is not an older database",
-			version, newestStepIndex)
+	// adds. That shape is a COLUMN on jobs (what became of the closed captions).
+	if version < len(migrations) && hasColumn(t, db, newestStepColumn) {
+		t.Fatalf("a v%d fixture already carries the %s column, which the newest step adds - it is not an older database",
+			version, newestStepColumn)
 	}
 	// The stamp column arrives AT stampedFromVersion and every version from there on
 	// legitimately has it, so this sanity check is against THAT step and not against the end
@@ -1338,11 +1338,11 @@ func atShippedVersion(t *testing.T, path string, version int) {
 	}
 }
 
-// newestStepIndex is the index the LAST migration creates. It tracks the END of the
+// newestStepColumn is the jobs column the LAST migration adds. It tracks the END of the
 // migrations slice: a step appended after this one moves it, along with the wind-back
-// fixtures. Where that step adds a table or a column instead, this names that and the two
-// readers ask hasTable or hasColumn.
-const newestStepIndex = "idx_jobs_root_totals"
+// fixtures. Where that step creates a table or an index instead, this names that and the two
+// readers ask sqlite_master rather than pragma_table_info.
+const newestStepColumn = "closed_captions"
 
 // stampedFromVersion is the step that added the per-record version stamp. It is looked up
 // in the history rather than written out, so appending a step cannot move it by accident.
@@ -1523,8 +1523,8 @@ func TestMigrate_AStepMatchingItsDeclarationCommitsAndAdvancesTheStampedVersion(
 			step.Version, step.Name, schemaVersion(), last.name)
 	}
 	// Committed, not merely attempted: the shape the step adds is there afterwards.
-	if !hasIndex(t, s.db, newestStepIndex) {
-		t.Errorf("the step was reported applied and the %s index is not there", newestStepIndex)
+	if !hasColumn(t, s.db, newestStepColumn) {
+		t.Errorf("the step was reported applied and the %s column is not there", newestStepColumn)
 	}
 }
 

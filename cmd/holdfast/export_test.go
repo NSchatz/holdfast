@@ -210,6 +210,7 @@ func TestExport_CarriesTheStreamsAJobDropped(t *testing.T) {
 		}),
 		SelectionNotApplied: "audio-selection-would-leave-no-audio",
 		VmafSkipped:         "remux-only-video-identical",
+		ClosedCaptions:      "lost",
 	})
 	finishRow(t, st, "/lib/kept-everything.mkv", store.Done, &store.Outcome{
 		Encoder: "cpu", DroppedStreams: store.RecordDroppedStreams(nil),
@@ -257,6 +258,7 @@ func TestExport_CarriesTheStreamsAJobDropped(t *testing.T) {
 	for field, want := range map[string]string{
 		"selection_not_applied": `"audio-selection-would-leave-no-audio"`,
 		"vmaf_skipped":          `"remux-only-video-identical"`,
+		"closed_captions":       `"lost"`,
 	} {
 		if got := string(byPath["/lib/dropped.mkv"][field]); got != want {
 			t.Errorf("the row exports %s as %s, want %s", field, got, want)
@@ -663,12 +665,12 @@ func bumpSchemaVersion(t *testing.T, dbPath string, version int) {
 
 // olderSchemaVersion is the schema this repository shipped immediately before the NEWEST
 // migration appended its own step: the shape a database written by the previous holdfast
-// has. That newest step is now the per-root totals' index, so the version below
+// has. That newest step is now the closed captions' column, so the version below
 // and the object seedOlderLedger removes both moved with it. It is a literal because
 // cmd/holdfast cannot see the store's unexported version counter - and
 // TestExport_TheDaemonsDoorIsWhatMigratesAndThatIsWhyTheExportDoesNotUseIt keeps the literal
 // honest by asserting store.Open really does move a fixture built from it.
-const olderSchemaVersion = 27
+const olderSchemaVersion = 28
 
 // seedOlderLedger builds a real ledger with rows and then removes exactly what the NEWEST
 // migration added, restoring the previous version stamp. Not a current database wearing an
@@ -695,7 +697,7 @@ func seedOlderLedger(t *testing.T, stateDir string) {
 	}
 	defer func() { _ = db.Close() }()
 	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS idx_jobs_root_totals`,
+		`ALTER TABLE jobs DROP COLUMN closed_captions`,
 		fmt.Sprintf(`PRAGMA user_version = %d`, olderSchemaVersion),
 	} {
 		if _, err := db.Exec(stmt); err != nil {

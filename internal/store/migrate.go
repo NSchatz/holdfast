@@ -831,6 +831,23 @@ CREATE INDEX IF NOT EXISTS idx_jobs_page ON jobs(status, updated_at DESC, path, 
 CREATE INDEX IF NOT EXISTS idx_jobs_root_totals ON jobs(status, library_root, source_bytes, output_bytes);
 `,
 	},
+	{
+		// v29 - what became of the closed captions inside the source's video
+		// (docs/design/encode-plan.md#closed-captions): `kept`, `lost` or `unknown`.
+		//
+		// Captions an encoder does not write are gone with the source, which is v19's argument
+		// again: this row is what says so afterwards.
+		//
+		// NULLABLE with NO DEFAULT, the rule every step since v2 has kept: NULL is not
+		// recorded, which every row already in the field is, and every row of a job whose
+		// source carried none, or was only remuxed, stays.
+		name: "closed captions",
+		// One nullable column: ADD COLUMN rewrites no row and creates none.
+		rows: noRowChange,
+		sql: `
+ALTER TABLE jobs ADD COLUMN closed_captions TEXT;
+`,
+	},
 }
 
 // schemaVersion is the version this build expects a database to be at. It IS the

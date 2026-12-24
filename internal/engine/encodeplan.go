@@ -128,6 +128,10 @@ type EncodePlan struct {
 	// command line or a gate from it; it exists so the terminal row records what was
 	// observed rather than what was inferred. nil on a plan that normalises nothing.
 	audioSeen *audioObservations
+	// captionsSeen is where the fidelity gate leaves what became of the closed captions inside
+	// the source's video: CaptionsKept, CaptionsLost, CaptionsUnknown, or "" where the source
+	// carries none or the gates never got that far. Observed like audioSeen, never declared.
+	captionsSeen string
 }
 
 // audioObservations are what one job's encode and gates observed of its audio.
@@ -215,6 +219,9 @@ type VideoPlan struct {
 	// GOP is what libx265 is told about open GOPs (docs/design/encode-plan.md#gop): the
 	// root's x265_open_gop where libx265 encodes the job, and nothing on every other plan.
 	GOP GOP
+	// Captions is what becomes of the closed captions inside the source's video
+	// (docs/design/encode-plan.md#closed-captions), and nothing where it carries none.
+	Captions CaptionPlan
 }
 
 // GOP is what one libx265 encode is told about open GOPs. The zero value tells it nothing,
@@ -414,6 +421,9 @@ type planInputs struct {
 	// dynamic is the job's dynamic-HDR pre-pass, nil where the source carries none or the
 	// guards skipped it. Only a libx265 re-encode with an intended map takes one.
 	dynamic *dynhdr.Prepared
+	// captions is what the source's video was read to carry (Engine.captionsIn), and nothing
+	// where nobody read it.
+	captions sourceCaptions
 }
 
 // deriveEncodePlan is THE derivation of an encode plan, and the only one in this build. The
@@ -545,6 +555,7 @@ func deriveEncodePlan(in planInputs) (*EncodePlan, error) {
 		InputFormat:  inputFmt,
 		Quality:      quality,
 		GOP:          gopFor(spec, in.prof),
+		Captions:     captionsFor(spec, in.captions),
 	}
 	p.Picture = PictureOps{Deinterlace: film, Downscale: shrink, Crop: cut}
 	// The fidelity declaration names every HDR10 block the source carries, read from its side
@@ -942,6 +953,9 @@ func (p *EncodePlan) buildable() error {
 		if p.Picture.Deinterlace.Enabled() || p.Picture.Downscale.Enabled() || p.Picture.Crop.Applied() {
 			return &UnbuildablePlanError{What: "a picture operation on a stream copy of the video"}
 		}
+		if p.Video.Captions.Keep {
+			return &UnbuildablePlanError{What: "closed captions written by an encoder on a stream copy of the video"}
+		}
 		return nil
 	}
 	if err := p.Picture.cropBuildable(p.Video.PixelFormat); err != nil {
@@ -956,6 +970,8 @@ func (p *EncodePlan) buildable() error {
 	case p.Video.GOP != gopFor(p.Video.Encoder, p.Profile):
 		return &UnbuildablePlanError{What: fmt.Sprintf("the GOP %+v for encoder %q under x265_open_gop %s",
 			p.Video.GOP, p.Video.Encoder.Key, p.Profile.OpenGOPMode())}
+	case p.Video.Captions.Keep && !p.Video.Encoder.A53CC:
+		return &UnbuildablePlanError{What: fmt.Sprintf("closed captions kept by encoder %q", p.Video.Encoder.Key)}
 	}
 	// The input format is the one the encoder's own list gives for the plan's pixel format,
 	// and nothing else: a plan naming another would hand the encoder a format that does not
@@ -1013,6 +1029,7 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	for _, i := range p.coverArt.pinned {
 		body = append(body, "-c:v:"+strconv.Itoa(i), "copy")
 	}
+	body = append(body, p.Video.Captions.args()...)
 	// The two filters go on in this order so the CHAIN reads deinterlace, then scale, then
 	// whatever the encoder family built: each helper prepends to the head, so composing the
 	// scale first and the deinterlace second puts the deinterlace in front of it. That order

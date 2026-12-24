@@ -1819,6 +1819,11 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 // It came DOWN from 18 when the timing half and the playability gate began to read the output's
 // packets from one listing, re-measured in the commit that moved it: ffprobe 18 -> 17.
 //
+// ffmpeg went UP from 5 for the closed captions inside the video
+// (docs/design/encode-plan.md#closed-captions), re-measured in the commit that moved it: 5 -> 6,
+// one read of the source that decodes nothing, paid only by a job that encodes. A source that
+// carries captions pays one more, of its output; this fixture carries none.
+//
 // These constants are NOT the evidence for AC12 and must not be read as it - they are a
 // long-run ceiling, so that a per-PR "no worse than last time" cannot ratchet the cost up
 // one probe at a time across many changes. The criterion itself is proved by MEASURING
@@ -1827,7 +1832,7 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 // folklore.
 const (
 	probeBudgetFFprobe = 17
-	probeBudgetFFmpeg  = 5
+	probeBudgetFFmpeg  = 6
 )
 
 // countingWrapper writes a shell wrapper for a real binary that appends one line per

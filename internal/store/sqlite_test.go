@@ -1925,6 +1925,7 @@ func TestFinish_RecordsWhichStreamsAJobDroppedAndSurvivesAReopen(t *testing.T) {
 		DroppedStreams:      RecordDroppedStreams(dropped),
 		SelectionNotApplied: "audio-selection-would-leave-no-audio",
 		VmafSkipped:         "remux-only-video-identical",
+		ClosedCaptions:      "lost",
 	}, 3); err != nil {
 		t.Fatalf("Finish: %v", err)
 	}
@@ -1954,6 +1955,9 @@ func TestFinish_RecordsWhichStreamsAJobDroppedAndSurvivesAReopen(t *testing.T) {
 	}
 	if got.SelectionNotApplied != "audio-selection-would-leave-no-audio" || got.VmafSkipped != "remux-only-video-identical" {
 		t.Errorf("the two reasons read back as %q / %q", got.SelectionNotApplied, got.VmafSkipped)
+	}
+	if got.ClosedCaptions != "lost" {
+		t.Errorf("the closed captions read back as %q, want lost", got.ClosedCaptions)
 	}
 }
 

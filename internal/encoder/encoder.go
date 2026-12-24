@@ -36,6 +36,11 @@ type Spec struct {
 	// Quality is the scale this encoder's quality-targeted rate control is set on: the
 	// option, its range and the configuration key that sets it (see quality.go).
 	Quality QualityScale
+	// A53CC says ffmpeg's -a53cc option makes this encoder write the closed captions of the
+	// frames it is handed, measured on the pinned build. libx265 writes none without it; libx264
+	// writes them unless it is told not to, and is told to where they matter
+	// (docs/design/encode-plan.md#closed-captions).
+	A53CC bool
 }
 
 // registry is the source of truth for every selectable encoder, keyed by its
@@ -43,7 +48,7 @@ type Spec struct {
 // (see init) so `encoder: libsvtav1` works the same as `encoder: svtav1`.
 var registry = map[string]Spec{
 	"cpu": {Key: "cpu", FFmpegCodec: "libx265", TargetCodec: "hevc", Hardware: false,
-		PixelFormats: pixFmtsLibx265, Quality: scaleCRF},
+		PixelFormats: pixFmtsLibx265, Quality: scaleCRF, A53CC: true},
 	"svtav1": {Key: "svtav1", FFmpegCodec: "libsvtav1", TargetCodec: "av1", Hardware: false,
 		PixelFormats: pixFmtsLibsvtav1, Quality: scaleCRF},
 	"nvenc": {Key: "nvenc", FFmpegCodec: "hevc_nvenc", TargetCodec: "hevc", Hardware: true, API: APINVENC,
@@ -61,7 +66,7 @@ var registry = map[string]Spec{
 	// and AV1 on Intel and AMD. Each key is its ffmpeg codec name but libx264's, which is
 	// spelled like svtav1 (the codec name stays an alias of it).
 	"x264": {Key: "x264", FFmpegCodec: "libx264", TargetCodec: "h264", Hardware: false,
-		PixelFormats: pixFmtsLibx264, Quality: scaleCRF},
+		PixelFormats: pixFmtsLibx264, Quality: scaleCRF, A53CC: true},
 	"h264_nvenc": {Key: "h264_nvenc", FFmpegCodec: "h264_nvenc", TargetCodec: "h264", Hardware: true, API: APINVENC,
 		PixelFormats: pixFmtsNVENC, Quality: scaleH264NVENC},
 	"h264_qsv": {Key: "h264_qsv", FFmpegCodec: "h264_qsv", TargetCodec: "h264", Hardware: true, API: APIQSV,

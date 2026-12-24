@@ -409,7 +409,8 @@ func (s *SQLite) Claim(ctx context.Context, path, fingerprint, worker string, ma
 			vmaf_scored_width = NULL, vmaf_scored_height = NULL,
 			subtitle_sidecars = NULL,
 			audio_tracks = NULL,
-			crop = NULL
+			crop = NULL,
+			closed_captions = NULL
 		 WHERE path = ? AND fingerprint = ?`,
 		string(Probing), worker, now(), currentStamp(), path, fingerprint); err != nil {
 		return false, fmt.Errorf("store: claim update: %w", err)
@@ -811,7 +812,8 @@ func finishQuery(st Status, o *Outcome, maxFailures int) string {
 		vmaf_scored_width = ?, vmaf_scored_height = ?,
 		subtitle_sidecars = ?,
 		audio_tracks = ?,
-		crop = ?`
+		crop = ?,
+		closed_captions = ?`
 	switch {
 	case st != Failed:
 	case o.FailureClass.Final() && maxFailures > 0:
@@ -857,6 +859,7 @@ func finishArgs(st Status, o *Outcome, path, fingerprint string) []any {
 		nullString(o.SubtitleSidecars.Encode()),
 		nullString(o.AudioTracks.Encode()),
 		nullString(o.Crop.Encode()),
+		nullString(o.ClosedCaptions),
 		path, fingerprint,
 	}
 }
@@ -957,7 +960,8 @@ const outcomeColumns = `reason, encoder, vmaf_mean, vmaf_min, vmaf_model,
 	downscaled, downscale_scaler, vmaf_scored_width, vmaf_scored_height,
 	subtitle_sidecars,
 	audio_tracks,
-	crop`
+	crop,
+	closed_captions`
 
 // outcomeScan holds one row's outcome columns on the way out of the driver. Every
 // field is a sql.Null* because every column is nullable: NULL is "not recorded" and
@@ -1057,6 +1061,10 @@ type outcomeScan struct {
 	// What the job did about its crop. NULL is not recorded: the root does not crop, or the
 	// row predates the column.
 	crop sql.NullString
+
+	// What became of the closed captions inside the source's video. NULL is not recorded: it
+	// carried none, or the row predates the column.
+	closedCaptions sql.NullString
 }
 
 // dest returns the scan destinations in outcomeColumns order.
@@ -1076,6 +1084,7 @@ func (s *outcomeScan) dest() []any {
 		&s.sidecars,
 		&s.audioTracks,
 		&s.crop,
+		&s.closedCaptions,
 	}
 }
 
@@ -1111,6 +1120,7 @@ func (s *outcomeScan) outcome() Outcome {
 		SubtitleSidecars:    ParseSidecars(s.sidecars.String),
 		AudioTracks:         ParseAudioTracks(s.audioTracks.String),
 		Crop:                ParseCrop(s.crop.String),
+		ClosedCaptions:      s.closedCaptions.String,
 		Decision: Decision{
 			LibraryRoot:   s.libraryRoot.String,
 			ProfileDigest: s.profileDigest.String,
@@ -1495,7 +1505,8 @@ func (s *SQLite) RecordSkip(ctx context.Context, path, fingerprint, reason strin
 			vmaf_scored_width = NULL, vmaf_scored_height = NULL,
 			subtitle_sidecars = NULL,
 			audio_tracks = NULL,
-			crop = NULL
+			crop = NULL,
+			closed_captions = NULL
 		 WHERE jobs.status = ?`,
 		path, fingerprint, string(Skipped), now(), nullString(reason),
 		nullString(by.LibraryRoot), nullString(by.ProfileDigest), currentStamp(), nullString(profile),

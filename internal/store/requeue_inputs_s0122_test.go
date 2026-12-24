@@ -26,6 +26,7 @@ var stepsSinceDecisionInputs = []struct {
 	version int
 	undo    []string
 }{
+	{29, []string{`ALTER TABLE jobs DROP COLUMN closed_captions`}},
 	// v28 and v27 each create one index over columns that were already there.
 	{28, []string{`DROP INDEX IF EXISTS idx_jobs_root_totals`}},
 	{27, []string{`DROP INDEX IF EXISTS idx_jobs_page`}},

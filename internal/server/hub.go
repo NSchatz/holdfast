@@ -259,6 +259,11 @@ type jobDTO struct {
 	// was. `null` is NOT RECORDED: the root does not crop, or the row predates the field.
 	Crop *cropDTO `json:"crop"`
 
+	// What became of the closed captions inside the source's video
+	// (docs/design/encode-plan.md#closed-captions): `kept`, `lost` or `unknown`. Absent is NOT
+	// RECORDED: the source carried none, its video was only copied, or the row predates the field.
+	ClosedCaptions string `json:"closed_captions,omitempty"`
+
 	// Priority is the queue priority the CONFIGURATION gives this file today
 	// (docs/design/queue-order.md#priority): its deciding rule's, else its encode profile's,
 	// else its root's, else 0. It is the one field here that is not read from the row - a
@@ -447,6 +452,7 @@ func toDTOs(jobs []store.Job) []jobDTO {
 
 			SubtitleSidecars: sidecarsDTO(j.Outcome.SubtitleSidecars),
 			Crop:             cropRecordDTO(j.Outcome.Crop),
+			ClosedCaptions:   j.Outcome.ClosedCaptions,
 		})
 	}
 	return out

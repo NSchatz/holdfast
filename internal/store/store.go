@@ -413,6 +413,12 @@ type Outcome struct {
 	// carries, exactly as every row written before the column existed does.
 	Crop Crop
 
+	// ClosedCaptions is what became of the closed captions inside the source's video in the
+	// output: a stable token (engine.CaptionsKept, CaptionsLost, CaptionsUnknown), treated as a
+	// wire format the way the guard tokens are. "" is NOT RECORDED: the source carried none, its
+	// video was only copied, or this row predates the column.
+	ClosedCaptions string
+
 	// Decision names the library profile that decided this file. It is embedded so a
 	// reader asks a row for o.LibraryRoot exactly as it asks for o.Encoder.
 	Decision

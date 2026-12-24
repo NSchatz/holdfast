@@ -139,7 +139,7 @@ func TestRerootColumns_EveryColumnIsClassified(t *testing.T) {
 		"jobs.selection_not_applied", "jobs.vmaf_skipped", "jobs.source_width", "jobs.source_height",
 		"jobs.output_width", "jobs.output_height", "jobs.deinterlaced", "jobs.deinterlace_filter",
 		"jobs.downscaled", "jobs.downscale_scaler", "jobs.vmaf_scored_width", "jobs.vmaf_scored_height",
-		"jobs.audio_tracks", "jobs.crop",
+		"jobs.audio_tracks", "jobs.crop", "jobs.closed_captions",
 		"retained_originals.source_bytes", "retained_originals.swapped_fingerprint",
 		"retained_originals.retained_at", "retained_originals.expires_at", "retained_originals.restored_at",
 		"retained_originals.schema_version",

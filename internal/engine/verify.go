@@ -512,6 +512,14 @@ func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing *o
 			m = append(m, hdr.Mismatch{Field: FieldClosedGOP, Want: closedGOPWant, Got: found})
 		}
 	}
+	if len(m) == 0 {
+		lost, err := e.closedCaptions(ctx, job)
+		if err != nil {
+			return store.FailureTransient, fmt.Errorf("output fidelity: the closed captions the plan declares could not "+
+				"be looked for: %w. The source is kept", err)
+		}
+		m = lost
+	}
 	if len(m) > 0 {
 		return store.FailureDeterministic, &FidelityError{Mismatches: m}
 	}
