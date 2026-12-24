@@ -121,6 +121,7 @@ func TestLoad_RefusesAKeyWrittenWithADot(t *testing.T) {
 	refused(t, "quality.nvenc: 24\n", `unknown config key "quality.nvenc"`, "nearest key is quality")
 	refused(t, "dry_run.x: true\n", `unknown config key "dry_run.x"`)
 	refused(t, "dryrun: true\n", `unknown config key "dryrun"`, "typo", "nearest key is dry_run")
+	refused(t, "DRY_RUN: true\n", `unknown config key "DRY_RUN"`, "nearest key is dry_run")
 }
 
 func TestEnvironment_RefusesANameNothingReads(t *testing.T) {

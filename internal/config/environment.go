@@ -28,7 +28,7 @@ var otherVariables = map[string]bool{
 
 // serviceVariable and serviceAddress are the names and the value Kubernetes puts into every pod
 // beside a Service called holdfast or holdfast-something. Nobody wrote them, so a pod they are
-// in must start. HOLDFAST_PORT is one only when it holds such an address.
+// in must start. A name that only ends in _PORT is one when it holds such an address.
 var (
 	serviceVariable = regexp.MustCompile(`_SERVICE_HOST$|_SERVICE_PORT(_[A-Z0-9_]+)?$|_PORT_[0-9]+_(TCP|UDP|SCTP)(_(PROTO|PORT|ADDR))?$`)
 	serviceAddress  = regexp.MustCompile(`^(tcp|udp|sctp)://`)

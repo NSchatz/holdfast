@@ -1370,7 +1370,7 @@ func Load(path string) (*Config, error) {
 		}
 		if !knownKeys[top] {
 			return nil, fmt.Errorf("unknown config key %q in %s (typo?): the nearest key is %s", top, path,
-				nearestName(top, slices.Collect(maps.Keys(knownKeys))))
+				nearestName(strings.ToLower(top), slices.Collect(maps.Keys(knownKeys))))
 		}
 		explicitTop[top] = true
 	}
