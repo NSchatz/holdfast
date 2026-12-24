@@ -1,6 +1,9 @@
 package startup
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"reflect"
 	"slices"
 	"testing"
@@ -61,6 +64,63 @@ func TestOtherNames_NoneForAFolderTheWalkDidNotCover(t *testing.T) {
 	c.Excluded = func(dir string) bool { return dir == "/srv/media/a" }
 	if got, _ := Run(c).Storage.OtherNames("/srv/media/b/film.mkv"); len(got) != 0 {
 		t.Errorf("an excluded folder has the names %v", got)
+	}
+	// Met second, that folder is covered by its other name, and still not processed under this one.
+	c.Excluded = func(dir string) bool { return dir == "/srv/media/b" }
+	if got, _ := Run(c).Storage.OtherNames("/srv/media/a/film.mkv"); len(got) != 0 {
+		t.Errorf("a film is also known by a name in an excluded folder: %v", got)
+	}
+	// Nor is what is beneath one: the walk sees that only through a link that leads there.
+	f.symlink("/srv/media/link", "/srv/media/z/show")
+	f.mkfile("/srv/media/z/show/film.mkv")
+	c.Excluded = func(dir string) bool { return dir == "/srv/media/z" }
+	if got, _ := Run(c).Storage.OtherNames("/srv/media/link/film.mkv"); len(got) != 0 {
+		t.Errorf("a film is also known by a name beneath an excluded folder: %v", got)
+	}
+
+	f = newFS()
+	f.mkfile("/srv/media/a/film.mkv").failRead("/srv/media/a", errors.New("input/output error"))
+	f.bind("/srv/media/b", "/srv/media/a")
+	if got, _ := Run(storageCheck(f)).Storage.OtherNames("/srv/media/b/film.mkv"); len(got) != 0 {
+		t.Errorf("a folder that could not be listed has the names %v", got)
+	}
+}
+
+// A link shows a folder whose own parent the walk could not list, so it never met that folder.
+func TestOtherNames_IncludeTheFolderALinkLeadsTo(t *testing.T) {
+	f := newFS()
+	f.mkfile("/srv/media/closed/show/a.mkv").failRead("/srv/media/closed", fs.ErrPermission)
+	f.symlink("/srv/media/link", "/srv/media/closed/show")
+	s := Run(storageCheck(f)).Storage
+	if got, _ := s.OtherNames("/srv/media/closed/show/a.mkv"); !slices.Equal(got, []string{"/srv/media/link/a.mkv"}) {
+		t.Errorf("the film is also known as %v, want the link it was walked under", got)
+	}
+}
+
+// One name can begin with another, which is no folder of it.
+func TestOtherNames_OneNameBeginsWithTheOther(t *testing.T) {
+	const real, link = "/srv/media/tv/a.mkv", "/srv/media/tv-link/a.mkv"
+	f := newFS().mkfile(real).symlink("/srv/media/tv-link", "/srv/media/tv")
+	s := Run(storageCheck(f)).Storage
+	for path, want := range map[string]string{real: link, link: real} {
+		if got, _ := s.OtherNames(path); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s is also known as %v, want %s", path, got, want)
+		}
+	}
+}
+
+// 32 paths are followed, as docs/filesystem.md says, the one asked about among them. Past that the
+// answer says that it is not whole.
+func TestOtherNames_SayWhenThereAreTooManyToFollow(t *testing.T) {
+	for links, whole := range map[int]bool{31: true, 32: false} {
+		f := newFS().mkfile("/srv/media/tv/a.mkv")
+		for i := range links {
+			f.symlink(fmt.Sprintf("/srv/media/link%02d", i), "/srv/media/tv")
+		}
+		got, all := Run(storageCheck(f)).Storage.OtherNames("/srv/media/tv/a.mkv")
+		if len(got) != links || all != whole {
+			t.Errorf("%d links: %d other names, whole = %v, want %v", links, len(got), all, whole)
+		}
 	}
 }
 

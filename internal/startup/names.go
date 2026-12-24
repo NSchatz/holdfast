@@ -21,8 +21,12 @@ func (r *checkRun) alsoNamed(child string, reg Region) {
 	}
 }
 
-// nameTogether records that a and b are one folder.
+// nameTogether records that b is another path of the folder a the walk covered. One an exclude pattern
+// keeps out is no name of it: no file is processed by that path.
 func (r *checkRun) nameTogether(a, b string) {
+	if r.excludedAbove(b) {
+		return
+	}
 	group := append([]string{a, b}, append(r.names[a], r.names[b]...)...)
 	slices.Sort(group)
 	group = slices.Compact(group)

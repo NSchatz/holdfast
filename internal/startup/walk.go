@@ -398,6 +398,17 @@ func (r *checkRun) excluded(dir string) bool {
 	return r.c.Excluded != nil && !r.isConfiguredRoot(dir) && r.c.Excluded(dir)
 }
 
+// excludedAbove reports whether an exclude pattern reaches dir or a folder that holds it, up to its
+// root. The walk meets nothing beneath an excluded folder, but a link can lead there.
+func (r *checkRun) excludedAbove(dir string) bool {
+	for d := cleanPath(dir); d != filepath.Dir(d) && !r.isConfiguredRoot(d); d = filepath.Dir(d) {
+		if r.excluded(d) {
+			return true
+		}
+	}
+	return false
+}
+
 // isConfiguredRoot reports whether dir is one of the configured library roots, as
 // cleaned.
 func (r *checkRun) isConfiguredRoot(dir string) bool {
