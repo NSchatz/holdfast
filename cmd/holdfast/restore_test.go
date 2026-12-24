@@ -629,8 +629,9 @@ func TestRestore_ListsWhatHoldsAnOriginalBack(t *testing.T) {
 			want := map[string]string{"whole.mkv": next, "lost.mkv": "held back: nothing is at the copy's path",
 				"new.mkv": "held back: the file at the copy's path was written less than an hour ago", "gone.mkv": "held back: stat "}
 			for file := range want {
-				p := filepath.Join(filepath.Dir(src), file)
-				kept := filepath.Join(filepath.Dir(src), engine.UndoDirName, file)
+				// A folder each: in one, a film of the same size and second is another's copy under a new name.
+				p := filepath.Join(filepath.Dir(src), file, file)
+				kept := filepath.Join(filepath.Dir(p), engine.UndoDirName, file)
 				for _, err := range []error{os.MkdirAll(filepath.Dir(kept), 0o755), os.WriteFile(kept, []byte("original"), 0o600),
 					os.WriteFile(p, []byte("copy"), 0o600)} {
 					if err != nil {
