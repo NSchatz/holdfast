@@ -464,6 +464,19 @@ func TestFindUnrecorded_ARecordOfAnotherFileWithTheSameNameIsNotAboutThisOne(t *
 	}
 }
 
+// A file that cannot be looked at is not one that is gone.
+func TestFindUnrecorded_ListsWhatItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: a mode denies nothing")
+	}
+	l := newKeptLibrary(t, "film.mkv")
+	l.swapped(l.src)
+	area := filepath.Dir(l.kept)
+	l.must(os.Chmod(area, 0o444)) // its names can be listed, and nothing in it looked at
+	t.Cleanup(func() { _ = os.Chmod(area, 0o755) })
+	l.wantUnsure("it could not be read")
+}
+
 func TestFindUnrecorded_AnUnreadableLedgerMakesEveryFileUnsure(t *testing.T) {
 	l := newKeptLibrary(t, "film.mkv")
 	l.swapped(l.src)
