@@ -96,15 +96,15 @@ func TestTooLarge_ANoisyFilmAtALowQualityNumberIsStoppedEarly(t *testing.T) {
 		}
 	}
 
+	o, status, ok := outcomeFor(t, eng.Store.(*testStore), src)
 	total := frameCount(t, ffprobe, src)
-	t.Logf("%d of %d frames were encoded", encoded, total)
+	t.Logf("%d of %d frames were encoded: %s", encoded, total, o.Reason)
 	if encoded == 0 || encoded > total/2 {
-		t.Error("want some and no more than half")
+		t.Error("want some of the frames and no more than half")
 	}
 	if encodes != 1 {
 		t.Errorf("two scans encoded the film %d times, want once", encodes)
 	}
-	o, status, ok := outcomeFor(t, eng.Store.(*testStore), src)
 	if !ok || status != store.Failed || o.FailureClass != store.FailureDeterministic {
 		t.Fatalf("%v, status %q, class %q, reason %q; want failed and final", ok, status, o.FailureClass, o.Reason)
 	}
@@ -120,8 +120,8 @@ func TestTooLarge_ANoisyFilmAtALowQualityNumberIsStoppedEarly(t *testing.T) {
 }
 
 // TestLargestAccepted_IsTheSizeGatesOwnRule: the one size the gate and the watch share is the last one
-// that the gate's rule, as docs/design/swap.md states it, lets through. A source whose size is not
-// known has none.
+// that the rule beside min_savings_percent in config.example.yaml lets through. A source whose size is
+// not known has none.
 func TestLargestAccepted_IsTheSizeGatesOwnRule(t *testing.T) {
 	for percent := range 100 {
 		prof := config.Profile{MinSavingsPercent: percent}
