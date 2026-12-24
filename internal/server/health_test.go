@@ -54,13 +54,14 @@ func TestHealthEndpoint_ReportsASweepThroughTheReadAPI(t *testing.T) {
 	}
 
 	st := newStore(t)
-	sw := health.New(168*time.Hour, 1, st, func(stop func() bool, offer func(string) bool) {
+	sw := health.New(168*time.Hour, 1, st, func(stop func() bool, offer func(string) bool) health.Missed {
 		_ = filepath.WalkDir(lib, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && !stop() && !offer(p) {
 				return fs.SkipAll
 			}
 			return nil
 		})
+		return health.Missed{}
 	}, health.FFmpeg{Bin: bin}, discard())
 	ctx := context.Background()
 	if ran, err := sw.RunDue(ctx); err != nil || !ran {

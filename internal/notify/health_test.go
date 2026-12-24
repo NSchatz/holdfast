@@ -39,7 +39,7 @@ func TestNotify_HealthSweep_OneSummaryWhenAFileFailsNoneWhenClean(t *testing.T) 
 	if !ok {
 		t.Fatal("no summary for a sweep that found problems")
 	}
-	want := "holdfast health sweep: 2 of 10 file(s) did not pass a full decode (1 corrupt, 1 unreadable). " +
+	want := "holdfast health sweep: 8 file(s) passed a full decode, 1 corrupt file(s), 1 file(s) or folder(s) that could not be read. " +
 		"Report only - no file was moved, renamed, repaired or deleted.\n" +
 		"corrupt /lib/b.mkv: File ended prematurely\nunreadable /lib/c.mkv: not a regular file"
 	if msg != want {
@@ -78,5 +78,23 @@ func TestNotify_HealthSweep_NamesAtMostTheBoundAndCountsTheRest(t *testing.T) {
 	msg, _ = recv(t, sink, 2*time.Second)
 	if strings.Contains(msg, "more") || strings.Count(msg, "\n") != 2 {
 		t.Errorf("summary for two problems both named: %q", msg)
+	}
+}
+
+// A result kept from an earlier sweep says so, or it reads as something this sweep found.
+func TestNotify_HealthSweep_AKeptResultSaysWhenItWasTaken(t *testing.T) {
+	n, sink := newWithSink(t, "generic://example")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go n.Run(ctx)
+	sw := sweepWith(8, 2, 0)
+	sw.StartedAt = time.Unix(1_790_000_000, 0)
+	n.HealthSweepFinished(sw, []store.HealthCheck{
+		{Path: "/lib/new.mkv", Result: store.HealthCorrupt, Reason: "x", CheckedAt: sw.StartedAt},
+		{Path: "/lib/old.mkv", Result: store.HealthCorrupt, Reason: "y", CheckedAt: sw.StartedAt.Add(-time.Hour)},
+	})
+	msg, ok := recv(t, sink, 2*time.Second)
+	if want := "corrupt /lib/new.mkv: x\ncorrupt /lib/old.mkv: y (not read by this sweep; last checked 2026-09-21 13:13 UTC)"; !ok || !strings.HasSuffix(msg, want) {
+		t.Errorf("summary %q, want it to end %q", msg, want)
 	}
 }

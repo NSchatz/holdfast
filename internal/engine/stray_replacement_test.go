@@ -912,6 +912,7 @@ func TestStrayTemp_ACancelledRunSweepsNothingAndStopsAtTheNextEntry(t *testing.T
 		t.Errorf("strayReplacementHold reports %q on a cancelled context, want a hold naming the cancellation", why)
 	}
 	got, err := e.pickTempPath(cancelled, d, "a", "mkv")
+	defer releaseWorkingPath(got)
 	if err != nil {
 		t.Fatalf("pickTempPath: %v", err)
 	}

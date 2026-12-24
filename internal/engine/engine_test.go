@@ -40,6 +40,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/hdr"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
+	"github.com/NSchatz/holdfast/internal/store/storetest"
 	"github.com/NSchatz/holdfast/internal/vmaf"
 )
 
@@ -161,6 +162,7 @@ func nTemp(t *testing.T, dir string) int {
 type testStore struct {
 	*store.SQLite
 	root string
+	path string // the ledger file, for a second process on it
 }
 
 // findPath walks root for the first file whose path contains sub. Returns "" if
@@ -272,17 +274,14 @@ func baseCfg(root string) config.Config {
 
 func boolPtr(b bool) *bool { return &b }
 
-// newTestStore opens a fresh SQLite-backed store under root (a temp DB file, not
-// under root itself so it's never mistaken for a video file by the scan).
+// newTestStore opens a fresh SQLite-backed store for root (a temp DB file, not
+// under root itself so it's never mistaken for a video file by the scan). It starts as a copy of one
+// migrated ledger: hundreds of cases open one, and most of their time was the migrations.
 func newTestStore(t *testing.T, root string) *testStore {
 	t.Helper()
 	dbDir := t.TempDir() // sibling temp dir, never scanned as a library root
-	st, err := store.Open(filepath.Join(dbDir, "jobs.db"))
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return &testStore{SQLite: st, root: root}
+	path := filepath.Join(dbDir, "jobs.db")
+	return &testStore{SQLite: storetest.Open(t, path), root: root, path: path}
 }
 
 // run builds an engine over root with the given encoder and config mutation, then

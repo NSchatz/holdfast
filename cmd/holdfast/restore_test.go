@@ -565,3 +565,19 @@ func TestRestore_ListsWhatIsRetainedAndHowLongItHasLeft(t *testing.T) {
 		t.Errorf("the listing does not say how long the window has left: %s", out)
 	}
 }
+
+// The time a sweep claimed a record at is no window for the list to show.
+func TestRestore_ListsAClaimedOriginalAsBeingReleased(t *testing.T) {
+	cfgPath, lib, state, src := undoLibrary(t, 24, "")
+	st := openStore(t, state)
+	if err := st.Retain(context.Background(), store.Retained{SourcePath: src, SwappedPath: src,
+		RetainedPath: filepath.Join(lib, engine.UndoDirName, "x"), SourceBytes: 1, SwappedFingerprint: "1:1",
+		RetainedAt: 1, ExpiresAt: -time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	code, out, errOut := cli(t, "restore", "--config", cfgPath)
+	if code != 0 || !strings.Contains(out, "being released") || strings.Contains(out, "window closed") {
+		t.Errorf("exit %d, want the record listed as being released:\n%s%s", code, out, errOut)
+	}
+}

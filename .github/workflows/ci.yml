@@ -40,10 +40,12 @@ env:
   # release, and by a human typing `make check`.
   GO_VERSION: "1.27.5"
 
+# Each job's timeout-minutes is several times the longest it takes, so reaching it is a hang.
 jobs:
   # Everything in `make check` that is neither `go test` nor a selftest.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +110,7 @@ jobs:
   # or this list; scripts/gate-targets-selftest.sh reds on a selftest in neither.
   selftests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +147,9 @@ jobs:
   # `make check`'s `go test`, every package, dealt over the shards by expected duration.
   test:
     runs-on: ubuntu-latest
+    # Above go test's own limit (TEST_TIMEOUT below), which prints every goroutine: a job that this
+    # limit ends prints nothing.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -190,7 +196,8 @@ jobs:
       - name: make gate-tests
         env:
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ strategy.job-index }}.json
-        run: make gate-tests SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
+        # A whole shard takes under 6 minutes, so a package that runs for 10 hangs.
+        run: make gate-tests TEST_TIMEOUT=10m SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
 
       - name: upload the shard's test timings
         if: ${{ !cancelled() }}
@@ -211,6 +218,7 @@ jobs:
   # that passed every gate, and no work-in-progress temp survived.
   package:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -268,6 +276,7 @@ jobs:
     needs: [checks, selftests, test, package]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: every part succeeded
         env:

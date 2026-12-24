@@ -68,7 +68,7 @@ test_ci_yml_runs_every_part() {
      && has_line "$(job selftests)" '          - gate-selftests'; then ok "ci.yml runs gate-selftests"
   else bad "ci.yml's selftests job does not run gate-selftests"; fi
   # The matrix numbers and counts the shards, so none can be left out of the deal.
-  if has_line "$(job test)" '        run: make gate-tests SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}'; then
+  if has_line "$(job test)" '        run: make gate-tests TEST_TIMEOUT=10m SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}'; then
     ok "ci.yml runs every shard of gate-tests"
   else bad "ci.yml's test job does not run gate-tests over its whole matrix"; fi
   # Every selftest the Makefile has is in `check` or in the selftests job.

@@ -58,6 +58,12 @@ type s0157Script struct {
 	// IgnoreTerm ignores SIGTERM; TermExit0 exits 0 on it.
 	IgnoreTerm bool `json:"ignore_term"`
 	TermExit0  bool `json:"term_exit0"`
+	// Report repeats one position on the progress pipe while holding, as a stuck ffmpeg does.
+	Report bool `json:"report"`
+	// Append adds to the output every 100 ms while holding.
+	Append bool `json:"append"`
+	// Orphan leaves a process behind that is no longer its descendant and holds every pipe.
+	Orphan bool `json:"orphan"`
 	// FFmpeg is the real ffmpeg; Marks is the file each step appends a timestamp to.
 	FFmpeg string `json:"ffmpeg"`
 	Marks  string `json:"marks"`
@@ -104,6 +110,7 @@ func s0157Helper(scriptPath string) int {
 			return 1
 		}
 	}
+	stallHelper(s, args[len(args)-1])
 	mark("grow")
 	if s.Grow > 0 {
 		b, err := syscall.Mmap(-1, 0, int(s.Grow), syscall.PROT_READ|syscall.PROT_WRITE,

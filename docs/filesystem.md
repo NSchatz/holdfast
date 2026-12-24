@@ -410,6 +410,9 @@ Every ledger row and every undo record beneath it is kept. This is asked again a
 row or record is decided, not only at the start of the pass. The rest of the library carries on:
 only what lies beneath that root or mount waits.
 
+A [health sweep](design/health-sweep.md#storage-away) does not finish while such a root or mount is
+away. It does not follow the rule about empty folders.
+
 A `warn` names the path and the reason once, when it begins, and an `info` line says when it has
 cleared. Neither is repeated on every pass.
 
@@ -483,6 +486,8 @@ What else to know:
   holdfast restarts, because its bare old mountpoint looks as it does while a mount is away.
 - **A mount removed for good** while holdfast runs is held like one that is away, and stays on
   its list until a restart: its rows and records are kept, and nothing else waits for it.
+- **Mounts that give two names of one file different inode numbers** cannot be used with the undo
+  window ([undo.md](undo.md#what-it-costs)).
 - **A mount that comes and goes between two passes**, with no swap on it, is never seen.
 - **A pool that loses one of its disks** is still the same directory and still lists the rest, so
   the files that were on that disk look deleted. holdfast cannot see that from the outside.

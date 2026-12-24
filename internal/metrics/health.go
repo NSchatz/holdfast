@@ -50,7 +50,7 @@ func newHealthCollector(st store.Store, log *slog.Logger) *healthCollector {
 		corrupt: prometheus.NewDesc("holdfast_health_sweep_corrupt_files",
 			"Files the newest FINISHED library health sweep found corrupt (read but not decoded cleanly to the end). Absent until a sweep has finished.", nil, nil),
 		unreadable: prometheus.NewDesc("holdfast_health_sweep_unreadable_files",
-			"Files the newest FINISHED library health sweep could not read at all. Absent until a sweep has finished.", nil, nil),
+			"Files, and folders counted as one each, the newest FINISHED library health sweep could not read at all. Absent until a sweep has finished.", nil, nil),
 		ended: prometheus.NewDesc("holdfast_health_sweep_last_completed_timestamp_seconds",
 			"Unix time the newest library health sweep finished. Absent until one has.", nil, nil),
 	}

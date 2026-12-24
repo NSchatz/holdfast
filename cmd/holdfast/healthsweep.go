@@ -19,6 +19,9 @@ import (
 // operator's pause, then the host-fair scheduler (run window, load cap, streaming pause) -
 // and it starts nothing while either says no. A decode already running finishes. It runs
 // health_sweep_workers decodes at once (one by default) at the lowest CPU priority.
+//
+// A sweep that ran while library storage was away does not finish until it is back
+// (engine.StorageAway), so it cannot replace the last full results.
 func newHealthSweep(cfg *config.Config, eng *engine.Engine, st store.HealthLedger, paused func() bool,
 	sched *schedule.Scheduler, reporters []health.Reporter, log *slog.Logger) *health.Sweeper {
 	if !cfg.HealthSweepEnabled() {
@@ -32,6 +35,7 @@ func newHealthSweep(cfg *config.Config, eng *engine.Engine, st store.HealthLedge
 		}
 		return sched.MayRunThrottled(ctx)
 	}
+	sw.Away = eng.StorageAway
 	sw.Reporters = reporters
 	return sw
 }

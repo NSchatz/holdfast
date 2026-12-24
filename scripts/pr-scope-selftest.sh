@@ -35,12 +35,13 @@ want "its dependents are tested"                 "$out" "^pkgs=.*$m/cmd/holdfast
 want "a package whose tests alone import it is tested" "$out" "^pkgs=.*$m/internal/server/enginetest( |$)"
 # They read internal/event, so an engine change has nothing of theirs to break. A test in one
 # of them that imports the engine brings its whole suite back: it belongs in enginetest.
-deny "internal/server is not tested"             "$out" "^pkgs=.*$m/internal/server( |$)"
-deny "internal/metrics is not tested"            "$out" "^pkgs=.*$m/internal/metrics( |$)"
+deny "internal/server does not import internal/engine, nor do its tests" "$out" "^pkgs=.*$m/internal/server( |$)"
+deny "internal/metrics does not import internal/engine, nor do its tests" "$out" "^pkgs=.*$m/internal/metrics( |$)"
 want "a change to internal/engine runs its fast tests" "$out" "^engine_fast=true$"
 
 out="$(plan internal/event/event.go)"
 want "a package that imports it is tested"       "$out" "^pkgs=.*$m/internal/server( |$)"
+want "a dependency of internal/server runs the import rules here" "$out" "^pr_scope_selftest=true$"
 
 # internal/config declares the values of its own keys and internal/encoder is a registry, so what
 # only reads a configuration has nothing of these four to break. An import of one of them from

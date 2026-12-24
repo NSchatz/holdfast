@@ -106,8 +106,8 @@ func TestStorage_APlainDeletionThatLeavesAnEmptyFolderEndsByItself(t *testing.T)
 			if parent {
 				dir = filepath.Join(f.dir, "alien")
 				moveOut(t, f.dir)
+				f.fill(t, dir, 3)
 			}
-			f.fill(t, dir, 3)
 			f.rewalk(t)
 			r := f.retain(t, dir, "film.dat")
 			moveOut(t, dir)

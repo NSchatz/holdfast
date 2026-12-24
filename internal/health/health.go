@@ -16,6 +16,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,14 +52,15 @@ const (
 	// StateRunning is a sweep under way.
 	StateRunning State = "running"
 	// StateWaiting is a sweep that is due or under way and may not start a decode now: the
-	// daemon is paused or the run window, the load cap or the streaming pause says no.
+	// daemon is paused, the run window, the load cap or the streaming pause says no, or all
+	// that is left to check is on storage that is away.
 	StateWaiting State = "waiting"
 )
 
 // Live is the sweeper's in-memory state, which the ledger does not hold.
 type Live struct {
 	State State
-	// Why is the scheduler's reason while State is StateWaiting.
+	// Why is the reason while State is StateWaiting: the scheduler's, or the storage's.
 	Why string
 }
 
@@ -69,6 +72,16 @@ const maxReportedProblems = 20
 // waiting one asks the scheduler again. A minute is ASSUMED to be fine-grained enough for
 // an interval measured in hours and for a run window measured in minutes.
 const DefaultPoll = time.Minute
+
+// Missed is what one pass over the library could not read. The zero value is nothing.
+type Missed struct {
+	// Away is where storage was away. It keeps the sweep from finishing: what was on it is
+	// checked when it is back.
+	Away []string
+	// Unread is what could not be read on storage that is there. It does not hold the sweep:
+	// the last results for it are kept, and it is reported as unreadable.
+	Unread store.HealthUnread
+}
 
 // Sweeper runs the sweep. The zero value is not usable; set every field New sets.
 type Sweeper struct {
@@ -82,7 +95,11 @@ type Sweeper struct {
 	// returns true or offer returns false. It is the engine's own enumeration in the
 	// daemon, so the sweep reads the set a scan would offer: the path filters, the
 	// retention area and the work-in-progress names are kept out exactly as they are there.
-	Sources func(stop func() bool, offer func(path string) bool)
+	// It returns what it could not read.
+	Sources func(stop func() bool, offer func(path string) bool) Missed
+	// Away says where what holds a directory is not the storage it was when the daemon
+	// started, and why; why is "" when it is. nil is storage that never goes away.
+	Away func(dir string) (at, why string)
 	// Decoder is the full decode.
 	Decoder Decoder
 	// MayRun answers whether a NEW decode may start now, and why not. nil always may.
@@ -104,7 +121,7 @@ type Sweeper struct {
 
 // New builds a Sweeper with the production seams.
 func New(interval time.Duration, workers int, ledger store.HealthLedger,
-	sources func(stop func() bool, offer func(path string) bool), dec Decoder, log *slog.Logger) *Sweeper {
+	sources func(stop func() bool, offer func(path string) bool) Missed, dec Decoder, log *slog.Logger) *Sweeper {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -229,6 +246,12 @@ func (s *Sweeper) permitted(ctx context.Context) bool {
 // run starts (sw.ID == 0) or resumes a sweep and drives it to the end of the enumeration.
 // A sweep is FINISHED only when every offered source was checked: a cancelled one, or one
 // whose decoder or ledger failed, stays unfinished and is resumed next time.
+//
+// Nor is it finished while library storage it should have read is away. It checks what is
+// there, waits, and reads the library again once the storage is back; what it has checked
+// already is not decoded again. Until then the last finished sweep stays the last full
+// results, in the report and in the ledger, which drops the checks before the newest
+// FINISHED sweep.
 func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 	if sw.ID == 0 {
 		// A new sweep is not even opened until a decode could start, so a sweep that
@@ -243,23 +266,49 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 		sw = started
 		s.Log.Info("health sweep started", "sweep", sw.ID)
 	} else {
+		if err := s.Ledger.DropKeptHealthChecks(ctx, sw.ID); err != nil {
+			return err
+		}
 		s.Log.Info("health sweep resumed: files it already checked are not decoded again unless they changed",
 			"sweep", sw.ID, "started_at", sw.StartedAt.UTC().Format(time.RFC3339))
 	}
-	s.setLive(Live{State: StateRunning})
+	for {
+		s.setLive(Live{State: StateRunning})
+		missed, err := s.pass(ctx, sw)
+		if err != nil {
+			return err
+		}
+		if len(missed.Away) == 0 {
+			return s.finish(ctx, sw, missed.Unread)
+		}
+		if !s.storageBack(ctx, sw.ID, missed.Away) {
+			return ctx.Err()
+		}
+	}
+}
 
+// pass offers every source to the checks once, and returns what could not be read: what the
+// enumeration says, and where storage was away for a file it offered.
+func (s *Sweeper) pass(ctx context.Context, sw store.HealthSweep) (missed Missed, err error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
-		failMu sync.Mutex
+		mu     sync.Mutex
 		failed error
+		lost   []string
 	)
 	fail := func(err error) {
-		failMu.Lock()
+		mu.Lock()
+		defer mu.Unlock()
+		if gone := (*storageAwayError)(nil); errors.As(err, &gone) {
+			if !slices.Contains(lost, gone.at) {
+				lost = append(lost, gone.at)
+			}
+			return
+		}
 		if failed == nil {
 			failed = err
 		}
-		failMu.Unlock()
 		cancel()
 	}
 
@@ -273,13 +322,13 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 				if runCtx.Err() != nil {
 					continue
 				}
-				if err := s.check(runCtx, sw.ID, p); err != nil {
+				if err := s.check(runCtx, sw, p); err != nil {
 					fail(err)
 				}
 			}
 		}()
 	}
-	s.Sources(func() bool { return runCtx.Err() != nil }, func(p string) bool {
+	missed = s.Sources(func() bool { return runCtx.Err() != nil }, func(p string) bool {
 		select {
 		case paths <- p:
 			return true
@@ -291,17 +340,73 @@ func (s *Sweeper) run(ctx context.Context, sw store.HealthSweep) error {
 	wg.Wait()
 
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return Missed{}, ctx.Err()
 	}
 	if failed != nil {
-		return failed
+		return Missed{}, failed
 	}
-	return s.finish(ctx, sw)
+	missed.Away = append(missed.Away, lost...)
+	return missed, nil
+}
+
+// storageBack waits until the storage at every one of these paths is what it was at the
+// start, reporting false only when ctx ended first. It asks about those paths alone, so a
+// long outage costs a few looks a minute and not a walk of the library. It always waits
+// once, or storage that comes and goes would have the library walked without a pause.
+func (s *Sweeper) storageBack(ctx context.Context, sweepID int64, away []string) bool {
+	for waited := false; ; waited = true {
+		why := ""
+		for _, dir := range away {
+			if at, w := s.away(dir); w != "" {
+				why = "library storage is not what it was at the start: " + at + ": " + w +
+					" (put it back as it was; if it is back already, or the change is meant, restart holdfast)"
+				break
+			}
+		}
+		if why == "" {
+			if waited {
+				s.Log.Info("health sweep continuing: the library storage is back", "sweep", sweepID)
+				return true
+			}
+			why = "library storage was away for part of this sweep; the library is read again for what it held"
+		}
+		s.setLive(Live{State: StateWaiting, Why: why})
+		if !waited {
+			s.Log.Warn("health sweep not finished: library storage was away, so the last finished sweep stays the last full results; "+
+				"what was there has been checked, and the rest is checked when the storage is back",
+				"sweep", sweepID, "why", why,
+				"next", "put the storage back as it was at the start; if it is back already, as another device say, "+
+					"or the change is meant, restart holdfast")
+		}
+		if !s.Wait(ctx, s.Poll) {
+			return false
+		}
+	}
+}
+
+func (s *Sweeper) away(dir string) (at, why string) {
+	if s.Away == nil {
+		return "", ""
+	}
+	return s.Away(dir)
+}
+
+// storageAwayError is a file nothing can be said about, because its storage is away.
+type storageAwayError struct{ at string }
+
+func (e *storageAwayError) Error() string { return "library storage is away at " + e.at }
+
+// storageLost is a *storageAwayError where the storage path is on is away, and nil otherwise.
+func (s *Sweeper) storageLost(path string) error {
+	if at, why := s.away(filepath.Dir(path)); why != "" {
+		return &storageAwayError{at: at}
+	}
+	return nil
 }
 
 // finish marks the sweep finished and tells the reporters.
-func (s *Sweeper) finish(ctx context.Context, sw store.HealthSweep) error {
-	if err := s.Ledger.FinishHealthSweep(ctx, sw.ID, s.Now()); err != nil {
+func (s *Sweeper) finish(ctx context.Context, sw store.HealthSweep, unread store.HealthUnread) error {
+	if err := s.Ledger.FinishHealthSweep(ctx, sw.ID, s.Now(), unread); err != nil {
 		return err
 	}
 	done, ok, err := s.Ledger.LatestHealthSweep(ctx)
@@ -334,44 +439,52 @@ func fingerprintOf(fi fs.FileInfo) fingerprint {
 var errVanished = errors.New("the file is gone")
 
 // check decides one file and records the result. It returns an error only for a fault
-// that should stop the sweep (the decoder could not run, the ledger failed, ctx ended);
-// every property of the FILE is a recorded result instead.
-func (s *Sweeper) check(ctx context.Context, sweepID int64, path string) error {
+// that should stop the sweep (the decoder could not run, the ledger failed, ctx ended) and
+// for a file whose storage is away; every property of the FILE is a recorded result instead.
+func (s *Sweeper) check(ctx context.Context, sw store.HealthSweep, path string) error {
 	fi, err := s.stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := s.storageLost(path); err != nil {
+			return err
+		}
 		// Gone between the listing and now - replaced through a swap's rename is not this,
 		// that leaves a file at the path. Nothing is there to report on.
 		s.Log.Debug("health sweep: an offered file is gone; nothing to check", "file", path)
 		return nil
 	}
 	if err != nil {
-		return s.record(ctx, sweepID, path, fingerprint{}, store.HealthUnreadable,
+		return s.record(ctx, sw, path, fingerprint{}, store.HealthUnreadable,
 			"could not read its attributes: "+err.Error())
 	}
 	fp := fingerprintOf(fi)
 	if !fi.Mode().IsRegular() {
 		// Never opened: opening a FIFO for reading blocks, and a device is not media.
-		return s.record(ctx, sweepID, path, fp, store.HealthUnreadable, "not a regular file ("+fi.Mode().Type().String()+")")
+		return s.record(ctx, sw, path, fp, store.HealthUnreadable, "not a regular file ("+fi.Mode().Type().String()+")")
 	}
-	prior, ok, err := s.Ledger.HealthCheckOf(ctx, sweepID, path)
+	prior, ok, err := s.Ledger.HealthCheckOf(ctx, sw.ID, path)
 	if err != nil {
 		return err
 	}
-	if ok && prior.Size == fp.size && prior.MtimeNS == fp.mtimeNS {
-		return nil // checked already in this sweep, and the bytes are the ones it checked
+	if ok && !prior.CheckedAt.Before(sw.StartedAt) && prior.Size == fp.size && prior.MtimeNS == fp.mtimeNS {
+		// Checked already in this sweep, and the bytes are the ones it checked. A result from
+		// before the sweep started is one an interrupted finish was keeping, and is not a check.
+		return nil
 	}
 	if !s.permitted(ctx) {
 		return ctx.Err()
 	}
 	result, reason, fp, err := s.decode(ctx, path, fp)
 	if errors.Is(err, errVanished) {
+		if err := s.storageLost(path); err != nil {
+			return err
+		}
 		s.Log.Debug("health sweep: a file went away while it was being checked", "file", path)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return s.record(ctx, sweepID, path, fp, result, reason)
+	return s.record(ctx, sw, path, fp, result, reason)
 }
 
 // decode reads the file through the decoder and makes sure the verdict is about ONE set of
@@ -408,12 +521,25 @@ func (s *Sweeper) decode(ctx context.Context, path string, fp fingerprint) (stor
 	return store.HealthUnreadable, "the file changed while it was being decoded, twice", fp, nil
 }
 
-// record writes one result and tells the reporters.
-func (s *Sweeper) record(ctx context.Context, sweepID int64, path string, fp fingerprint,
+// record writes one result and tells the reporters. A file that could not be read or decoded
+// while its storage is away is not a damaged file, and nothing is recorded for it.
+func (s *Sweeper) record(ctx context.Context, sw store.HealthSweep, path string, fp fingerprint,
 	result store.HealthResult, reason string) error {
+	if result != store.HealthOK {
+		if err := s.storageLost(path); err != nil {
+			s.Log.Warn("health sweep: a source did not pass while its storage was away; it is not recorded, and is checked again when the storage is back",
+				"file", path, "result", string(result), "reason", reason, "err", err)
+			return err
+		}
+	}
+	// Never before the sweep started, whatever the clock did since: that is what a kept result is.
+	at := s.Now()
+	if at.Before(sw.StartedAt) {
+		at = sw.StartedAt
+	}
 	if err := s.Ledger.RecordHealthCheck(ctx, store.HealthCheck{
-		SweepID: sweepID, Path: path, Size: fp.size, MtimeNS: fp.mtimeNS,
-		CheckedAt: s.Now(), Result: result, Reason: reason,
+		SweepID: sw.ID, Path: path, Size: fp.size, MtimeNS: fp.mtimeNS,
+		CheckedAt: at, Result: result, Reason: reason,
 	}); err != nil {
 		return err
 	}

@@ -22,7 +22,7 @@ type Report struct {
 	IntervalHours int `json:"interval_hours"`
 	// State is off, idle, running or waiting.
 	State string `json:"state"`
-	// Waiting is why no new decode may start, while State is waiting.
+	// Waiting is why no new decode may start, or which storage is away, while State is waiting.
 	Waiting string `json:"waiting,omitempty"`
 	// NextDueAt is when the next sweep is due, while one is scheduled and none is under way.
 	NextDueAt *int64 `json:"next_due_at"`
