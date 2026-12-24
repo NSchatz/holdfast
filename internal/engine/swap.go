@@ -713,6 +713,9 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			"replacement", replacement, "source_record", srcRec.String(),
 			"replacement_record", replRec.String(), "observed", orNotObserved(dec.Observed)}
 		if retained != "" {
+			// The link may be one an interrupted run took AND recorded. That record would delete it
+			// when its window closes, and it may be the last copy now, so the record goes.
+			e.dropRecordsOf(ctx, f, retained)
 			args = append(args, "original_also_at", retained, "next", "no undo record was written for that link to the original and "+
 				"nothing releases it; `holdfast resolve` names it again")
 		}
@@ -729,6 +732,31 @@ func (e *Engine) handleFailedSwap(ctx context.Context, f, key, tmp, final string
 			StorageClass:     string(cls.Class), StorageType: cls.Type,
 			JobOutcome: out,
 		}, f, replacement, srcRec, replRec)
+	}
+}
+
+// dropRecordsOf drops every live undo record of the link retained, under whatever name the record
+// knows its folder by, so that none of them deletes it when its window closes.
+func (e *Engine) dropRecordsOf(ctx context.Context, f, retained string) {
+	warn := func(err error) {
+		e.Log.Warn("could not drop the undo record of an original that may now exist nowhere else: it is released, and "+
+			"deleted, when its window closes", "file", f, "retained", retained, "err", err)
+	}
+	var rows []store.Retained
+	var err error
+	afterSwap(ctx, func(ctx context.Context) { rows, err = e.Store.ListRetained(ctx) })
+	if err != nil {
+		warn(err)
+		rows = []store.Retained{{SourcePath: f, RetainedPath: retained}} // the one it would be under
+	}
+	for _, r := range rows {
+		if !sameEntry(r.RetainedPath, retained) {
+			continue
+		}
+		afterSwap(ctx, func(ctx context.Context) { err = e.Store.DropRetained(ctx, r.SourcePath, r.RetainedPath) })
+		if err != nil {
+			warn(err)
+		}
 	}
 }
 

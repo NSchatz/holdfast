@@ -93,11 +93,11 @@ func s0177EarlierRetention(t *testing.T, cfgPath, state, src string) store.Retai
 	if err := os.Rename(r.RetainedPath, earlier); err != nil {
 		t.Fatal(err)
 	}
-	r.RetainedPath = earlier
 	// The ledger replaces no live record, so this build's own goes first.
-	if err := st.DropRetained(context.Background(), r.SourcePath); err != nil {
+	if err := st.DropRetained(context.Background(), r.SourcePath, r.RetainedPath); err != nil {
 		t.Fatal(err)
 	}
+	r.RetainedPath = earlier
 	if err := st.Retain(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}

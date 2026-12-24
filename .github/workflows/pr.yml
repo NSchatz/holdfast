@@ -230,6 +230,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.pkgs != ''
     runs-on: ubuntu-latest
+    # Above go test's own -timeout (PR_SHARD_TEST_FLAGS below), which prints every goroutine: a job
+    # that this limit ends prints nothing.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -271,6 +274,8 @@ jobs:
         env:
           PKGS: ${{ needs.plan.outputs.pkgs }}
           PR_SHARD_JSON: ${{ runner.temp }}/pr-shard-${{ matrix.shard }}.json
+          # A package takes under 90 s here, so 6 minutes is a hang and not a slow runner.
+          PR_SHARD_TEST_FLAGS: "-race -timeout 6m"
         run: ./scripts/pr-shard.sh ${{ matrix.shard }} 8 $PKGS
 
       - name: upload the shard's test timings
@@ -290,6 +295,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.engine_fast == 'true'
     runs-on: ubuntu-latest
+    # Above go test's own default -timeout of 10 minutes, which prints every goroutine.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -310,6 +317,17 @@ jobs:
 
       - name: the engine's fast tests (the slice in .gremlins.yaml, -race)
         run: go run ./scripts/mutation-gate slice --package internal/engine --race --lanes 4
+
+      # Not in the slice: it encodes for real, and every mutant would pay for it. go test exits zero
+      # when -run matches nothing, so the step wants to see the test pass. Seconds of work, so 3 minutes
+      # is a stuck ffmpeg: go test then names the test and prints its goroutines, before the step ends.
+      - name: a job's subprocess budget (TestProbeBudget, -race)
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          t=TestProbeBudget_ProgressAddsNoSubprocess
+          go test -race -timeout 3m -count=1 -v -run "^$t\$" ./internal/engine | tee "$RUNNER_TEMP/probe-budget.log"
+          grep -q "^--- PASS: $t " "$RUNNER_TEMP/probe-budget.log"
 
   # The image smoke gate, only when the image's own inputs changed; nightly runs it always.
   # One job per architecture, in parallel: the arm64 build (under QEMU) used to wait for the

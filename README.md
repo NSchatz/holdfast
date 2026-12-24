@@ -300,7 +300,8 @@ server_addr: 0.0.0.0:8080   # compose publishes it on 127.0.0.1 only
 
 See **[docs/docker.md](docs/docker.md)** for volumes, permissions, timezone, GPU passthrough and the
 security posture - and **[docs/migration.md](docs/migration.md)** if you are coming from Tdarr or from the
-Bash transcoder.
+Bash transcoder. **Before you change to a newer image, copy the ledger**: an older build cannot open
+one a newer build has started on. **[docs/upgrading.md](docs/upgrading.md)** has the steps, and the way back.
 
 **From source:**
 

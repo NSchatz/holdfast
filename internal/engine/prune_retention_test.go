@@ -75,6 +75,8 @@ func TestS0168AC8_ARowBeneathAPrunedDirectorySurvivesRetention(t *testing.T) {
 		seedRow(t, ts, p, store.Skipped, &store.Outcome{Reason: SkipLowBitrate})
 	}
 
+	mustWrite(t, filepath.Join(root, "kept.nfo")) // the folder the listed rows are gone from is not empty
+
 	res := prunedWalk(t, eng.Cfg, eng.Log)
 	for _, dir := range res.Coverage {
 		if dir == trash || strings.HasPrefix(dir, trash+string(filepath.Separator)) {
