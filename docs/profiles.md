@@ -636,10 +636,10 @@ source's own aspect ratio before it is encoded, and one at or below it is left a
 the one knob here that makes a replacement a different picture from its source, so it is off
 unless you set it and a root that sets it earns a startup notice saying what that means. With
 `undo_window_hours: 0` - the default, under which a swap is final - a file it would scale is
-SKIPPED unless the root also sets `downscale_acknowledged: true`. The README states the whole
-posture under [its own anchor](../README.md#downscaling-posture), which is the one place it is
-written down; a height that is not a positive EVEN whole number of pixels is refused at start,
-because a 4:2:0 picture, which nearly every film is, has no representation for an odd dimension.
+SKIPPED unless the root also sets `downscale_acknowledged: true`. The whole posture is in
+[docs/features.md](features.md#downscaling-posture), the one place it is written down. A height that is
+not a positive EVEN whole number of pixels is refused at start, because a 4:2:0 picture, which nearly
+every film is, has no representation for an odd dimension.
 
 A rule may not move the VMAF floors or anything else about the perceptual gate: `vmaf_enable`,
 `min_vmaf`, `vmaf_min_pool`, `vmaf_min_chroma`, `vmaf_subsample` and `vmaf_model` inside a rule

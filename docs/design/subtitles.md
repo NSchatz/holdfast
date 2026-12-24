@@ -59,7 +59,7 @@ build without the key computed.
 
 ### Sidecars rename, move and delete nothing
 
-The README's library-manager non-goal is about renaming, moving and deleting files, and a
+The [library-manager non-goal](../features.md#non-goal-library-manager) is about renaming, moving and deleting files, and a
 sidecar does none of those: it is a new file at a name nothing occupies. That is why the key is
 not a reversal of that non-goal (brief I3). It is still a write into a library this tool
 otherwise only replaces files in, so it gets the protections a write there needs: its own gate
