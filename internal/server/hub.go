@@ -45,8 +45,8 @@ var terminal = []store.Status{
 // jobDTO is the wire shape of one job row (a reporting projection of store.Job -
 // fingerprint is intentionally omitted; it is an internal dedup key, not UI data).
 //
-// The outcome fields (TRANSCODE-13) are what makes `GET /api/history` honest: the
-// README has always documented it as returning terminal jobs "with reason", and until
+// The outcome fields (TRANSCODE-13) are what makes `GET /api/history` honest: it is
+// documented as returning terminal jobs with a reason (docs/api-reference.md), and until
 // now there was no reason field to return.
 //
 // The numeric outcome fields are POINTERS and are deliberately NOT `omitempty`: they

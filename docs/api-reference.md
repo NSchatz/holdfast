@@ -3,7 +3,7 @@
 Every endpoint the daemon answers, what every field on a job row means, what the
 whole-ledger figures are computed over, how the ledger is bounded, how to take the
 record elsewhere, and the observability and scheduling surfaces. This is the
-per-field reference `README.md` points at rather than restates.
+per-field reference the other documents point at rather than restate.
 
 ### The HTTP surface
 
@@ -98,7 +98,7 @@ build can record is here, and a token with no row fails the documentation check.
 | `low-bitrate` | the source is below `min_bitrate_kbps`: there is nothing worth reclaiming |
 | `hardlinked` | the source has more than one link and `skip_hardlinked` is on - replacing it by rename would break the link and reclaim nothing |
 | `symlinked-source` | the source is a symbolic link; the swap would replace the LINK and orphan its target |
-| `interlaced` | the source is interlaced and no `deinterlace` is configured for its root (see the README's interlacing posture) |
+| `interlaced` | the source is interlaced and no `deinterlace` is configured for its root ([on request](features.md#interlacing-posture)) |
 | `telecine-cadence` | a deinterlace was configured and the source is telecined, or its cadence could not be established either way. Both need inverse telecine rather than a deinterlace, which this build does not do |
 | `unknown-field-order` | ffprobe could not establish whether the source is progressive or interlaced, so encoding it either way would be a guess |
 | `dolby-vision` | a Dolby Vision source this build does not carry: the job's encoder is not `cpu` (only libx265 carries the RPU), the root is remux-only, or it is profile 5, a profile 8 whose base layer is not HDR10-compatible, another profile, or a configuration record that could not be read ([docs/design/dynamic-hdr.md](design/dynamic-hdr.md)) |

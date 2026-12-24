@@ -935,7 +935,7 @@ func (e *Engine) enforceRetention(ctx context.Context, observed map[string]bool)
 //
 // A library that is not churning has one row per file and every one of them is holding that
 // file out of the encoder, so its ledger is bounded by the library rather than by
-// history_retention_rows (README, "Bounding the ledger").
+// history_retention_rows (docs/api-reference.md, "Bounding the ledger").
 func (e *Engine) rowIsSpent(observed map[string]bool, stillInLibrary, notObserved, storageAway *int64) store.Prunable {
 	return func(path, fingerprint string, _ store.Status) bool {
 		if !observed[filepath.Dir(path)] {

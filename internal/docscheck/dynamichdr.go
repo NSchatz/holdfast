@@ -40,7 +40,7 @@ const (
 	// DynamicHDRDocFile is where the statement lives today. It is named so a failure
 	// points somewhere, and the check is not narrowed to it: the statement is satisfied
 	// by the anchor wherever in the shipped corpus it appears.
-	DynamicHDRDocFile = "README.md"
+	DynamicHDRDocFile = "docs/features.md"
 
 	// AnchorDynamicHDR introduces the statement. The anchor is a FIXED constant, because
 	// a check free to pick its own anchor per run is a check that can be made to pass by
