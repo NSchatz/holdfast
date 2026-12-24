@@ -75,6 +75,14 @@ func (p Profile) AudioSettings() audio.Settings {
 	return s
 }
 
+// WithoutAudio is p with every audio key at its default, so an encode planned from it copies its audio.
+func (p Profile) WithoutAudio() Profile {
+	p.AudioReencode, p.AudioCodec, p.AudioDownmix, p.AudioLoudness = "", "", "", ""
+	p.AudioMonoKbps, p.AudioStereoKbps, p.Audio51Kbps, p.Audio71Kbps = 0, 0, 0, 0
+	p.KeepOriginalAudio = nil
+	return p
+}
+
 func (p Profile) audioKbps() map[audio.Family]int {
 	return map[audio.Family]int{audio.Mono: p.AudioMonoKbps, audio.Stereo: p.AudioStereoKbps,
 		audio.Surround51: p.Audio51Kbps, audio.Surround71: p.Audio71Kbps}

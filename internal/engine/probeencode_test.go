@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/NSchatz/holdfast/internal/config"
 	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/encoder/hwprobe"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/probe"
+	"github.com/NSchatz/holdfast/internal/procwatch"
 )
 
 // A probe's encode is the job's own: every hardware encoder's probe command line comes out of
@@ -65,7 +68,7 @@ func TestProbeEncode_AvailableProbesThroughTheJobsOwnCommandLine(t *testing.T) {
 			stub, log := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "refuse")
 			cfg := baseCfg(t.TempDir())
 			got := hwprobe.Available(context.Background(), stub, ffprobe, spec,
-				ProbeEncode(cfg, stub, probe.New(stub, ffprobe), devices))
+				ProbeEncode(cfg, stub, probe.New(stub, ffprobe), devices, encoder.X265Parallelism{}))
 			if got.Usable() {
 				t.Fatalf("Available through a refusing stub = %+v", got)
 			}
@@ -102,14 +105,14 @@ func TestProbeEncode_A10BitProbeSeesTheDepthTheUploadCarries(t *testing.T) {
 
 	faithful, _ := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "faithful")
 	got := hwprobe.Available(context.Background(), faithful, ffprobe, spec,
-		ProbeEncode(cfg, faithful, probe.New(faithful, ffprobe), hwdevice.Assignment{}))
+		ProbeEncode(cfg, faithful, probe.New(faithful, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
 	if !got.EightBit || !got.TenBit {
 		t.Fatalf("a VAAPI stand-in honouring its upload = %+v, want usable at 8 and 10 bits", got)
 	}
 
 	cuts, _ := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "eight-bit-upload")
 	got = hwprobe.Available(context.Background(), cuts, ffprobe, spec,
-		ProbeEncode(cfg, cuts, probe.New(cuts, ffprobe), hwdevice.Assignment{}))
+		ProbeEncode(cfg, cuts, probe.New(cuts, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
 	if !got.EightBit || got.TenBit {
 		t.Fatalf("a VAAPI stand-in uploading 8-bit surfaces = %+v, want 8-bit only", got)
 	}
@@ -126,10 +129,65 @@ func TestProbeEncode_SoftwareEncodersPassAtBothDepths(t *testing.T) {
 	for _, key := range []string{"cpu", "svtav1"} {
 		spec, _ := encoder.Lookup(key)
 		got := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
-			ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}))
+			ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
 		if !got.EightBit || !got.TenBit || got.Reason != "" {
 			t.Errorf("Available(%s) through the job's command line = %+v", key, got)
 		}
+	}
+}
+
+// libx265 is probed with the parallelism the jobs will run it with, at both depths, and with its own
+// where they are told none.
+func TestProbeEncode_Libx265RunsWithTheJobsParallelism(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	spec, _ := encoder.Lookup("cpu")
+	for want, x265 := range map[string]encoder.X265Parallelism{
+		" -x265-params log-level=error:pools=3:frame-threads=1 ": encoder.X265ParallelismFor(3),
+		" -x265-params log-level=error ":                         {},
+	} {
+		stub, log := hardwareStub(t, ffmpeg, spec.FFmpegCodec, "refuse")
+		hwprobe.Available(context.Background(), stub, ffprobe, spec,
+			ProbeEncode(baseCfg(t.TempDir()), stub, probe.New(stub, ffprobe), hwdevice.Assignment{}, x265))
+		lines := readLines(t, log)
+		if len(lines) != 2 || !strings.Contains(lines[0], want) || !strings.Contains(lines[1], want) {
+			t.Errorf("under %+v the probe ran, want two encodes with%s:\n%s", x265, want, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// The audio keys are no part of a video encoder's probe: with a re-encode and a downmix asked for, both
+// probes run and pass.
+func TestProbeEncode_LeavesTheAudioKeysOut(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	spec, _ := encoder.Lookup("cpu")
+	cfg := baseCfg(t.TempDir())
+	cfg.AudioReencode, cfg.AudioDownmix, cfg.AudioCodec = config.AudioReencodeOn, config.AudioDownmixStereo, "aac"
+	got := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
+		ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
+	if !got.EightBit || !got.TenBit {
+		t.Errorf("a probe under the audio keys = %+v, want usable at both depths", got)
+	}
+}
+
+// A probe that has stopped doing anything is ended by a limit of its own, one minute, and the encoder is
+// judged by the other depth.
+func TestProbeEncode_AStuckProbeIsEnded(t *testing.T) {
+	if probeStall.Limit != time.Minute {
+		t.Errorf("a probe may do nothing for %s, want one minute", probeStall.Limit)
+	}
+	defer func(o procwatch.Options) { probeStall = o }(probeStall)
+	probeStall = quickStall
+	ffmpeg, ffprobe := tools(t)
+	stub := filepath.Join(t.TempDir(), "ffmpeg")
+	script := "#!/bin/sh\ncase \"$*\" in *libx265*yuv420p10le*) ;; *libx265*) exec sleep 300 ;; esac\nexec " + ffmpeg + " \"$@\"\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := encoder.Lookup("cpu")
+	got := hwprobe.Available(context.Background(), stub, ffprobe, spec,
+		ProbeEncode(baseCfg(t.TempDir()), stub, probe.New(stub, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
+	if got.EightBit || !got.TenBit || !strings.Contains(got.Reason, "8-bit: the encode failed: ffmpeg encode: stalled") {
+		t.Errorf("an encoder stuck at 8 bits = %+v, want usable at 10 bits only and the stall named", got)
 	}
 }
 

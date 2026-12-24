@@ -152,7 +152,8 @@ func runWorker(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 		if spec.Hardware {
 			continue
 		}
-		if _, err := probeEncoder(ctx, cfg, ffmpeg, ffprobe, key, hwdevice.Assignment{}); err != nil {
+		// A leased encode is told no libx265 parallelism (docs/design/nodes.md#leasable), so nor is its probe.
+		if _, err := probeEncoder(ctx, cfg, ffmpeg, ffprobe, key, hwdevice.Assignment{}, encoder.X265Parallelism{}); err != nil {
 			log.Info("worker: encoder not offered", "encoder", key, "why", err.Error())
 			continue
 		}

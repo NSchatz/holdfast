@@ -45,6 +45,9 @@ func TestAudioConfig_KeysAreDigestSilentAtTheirDefaults(t *testing.T) {
 			t.Errorf("%s digests like %s", name, other)
 		}
 		seen[d] = name
+		if p.WithoutAudio().Digest() != base.Digest() {
+			t.Errorf("WithoutAudio leaves %s set", name)
+		}
 	}
 	for _, k := range audioKnobs {
 		if !isProfileKnob(k) || !knownKeys[k] {

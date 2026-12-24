@@ -109,3 +109,37 @@ func TestRun_TopLevelAudioReencodeTransformsTheTrack(t *testing.T) {
 		t.Errorf("the film's streams are %v, want hevc and eac3", codecs)
 	}
 }
+
+// TestStartupProbe_AnEncoderThatFailsAtOneDepthIsSaid: a start that goes on with a software encoder
+// whose probe failed at one depth says so, once, with the reason.
+func TestStartupProbe_AnEncoderThatFailsAtOneDepthIsSaid(t *testing.T) {
+	requireWorkingEncoder(t)
+	real, err := exec.LookPath(envOr("HOLDFAST_FFMPEG", "ffmpeg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(t.TempDir(), "ffmpeg")
+	script := "#!/bin/sh\ncase \"$*\" in *libx265*yuv420p10le*) ;; *libx265*) echo no 8-bit encoder >&2; exit 1 ;; esac\n" +
+		"exec " + real + " \"$@\"\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for ffmpeg, want := range map[string]int{stub: 1, real: 0} {
+		code := -1
+		logged := captureStderr(t, func() {
+			code, _ = dispatchWith(t, ffmpeg, "run", "--config", emptyLibraryConfig(t, "preset: ultrafast\n"))
+		})
+		if code != 0 {
+			t.Fatalf("run exited %d:\n%s", code, logged)
+		}
+		said := 0
+		for _, line := range strings.Split(logged, "\n") {
+			if strings.Contains(line, "level=WARN") && strings.Contains(line, "encoder=cpu") && strings.Contains(line, "no 8-bit encoder") {
+				said++
+			}
+		}
+		if said != want {
+			t.Errorf("%d records name the failed depth, want %d:\n%s", said, want, logged)
+		}
+	}
+}

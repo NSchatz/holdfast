@@ -66,13 +66,12 @@ for more than ten seconds, so neither a suspended machine nor a frozen container
 Every start encodes two tiny clips with each encoder it will use
 ([design/hardware.md](design/hardware.md#probe)). These encodes are watched in the same way, with a
 limit of **one minute**. The clip is two small frames in the temporary directory, so no library mount
-that is away for a while can hold it up, and a healthy probe takes a few seconds with the start of a
-hardware device included.
+that is away for a while can hold it up, and a healthy libx265 probe takes a few seconds.
 
 A probe that is ended counts as failed at its bit depth. Where the encoder works at the other depth
-the start goes on, and one record names the reason: at `warn` for a software encoder, in the
-`hardware: encoder probed` line for a hardware one. Where it works at neither, it is treated like any
-encoder that does not work on this host.
+the start goes on, and a record names the reason: at `warn` for a software encoder, whose jobs run
+at both depths all the same, and in the `hardware: encoder probed` line for a hardware one. Where it
+works at neither, it is treated like any encoder that does not work on this host.
 
 <a id="what-is-not-ended"></a>
 

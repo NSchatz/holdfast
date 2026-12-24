@@ -56,7 +56,7 @@ func TestHardwareEncoders_AvailabilityTable(t *testing.T) {
 				t.Fatal(err)
 			}
 			available := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
-				ProbeEncode(config.Config{CRF: 23, Preset: "medium", PixelFormat: "auto"}, ffmpeg, prober, hwdevice.Assign(nodes)))
+				ProbeEncode(config.Config{CRF: 23, Preset: "medium", PixelFormat: "auto"}, ffmpeg, prober, hwdevice.Assign(nodes), encoder.X265Parallelism{}))
 			if !available.Usable() {
 				t.Skipf("%s (%s) not available on this host (no matching GPU/device) - honest skip, not a false green", key, spec.FFmpegCodec)
 				return
