@@ -201,8 +201,8 @@ func TestValidate_RefusesAMaxHeightThisBuildCannotTarget(t *testing.T) {
 // documentation check passing on a statement that had stopped being true.
 func TestMaxHeightDefault_IsReadOffTheShippedDefaults(t *testing.T) {
 	if got := MaxHeightDefault(); got != 0 {
-		t.Errorf("MaxHeightDefault() = %d, want 0 - this build ships NO ceiling, and the README's "+
-			"anchored statement says so", got)
+		t.Errorf("MaxHeightDefault() = %d, want 0 - this build ships NO ceiling, and the "+
+			"anchored statement in docs/features.md says so", got)
 	}
 	c := loadYAML(t, "library_roots:\n  - /mnt/tv\n")
 	if got := rootByPath(t, c, "/mnt/tv").Profile.MaxHeight; got != MaxHeightDefault() {

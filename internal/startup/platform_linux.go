@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/NSchatz/holdfast/internal/diskfree"
+	"github.com/NSchatz/holdfast/internal/fsclass"
 )
 
 // System returns a Platform that reads the real host.
@@ -181,14 +182,18 @@ func (s *system) ProbeWritable(dir string) error {
 
 // FSType names the filesystem type at path.
 //
-// The statfs magic number is the primary source because it needs no mount table
-// and cannot be out of date. It is not sufficient: several types share one magic
-// or have none this build knows, and only the mount table spells a FUSE type's
-// real name. So the table is consulted first for the NAME when it is readable,
-// the magic answers when it is not, and a path whose type ONLY the table could
-// have settled reports ErrMountInfoUnavailable when the table cannot be read -
-// which classifies it `undetermined` and refuses the run unless opted in, rather
-// than guessing.
+// Two sources answer, and neither is enough alone. statfs is asked about the path
+// itself and cannot be out of date, but several types share one number, some have
+// none this build knows, and a 9p share passes on the number of its SERVER's
+// filesystem. The mount table spells every name, a FUSE type's too, but it is read
+// once and matched by path. So the table gives the NAME, and one that is not local
+// always stands. A LOCAL one counts only where statfs finds the same type: a share
+// can be mounted after the table was read, and without usable parent ids the table
+// can answer with a mount that another one hides (mountOf). Where the two differ,
+// and where the table is unreadable or does not list the path, statfs answers. A
+// path whose type ONLY the table could have settled reports ErrMountInfoUnavailable
+// when the table cannot be read - which classifies it `undetermined` and refuses
+// the run unless opted in, rather than guessing.
 //
 // THE TABLE IS KEYED BY THE PATH THE KERNEL WOULD ACT ON, never by the path's
 // spelling. /proc/self/mountinfo lists no symbolic link - the kernel resolves a
@@ -206,22 +211,26 @@ func (s *system) FSType(path string) (string, error) {
 	if s.typeLookup != nil {
 		return s.typeLookup(path)
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
+	magic, err := statfsMagic(path)
+	if err != nil {
 		return "", err
 	}
+	found, known := magicNames[magic]
 	table, tErr := s.mountInfo()
 	resolved, rErr := s.Resolve(path)
 	if tErr == nil && rErr == nil {
-		if name := table.typeFor(resolved); name != "" {
+		name := table.typeFor(resolved)
+		// ext2, ext3 and ext4 share one number.
+		same := name == found || strings.HasPrefix(name, "ext") && found == "ext4"
+		if name != "" && (same || !fsclass.IsRecognisedLocal(name)) {
 			return name, nil
 		}
 	}
 	// The magic number came from a statfs that already followed the link, so it
 	// describes the real storage and is safe to fall back to when the table
-	// cannot be read OR the path cannot be resolved.
-	if name, ok := magicNames[int64(st.Type)]; ok {
-		return name, nil
+	// cannot be read, names another local type, OR the path cannot be resolved.
+	if known {
+		return found, nil
 	}
 	if tErr != nil {
 		return "", ErrMountInfoUnavailable
@@ -229,7 +238,18 @@ func (s *system) FSType(path string) (string, error) {
 	if rErr != nil {
 		return "", rErr
 	}
-	return fmt.Sprintf("unknown(0x%x)", uint64(st.Type)), nil
+	return fmt.Sprintf("unknown(0x%x)", magic), nil
+}
+
+// statfsMagic returns the number statfs gives the filesystem path is on: the low 32 bits, as
+// in fsclass, because a 32-bit build has the field signed. It is a variable so that a test can
+// lay a mount table over a folder of its own.
+var statfsMagic = func(path string) (int64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return int64(uint32(st.Type)), nil
 }
 
 // MountPoint reports whether path is itself the root of a mounted filesystem.
@@ -242,7 +262,8 @@ func (s *system) FSType(path string) (string, error) {
 // is AC2d1's record: a bind mount reached through a symlinked root would match
 // no entry of a table that lists resolved kernel paths, so the walk would not
 // see a mount point there at all, emit no classification record for it, and
-// demand no opt-in for storage the operator was never told about.
+// demand no opt-in for storage the operator was never told about. It asks the
+// same lookup as FSType, so that both answer about one mount.
 func (s *system) MountPoint(path string) (bool, error) {
 	if s.mountLookup != nil {
 		return s.mountLookup(path)
@@ -267,25 +288,30 @@ func (s *system) mountInfo() (*mountTable, error) {
 // unparseable-and-absent paths have a test.
 var mountInfoPath = "/proc/self/mountinfo"
 
-// mountTable is the parsed mount table: each mount point with the filesystem
-// type mounted there, in the file's own order (a later entry over the same point
-// shadows an earlier one).
+// mountTable is the parsed mount table, in the file's own order.
 type mountTable struct {
 	points []mountEntry
-	set    map[string]bool
+	set    map[string]bool // every mount point listed, hidden or not
+	root   mountEntry      // the mount a path lookup of this process starts in
+	tree   bool            // the parent ids can be followed from there
 }
 
 type mountEntry struct {
-	point  string
-	fsType string
+	id, parent int
+	point      string
+	fsType     string
 }
 
 // readMountInfo parses /proc/self/mountinfo. Its fields are, in order: mount id,
 // parent id, major:minor, root, MOUNT POINT, mount options, zero or more
-// optional fields, a "-" separator, FILESYSTEM TYPE, source, super options. An
-// unparseable file is an error rather than a short list, because a half-read
-// mount table would silently answer "not a mount point" for everything after the
-// damage.
+// optional fields, a "-" separator, FILESYSTEM TYPE, source, super options. One
+// ASCII space stands between two of them, and the kernel escapes no other kind of
+// space than that one, a tab and a newline: any other, a no-break space say, is
+// part of a name, which strings.Fields would split. An empty source is an empty
+// field. An unparseable file is an error rather than a short list, because a
+// half-read mount table would silently answer "not a mount point" for everything
+// after the damage. A line that lacks a field, whose ids are no numbers or whose
+// mount point is no absolute path is such damage: the kernel writes none of them.
 func readMountInfo(path string) (*mountTable, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -301,7 +327,7 @@ func readMountInfo(path string) (*mountTable, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.Fields(line)
+		fields := strings.Split(line, " ")
 		sep := -1
 		for i, f := range fields {
 			if f == "-" {
@@ -309,17 +335,68 @@ func readMountInfo(path string) (*mountTable, error) {
 				break
 			}
 		}
-		if sep < 5 || sep+1 >= len(fields) {
+		if sep < 6 || len(fields) < sep+4 || !strings.HasPrefix(fields[4], "/") {
 			return nil, fmt.Errorf("mount table %s: unparseable line %q", path, line)
 		}
+		id, idErr := strconv.Atoi(fields[0])
+		parent, parentErr := strconv.Atoi(fields[1])
+		if idErr != nil || parentErr != nil {
+			return nil, fmt.Errorf("mount table %s: unparseable line %q", path, line)
+		}
+		if parent == id {
+			parent = -1 // none: the first mount of a system is written as its own parent
+		}
 		point := unescapeMountField(fields[4])
-		t.points = append(t.points, mountEntry{point: point, fsType: fields[sep+1]})
+		t.points = append(t.points, mountEntry{id, parent, point, fields[sep+1]})
 		t.set[point] = true
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
+	t.findRoot()
 	return t, nil
+}
+
+// findRoot finds the mount a path lookup of this process starts in, and whether the parent ids
+// can be followed from there. That mount is the only line whose parent is not listed, where that
+// is a line for "/". A process whose root is a plain folder has no such line: its lookups start
+// in a mount the table leaves out, the parent of every line whose parent is not listed.
+//
+// The ids can be followed where every line leads to that root, and at least one of them through
+// another mount. A system that imitates this file for Linux programs may write one parent for
+// all, 0 under FreeBSD and the root in an illumos LX zone, which does not say what is on what.
+func (t *mountTable) findRoot() {
+	parent := map[int]int{}
+	for _, e := range t.points {
+		parent[e.id] = e.parent
+	}
+	var tops []mountEntry
+	for _, e := range t.points {
+		if _, listed := parent[e.parent]; !listed {
+			tops = append(tops, e)
+			if e.parent != tops[0].parent {
+				return
+			}
+		}
+	}
+	if len(tops) == 0 || len(parent) != len(t.points) {
+		return
+	}
+	t.root = mountEntry{id: tops[0].parent}
+	if len(tops) == 1 && tops[0].point == "/" {
+		t.root = tops[0]
+	}
+	nested := false
+	for _, e := range t.points {
+		steps := 0
+		for id := e.id; id != t.root.id; id = parent[id] {
+			if steps++; steps > len(t.points) {
+				return // the parents go round in a circle
+			}
+		}
+		nested = nested || steps > 1
+	}
+	t.tree = nested
 }
 
 // unescapeMountField undoes the octal escaping the kernel applies to the space,
@@ -342,26 +419,53 @@ func unescapeMountField(s string) string {
 	return b.String()
 }
 
-func (t *mountTable) isMountPoint(path string) bool { return t.set[cleanPath(path)] }
-
-// typeFor returns the filesystem type mounted at the longest mount point that
-// contains path, the last such entry winning (a mount over a mount shadows it).
-func (t *mountTable) typeFor(path string) string {
+// isMountPoint reports whether path is the root of the mount it is on. One that is listed there
+// may be hidden, by a mount over a folder above it.
+func (t *mountTable) isMountPoint(path string) bool {
 	p := cleanPath(path)
-	best, bestLen := "", -1
-	for _, e := range t.points {
-		if e.point == p || lexicallyBeneath(p, e.point) {
-			if len(e.point) >= bestLen {
-				best, bestLen = e.fsType, len(e.point)
+	return t.set[p] && t.mountOf(p).point == p
+}
+
+// typeFor returns the type of the mount path is on, or "" where the table does not list it.
+func (t *mountTable) typeFor(path string) string { return t.mountOf(cleanPath(path)).fsType }
+
+// mountOf returns the mount that path, a clean one, is on, or the zero value where the table
+// does not list it. It goes the way the kernel goes: from the root, along the path, and into
+// every mount it meets. So of the mounts on one mount the one nearest the root counts, and what
+// that one hides is never met. Nor is a mount put on "/", because a lookup starts beneath it.
+// Before Linux 4.11 two mounts can have one parent and one point: the first listed is in front.
+//
+// Without usable parent ids the deepest mount point above path answers, the last listed of
+// several there. That may be a hidden mount, so FSType does not take its word for a local type.
+func (t *mountTable) mountOf(path string) mountEntry {
+	var at mountEntry
+	if !t.tree {
+		for _, e := range t.points {
+			if withinResolved(path, e.point) && len(e.point) >= len(at.point) {
+				at = e
 			}
 		}
+		return at
 	}
-	return best
+	at = t.root
+	for {
+		var next mountEntry
+		for _, e := range t.points {
+			if e.parent == at.id && e.point != "/" && withinResolved(path, e.point) &&
+				(next.point == "" || len(e.point) < len(next.point)) {
+				next = e
+			}
+		}
+		if next.point == "" {
+			return at
+		}
+		at = next
+	}
 }
 
 // magicNames maps the statfs magic numbers this build knows to type names. It is
-// the answer when the mount table is unreadable, and the reason an ordinary
-// local host still starts without one.
+// the answer when the mount table is unreadable, the reason an ordinary local host
+// still starts without one, and what a local type in the table is held against.
 //
 // ext2, ext3 and ext4 share magic 0xEF53: the mount table distinguishes them and
 // is consulted first, and this fallback names the family by its current member.
@@ -379,6 +483,7 @@ var magicNames = map[int64]string{
 	0x65735546: "fuse",
 	0x6969:     "nfs",
 	0xFF534D42: "cifs",
+	0xFE534D42: "smb2",
 	0x01021997: "9p",
 	0x00C36400: "ceph",
 	0x73717368: "squashfs",
