@@ -56,7 +56,7 @@ func cropRun(t *testing.T, root string, mutate func(*config.Config), seams func(
 	}
 	st := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, st, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, st, discardLogger())
 	var mu sync.Mutex
 	var events []Event
 	eng.Observer = func(ev Event) {
@@ -90,7 +90,7 @@ func TestCrop_LetterboxReachesTheArgvTheReferenceTheGatesAndTheRow(t *testing.T)
 	st := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
 	var argv []string
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober,
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread,
 		argvObserver: func(a []string) { argv = append([]string(nil), a...) }}
 	eng := New(cfg, prober, enc, st, discardLogger())
 	var req vmaf.Request

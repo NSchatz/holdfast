@@ -99,7 +99,9 @@ no GPU, so every hardware path is proven there on stand-ins; the evidence from a
 ## Settings for part of a library
 
 - `encode_profiles` overrides the top-level encode settings per job. The list is ordered, and the first
-  profile whose `match` glob selects a source wins.
+  profile whose `match` glob selects a source wins. A `match` with a `/` in it is weighed against the file's
+  whole path, and an `exclude_paths` pattern against the path below the library folder: `**/4K/**` in the one
+  and `4K` in the other name the same folder.
 - `bitrate_kbps` swaps the quality target for a target bitrate.
 - `exclude_paths` and `include_paths` say which paths under a root holdfast may touch at all. Both default
   to empty, and exclude wins over include.

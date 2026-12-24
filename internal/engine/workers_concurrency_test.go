@@ -53,7 +53,7 @@ func s0163Copies(t *testing.T, ffmpeg string, paths ...string) int64 {
 func s0163Encoded(t *testing.T, ffmpeg, ffprobe, src string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "encoded.mkv")
-	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: baseCfg(filepath.Dir(src)), Probe: probe.New(ffmpeg, ffprobe)}
+	enc := FFmpegEncoder{FFmpeg: ffmpeg, Cfg: baseCfg(filepath.Dir(src)), Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread}
 	if err := enc.Encode(context.Background(), src, out, nil); err != nil {
 		t.Fatalf("the reference encode: %v", err)
 	}

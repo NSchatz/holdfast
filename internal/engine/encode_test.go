@@ -326,7 +326,7 @@ func TestEncode_RefusesASourceWhoseVideoStreamShapeIsNotEstablished(t *testing.T
 
 	// Anti-vacuity: the same encoder over the same source with a WORKING probe encodes.
 	// Without it, a refusal caused by anything else about this fixture would read as proof.
-	working := FFmpegEncoder{FFmpeg: realFFmpeg, Cfg: cfg, Probe: probe.New(realFFmpeg, realFFprobe)}
+	working := FFmpegEncoder{FFmpeg: realFFmpeg, Cfg: cfg, Probe: probe.New(realFFmpeg, realFFprobe), X265: oneFrameThread}
 	control := filepath.Join(d, "control.mkv")
 	if cerr := working.Encode(context.Background(), src, control, nil); cerr != nil {
 		t.Fatalf("the control encode failed, so the refusal above proves nothing: %v", cerr)

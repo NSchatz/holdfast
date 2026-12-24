@@ -393,7 +393,7 @@ func TestDryRun_RowDoesNotHoldTheFileOutOfARealRun(t *testing.T) {
 			realCfg := cfg
 			realCfg.DryRun = false
 			tc.move(&realCfg)
-			real := New(realCfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: realCfg, Probe: prober}, ts, discardLogger())
+			real := New(realCfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: realCfg, Probe: prober, X265: oneFrameThread}, ts, discardLogger())
 			if err := real.RunOneshot(context.Background()); err != nil {
 				t.Fatalf("real RunOneshot: %v", err)
 			}
@@ -439,7 +439,7 @@ func TestDryRun_APreviewRowIsTellableApartFromACompletedSwap(t *testing.T) {
 	realCfg := baseCfg(realRoot)
 	realCfg.ContainerExt = "source"
 	realTS := newTestStore(t, realRoot)
-	real := New(realCfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: realCfg, Probe: prober}, realTS, discardLogger())
+	real := New(realCfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: realCfg, Probe: prober, X265: oneFrameThread}, realTS, discardLogger())
 	if err := real.RunOneshot(ctx); err != nil {
 		t.Fatalf("real RunOneshot: %v", err)
 	}
@@ -491,7 +491,7 @@ func TestDryRun_ASkipIsTheSameFactARealRunRecords(t *testing.T) {
 
 	realTS := newTestStore(t, root)
 	realEng := New(cfg, probe.New(ffmpeg, ffprobe),
-		FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe)}, realTS, discardLogger())
+		FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: probe.New(ffmpeg, ffprobe), X265: oneFrameThread}, realTS, discardLogger())
 	if err := realEng.RunOneshot(ctx); err != nil {
 		t.Fatalf("real RunOneshot: %v", err)
 	}

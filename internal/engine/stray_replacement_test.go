@@ -50,7 +50,7 @@ func mkHevcFrom(t *testing.T, ffmpeg, src, path, seconds string) {
 	if seconds != "" {
 		args = append(args, "-t", seconds)
 	}
-	args = append(args, "-c:v", "libx265", "-x265-params", "log-level=error", "-crf", "30",
+	args = append(args, "-c:v", "libx265", "-x265-params", "log-level=error:frame-threads=1", "-crf", "30",
 		"-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-f", "matroska", "--", path)
 	ff(t, ffmpeg, args...)
 }
@@ -279,7 +279,7 @@ func TestStrandedReplacement_AWholeLaterRunLeavesItAloneAndStillDoesItsWork(t *t
 	logs := &capturedLog{}
 	broken := unwritableIncidents{Store: real, err: errors.New("simulated: the state dir is on the mount that went read-only")}
 
-	first := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, broken, logs.logger())
+	first := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, broken, logs.logger())
 	first.fsLookup = lookups("nfs")
 	t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
 	first.fsyncPath = func(p string) error {
@@ -323,7 +323,7 @@ func TestStrandedReplacement_AWholeLaterRunLeavesItAloneAndStillDoesItsWork(t *t
 	other := filepath.Join(d, "other.mkv")
 	mkH264(t, ffmpeg, other, "8M")
 
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, real, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, real, discardLogger())
 	if err := next.RunOneshot(ctx); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}

@@ -47,7 +47,7 @@ func buildEngineWithStore(t *testing.T, ffmpeg, ffprobe, root string) (*Engine, 
 	cfg := baseCfg(root) // ContainerExt "mkv": a movie.mp4 source is an ext-change swap
 	ts := newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, ts, discardLogger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, ts, discardLogger())
 	return eng, ts
 }
 
