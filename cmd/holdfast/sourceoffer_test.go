@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/NSchatz/holdfast/internal/config"
+	"github.com/NSchatz/holdfast/internal/encoder"
 	"github.com/NSchatz/holdfast/internal/fsclass"
 	"github.com/NSchatz/holdfast/internal/hwdevice"
 	"github.com/NSchatz/holdfast/internal/server"
@@ -94,7 +95,7 @@ func requireWorkingEncoder(t *testing.T) {
 		t.Skip("ffmpeg not on PATH")
 	}
 	if _, err := probeEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
-		ffmpeg, ffprobe, "cpu", hwdevice.Assignment{}); err != nil {
+		ffmpeg, ffprobe, "cpu", hwdevice.Assignment{}, encoder.X265Parallelism{}); err != nil {
 		t.Skipf("this host's ffmpeg cannot encode with the default encoder, so `serve` cannot start: %v", err)
 	}
 }

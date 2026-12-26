@@ -33,6 +33,23 @@ type s0161Record struct {
 // logged, the argv of the encode of that file, and its exit code.
 func s0161Run(t *testing.T, files map[string]string, extra string) (recs []s0161Record, argv []string, code int) {
 	t.Helper()
+	recs, runs, src, code := s0161RunAll(t, files, extra)
+	for _, args := range runs {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-i" && args[i+1] == src {
+				argv = args
+			}
+		}
+	}
+	if code == 0 && argv == nil {
+		t.Fatalf("the run exited 0 without encoding %s: %v", src, recs)
+	}
+	return recs, argv, code
+}
+
+// s0161RunAll is s0161Run returning the argv of every ffmpeg the child ran, and the library's file.
+func s0161RunAll(t *testing.T, files map[string]string, extra string) (recs []s0161Record, runs [][]string, src string, code int) {
+	t.Helper()
 	real, err := exec.LookPath(envOr("HOLDFAST_FFMPEG", "ffmpeg"))
 	if err != nil {
 		t.Fatalf("::error:: ffmpeg required for the parallelism records: %v", err)
@@ -58,7 +75,7 @@ func s0161Run(t *testing.T, files map[string]string, extra string) (recs []s0161
 			t.Fatal(err)
 		}
 	}
-	src := filepath.Join(lib, "movie.mkv")
+	src = filepath.Join(lib, "movie.mkv")
 	if out, err := exec.Command(real, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=2:size=320x240:rate=10", "-c:v", "libx264", "-preset", "ultrafast",
 		"-b:v", "8M", "-pix_fmt", "yuv420p", "--", src).CombinedOutput(); err != nil {
@@ -115,17 +132,9 @@ func s0161Run(t *testing.T, files map[string]string, extra string) (recs []s0161
 
 	logged, _ := os.ReadFile(argvLog)
 	for _, inv := range strings.Split(string(logged), "---\n") {
-		args := strings.Split(strings.TrimSuffix(inv, "\n"), "\n")
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == "-i" && args[i+1] == src {
-				argv = args
-			}
-		}
+		runs = append(runs, strings.Split(strings.TrimSuffix(inv, "\n"), "\n"))
 	}
-	if code == 0 && argv == nil {
-		t.Fatalf("the run exited 0 without encoding %s:\n%s", src, stderr.String())
-	}
-	return recs, argv, code
+	return recs, runs, src, code
 }
 
 // s0161Attrs reads every key=value pair of a slog TEXT line, unquoting quoted values.

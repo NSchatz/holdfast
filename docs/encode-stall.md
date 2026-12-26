@@ -19,6 +19,10 @@ one frame thread on top. One frame thread alone cost about 5% more time on a 4-c
 0.3% smaller, at the same SSIM (a synthetic 5 second 1080p clip). On a machine with many cores the
 key costs far more, because the rest of them stay idle. holdfast does not set it for you.
 
+The key covers every libx265 encode that `run` and `serve` make: the jobs, and the
+[two probe encodes of each start](#probe). It does not cover a `holdfast worker`. libx265 sizes itself
+there ([design/nodes.md](design/nodes.md#leasable)), so an encode on a node can still get stuck.
+
 ## When an encode is stuck
 
 `internal/procwatch` looks at every encode's ffmpeg, and the processes below it, every five
@@ -54,6 +58,20 @@ a higher limit, because the limit does not measure speed.
 
 Time is not counted while the process is stopped (`SIGSTOP`, a debugger), and one look never counts
 for more than ten seconds, so neither a suspended machine nor a frozen container adds to it.
+
+<a id="probe"></a>
+
+## The probe at start
+
+Every start encodes two tiny clips with each encoder it will use
+([design/hardware.md](design/hardware.md#probe)). These encodes are watched in the same way, with a
+limit of **one minute**. The clip is two small frames in the temporary directory, so no library mount
+that is away for a while can hold it up, and a healthy libx265 probe takes a few seconds.
+
+A probe that is ended counts as failed at its bit depth. Where the encoder works at the other depth
+the start goes on, and a record names the reason: at `warn` for a software encoder, whose jobs run
+at both depths all the same, and in the `hardware: encoder probed` line for a hardware one. Where it
+works at neither, it is treated like any encoder that does not work on this host.
 
 <a id="what-is-not-ended"></a>
 

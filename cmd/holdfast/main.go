@@ -672,7 +672,14 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 	// node this host assigned to the encoder (docs/design/hardware.md#detection), so the
 	// devices are found first and stated once.
 	devices := discoverDevices(log)
-	checks := encoderChecks{cfg: cfg, ffmpeg: ffmpeg, ffprobe: ffprobe, devices: devices, log: log}
+	// The parallelism every libx265 encode of this run is told to use, derived ONCE, here: the
+	// x265_cpus key where it names a figure, otherwise the CPU quota of this process's own
+	// cgroup, otherwise nothing and libx265's own defaults. Before the checks, because their
+	// probes run with it as the jobs do. It is derived here rather than in engine.New because
+	// `plan` and `analyze` build an engine too, and neither encodes a file for a parallelism
+	// line to be about.
+	x265 := engine.DeriveX265(cfg.X265CPUs, envOr(engine.CgroupRootEnv, ""))
+	checks := encoderChecks{cfg: cfg, ffmpeg: ffmpeg, ffprobe: ffprobe, devices: devices, x265: x265.Parallelism, log: log}
 	for _, e := range distinctBy(cfg, func(p config.Profile) string { return p.Encoder + "\x00" + p.HWFallbackMode() }) {
 		key, fallback, _ := strings.Cut(e.key, "\x00")
 		if err := checks.require(context.Background(), key, fallback, e.where); err != nil {
@@ -784,12 +791,7 @@ func buildEngine(cfg *config.Config, log *slog.Logger, stderr io.Writer, scope c
 		}
 	}
 
-	// The parallelism every libx265 encode of this run is told to use, derived ONCE, here,
-	// and stated once: the x265_cpus key where it names a figure, otherwise the CPU quota
-	// of this process's own cgroup, otherwise nothing and libx265's own defaults. It is
-	// derived here rather than in engine.New because `plan` and `analyze` build an engine
-	// too, and neither encodes a file for a parallelism line to be about.
-	x265 := engine.DeriveX265(cfg.X265CPUs, envOr(engine.CgroupRootEnv, ""))
+	// The libx265 parallelism derived above, stated once.
 	x265.Announce(log)
 	// The resident-memory bound every encode of this run is held to, from the same cgroup
 	// mount, derived once and stated once: the limit and the threshold where one is set, and
@@ -877,8 +879,10 @@ func orNone(node, why string) string {
 // node this host assigned. An encoder that needs a node and got none says why beside the
 // probe's own reason, because "Device creation failed" does not tell an operator that the
 // container was never given /dev/dri, or was given it without the group that may open it.
-func probeEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment) (hwprobe.Capability, error) {
-	probeWith := engine.ProbeEncode(*cfg, ffmpeg, probe.New(ffmpeg, ffprobe), devices)
+// x265 is the libx265 parallelism the jobs that follow run with.
+func probeEncoder(ctx context.Context, cfg *config.Config, ffmpeg, ffprobe, key string, devices hwdevice.Assignment,
+	x265 encoder.X265Parallelism) (hwprobe.Capability, error) {
+	probeWith := engine.ProbeEncode(*cfg, ffmpeg, probe.New(ffmpeg, ffprobe), devices, x265)
 	_, c, err := hwprobe.RequireAvailable(ctx, ffmpeg, ffprobe, key, probeWith)
 	if err == nil {
 		return c, nil
@@ -901,7 +905,9 @@ type encoderChecks struct {
 	cfg             *config.Config
 	ffmpeg, ffprobe string
 	devices         hwdevice.Assignment
-	log             *slog.Logger
+	// x265 is left zero by `plan`, which probes hardware encoders only.
+	x265 encoder.X265Parallelism
+	log  *slog.Logger
 
 	hardware engine.Hardware
 	errs     map[string]error
@@ -920,11 +926,15 @@ func (c *encoderChecks) probe(ctx context.Context, key string) (hwprobe.Capabili
 			return got, c.errs[key]
 		}
 	}
-	got, err := probeEncoder(ctx, c.cfg, c.ffmpeg, c.ffprobe, key, c.devices)
+	got, err := probeEncoder(ctx, c.cfg, c.ffmpeg, c.ffprobe, key, c.devices, c.x265)
 	if known && spec.Hardware {
 		c.hardware[key], c.errs[key] = got, err
 		c.log.Info("hardware: encoder probed", "encoder", key, "8bit", got.EightBit, "10bit", got.TenBit,
 			"why", got.Reason)
+	} else if err == nil && got.Reason != "" {
+		// Without this a probe that was ended for doing nothing is a minute nobody explains.
+		c.log.Warn("encoder probed: it works at one bit depth only", "encoder", key, "8bit", got.EightBit,
+			"10bit", got.TenBit, "why", got.Reason)
 	}
 	return got, err
 }

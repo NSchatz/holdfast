@@ -981,7 +981,9 @@ dry_run: false
 #                            #   cgroup. It is per encode and never divided by workers.
 #                            #   Whole numbers 0-1024; anything else refuses to start.
 #                            #   The figure in force, and where it came from, is logged
-#                            #   once at start.
+#                            #   once at start. It covers every libx265 encode `run` and
+#                            #   `serve` make, the probe encodes at start included. A
+#                            #   `holdfast worker` does not read it.
 # queue_order: path          # the order those workers are fed in. One of
 #                            #   path|largest|smallest|newest|oldest|savings_per_hour;
 #                            #   any other value, including an empty one, is a startup
