@@ -25,6 +25,8 @@ ffmpeg -f lavfi -i testsrc2=duration=20:size=1280x720:rate=24 -f lavfi -i sine=d
 `.holdfast-undo` folder as they are: the original may still be there ([docs/undo.md](docs/undo.md)).
 Put "data loss" in the title.
 
+**A security hole** does not go into an issue: [SECURITY.md](SECURITY.md) says where it goes.
+
 ## Proposing a change
 
 For anything larger than a small fix, open an issue before you write it. Much has been decided
