@@ -129,7 +129,7 @@ func TestProbeEncode_SoftwareEncodersPassAtBothDepths(t *testing.T) {
 	for _, key := range []string{"cpu", "svtav1"} {
 		spec, _ := encoder.Lookup(key)
 		got := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
-			ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
+			ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, oneFrameThread))
 		if !got.EightBit || !got.TenBit || got.Reason != "" {
 			t.Errorf("Available(%s) through the job's command line = %+v", key, got)
 		}
@@ -163,7 +163,7 @@ func TestProbeEncode_LeavesTheAudioKeysOut(t *testing.T) {
 	cfg := baseCfg(t.TempDir())
 	cfg.AudioReencode, cfg.AudioDownmix, cfg.AudioCodec = config.AudioReencodeOn, config.AudioDownmixStereo, "aac"
 	got := hwprobe.Available(context.Background(), ffmpeg, ffprobe, spec,
-		ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
+		ProbeEncode(cfg, ffmpeg, probe.New(ffmpeg, ffprobe), hwdevice.Assignment{}, oneFrameThread))
 	if !got.EightBit || !got.TenBit {
 		t.Errorf("a probe under the audio keys = %+v, want usable at both depths", got)
 	}
@@ -177,6 +177,7 @@ func TestProbeEncode_AStuckProbeIsEnded(t *testing.T) {
 	}
 	defer func(o procwatch.Options) { probeStall = o }(probeStall)
 	probeStall = quickStall
+	probeStall.Limit = 5 * time.Second // the probe at 10 bits is a real encode, on a busy machine too
 	ffmpeg, ffprobe := tools(t)
 	stub := filepath.Join(t.TempDir(), "ffmpeg")
 	script := "#!/bin/sh\ncase \"$*\" in *libx265*yuv420p10le*) ;; *libx265*) exec sleep 300 ;; esac\nexec " + ffmpeg + " \"$@\"\n"
@@ -185,7 +186,7 @@ func TestProbeEncode_AStuckProbeIsEnded(t *testing.T) {
 	}
 	spec, _ := encoder.Lookup("cpu")
 	got := hwprobe.Available(context.Background(), stub, ffprobe, spec,
-		ProbeEncode(baseCfg(t.TempDir()), stub, probe.New(stub, ffprobe), hwdevice.Assignment{}, encoder.X265Parallelism{}))
+		ProbeEncode(baseCfg(t.TempDir()), stub, probe.New(stub, ffprobe), hwdevice.Assignment{}, oneFrameThread))
 	if got.EightBit || !got.TenBit || !strings.Contains(got.Reason, "8-bit: the encode failed: ffmpeg encode: stalled") {
 		t.Errorf("an encoder stuck at 8 bits = %+v, want usable at 10 bits only and the stall named", got)
 	}

@@ -72,7 +72,7 @@ func TestStartupProbe_TopLevelAudioKeysDoNotStopAStart(t *testing.T) {
 		"every key":   everyAudioKey,
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfgPath := emptyLibraryConfig(t, "preset: ultrafast\n"+keys)
+			cfgPath := emptyLibraryConfig(t, oneFrameThread+"preset: ultrafast\n"+keys)
 			if code, said := dispatchWith(t, envOr("HOLDFAST_FFMPEG", "ffmpeg"), "run", "--config", cfgPath); code != 0 {
 				t.Errorf("run exited %d:\n%s", code, said)
 			}
@@ -127,7 +127,7 @@ func TestStartupProbe_AnEncoderThatFailsAtOneDepthIsSaid(t *testing.T) {
 	for ffmpeg, want := range map[string]int{stub: 1, real: 0} {
 		code := -1
 		logged := captureStderr(t, func() {
-			code, _ = dispatchWith(t, ffmpeg, "run", "--config", emptyLibraryConfig(t, "preset: ultrafast\n"))
+			code, _ = dispatchWith(t, ffmpeg, "run", "--config", emptyLibraryConfig(t, oneFrameThread+"preset: ultrafast\n"))
 		})
 		if code != 0 {
 			t.Fatalf("run exited %d:\n%s", code, logged)

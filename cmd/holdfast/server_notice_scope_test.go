@@ -152,7 +152,7 @@ func hostCanServe() bool {
 		return false
 	}
 	_, err := probeEncoder(context.Background(), &config.Config{Encoder: "cpu", CRF: 28, Preset: "ultrafast", PixelFormat: "auto"},
-		ffmpeg, envOr("HOLDFAST_FFPROBE", "ffprobe"), "cpu", hwdevice.Assignment{}, encoder.X265Parallelism{})
+		ffmpeg, envOr("HOLDFAST_FFPROBE", "ffprobe"), "cpu", hwdevice.Assignment{}, encoder.X265ParallelismFor(3))
 	return err == nil
 }
 
