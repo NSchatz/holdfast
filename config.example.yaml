@@ -236,7 +236,11 @@ dry_run: false
 #
 # The language lists are ISO 639-2 codes compared case-insensitively against a stream's
 # own language tag; empty (the default) keeps every stream of that type. A code that is
-# not three alphabetic characters is refused at startup.
+# not three alphabetic characters is refused at startup. Where a language has two codes,
+# either one finds it: deu keeps a track the file tags ger, or de.
+#
+# `holdfast plan` counts the tracks these settings would leave out, by language. Look at it
+# before the first run: a swap removes them with the original.
 #
 # A stream with NO language tag, an empty one, or the undefined code `und` is KEPT
 # whatever a list says: an untagged track is more often the main audio than not.

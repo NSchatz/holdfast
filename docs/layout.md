@@ -25,6 +25,7 @@ Where each part of the repository lives and what it owns.
 - `internal/deinterlace`, `internal/downscale` - what a `deinterlace` or a `max_height` value means: one filter
   expression the encoder, the perceptual gate and the terminal row all read.
 - `internal/vmaf` - libvmaf via ffmpeg; the perceptual gate.
+- `internal/language` - which codes name one language (`ger`, `deu` and `de`), for whatever compares two tags.
 - `internal/audio` - the audio plan: which tracks are re-encoded or downmixed, the codec and layout
   matrix, two-pass loudness, and the audio gates' arithmetic.
 - `internal/subtitle` - the text subtitle sidecars `subtitle_sidecars: text` writes, and their gate.

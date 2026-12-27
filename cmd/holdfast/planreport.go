@@ -336,7 +336,12 @@ func (g *planGroup) finish(sample store.Spread, noHistory string) {
 	for _, token := range extra {
 		g.SkippedByGuard = append(g.SkippedByGuard, bucket{Key: token, Count: g.guards[token]})
 	}
-	slices.SortStableFunc(g.DroppedTracks, func(a, b *droppedTracks) int { return cmp.Compare(b.Tracks, a.Tracks) })
+	for _, d := range g.DroppedTracks {
+		slices.Sort(d.Tags)
+	}
+	slices.SortStableFunc(g.DroppedTracks, func(a, b *droppedTracks) int {
+		return cmp.Or(cmp.Compare(b.Tracks, a.Tracks), strings.Compare(a.Type, b.Type), slices.Compare(a.Tags, b.Tags))
+	})
 	g.Projection = projectReclaim(g.Eligible.Bytes, sample, noHistory)
 }
 

@@ -105,7 +105,8 @@ clipping, and the default matrix matches the conventional Lo/Ro fold (ASSUMED: t
 downmix leaves LFE out). Normalising its loudness afterwards recovers the level the matrix gives
 up. One downmix is added per language, from the first carried surround track that is not
 commentary, and none where a stereo track of that language is already carried: a second stereo
-track of the same programme would cost bytes for nothing.
+track of the same programme would cost bytes for nothing. Tracks tagged `ger` and `deu` are of one
+language here as they are to a [language list](../profiles.md#stream-selection).
 
 ## Why two passes, and why the mode is read back
 

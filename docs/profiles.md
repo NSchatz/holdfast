@@ -706,6 +706,18 @@ characters - rather than against a registry, so `english` and `en` are refused a
 and a code this build has never heard of is not. An empty list means the same thing an
 absent key means: every stream of that type is carried.
 
+**A list names languages, and a language can have more than one code.** ISO 639-2 has two for
+twenty of them: a Matroska file says `ger`, `fre` or `dut` where an MP4 file says `deu`, `fra`
+or `nld`. Write either one, and a track tagged with the other is kept too. So is a track that
+carries the two-letter code, with or without a region (`de`, `pt-BR`). Any other tag names only
+what it spells: `nob` is not `nor`, so list both if your files carry both. The replacement and
+the row keep each tag the way the source wrote it.
+
+**See what would go before it goes.** `holdfast plan` counts the tracks these settings would
+leave out of the replacements, by type and language (`dropped_tracks` in the JSON document),
+and the log names them once for each job. A swap removes them with the original, and only the
+[undo window](undo.md) can bring them back.
+
 A stream with no language tag, an empty one, or the undefined code und
 **is kept whatever a list says**. Containers spell "unknown" both ways, and an untagged
 track is more often the main audio than not - so this is the fail-safe direction, and it
@@ -746,8 +758,8 @@ track carries. An added track (a downmix, a kept original's re-encode) is never 
 Where no kept track qualifies (none is in the language, the selection dropped it, or it is
 commentary or re-encoded), audio is decided exactly as if the key were unset, by the rule
 above. Subtitles are never decided by it. The code is one ISO-639-2 code in the form a
-language list takes (three letters, compared case-insensitively; `english` and `en` are
-refused at startup, naming the key). It may be written at the top level and inside a
+language list takes, and finds a track by any of its language's codes as a list does (three
+letters, compared case-insensitively; `english` and `en` are refused at startup, naming the key). It may be written at the top level and inside a
 `library_roots` entry, where the entry's value replaces the inherited one, and it is a profile
 knob: setting it moves the root's digest, and leaving it unset moves nothing, so a
 configuration that does not name it builds exactly the command line it always built.

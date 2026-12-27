@@ -27,9 +27,9 @@ type Stream struct {
 	// "attachment", "data".
 	Type string
 	// Language is the `language` stream tag FOLDED for comparison: trimmed and
-	// lowercased. It is what a language list is matched against and what the intended-map
-	// gate counts, because a match is case-insensitive and a container writes the code in
-	// whatever case its muxer chose. "" is an ABSENT tag, which is not the same fact as
+	// lowercased. It is what a language list is matched against (by language.Key, which reads
+	// the several codes of one language as one) and what the intended-map gate counts, as it
+	// stands, because a container writes the code in whatever case its muxer chose. "" is an ABSENT tag, which is not the same fact as
 	// the undefined code "und" even though a selection treats them the same way.
 	Language string
 	// SourceLanguageTag is the same tag AS THE SOURCE SPELLED IT, trimmed and otherwise

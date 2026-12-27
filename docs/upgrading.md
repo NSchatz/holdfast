@@ -123,6 +123,12 @@ tries again and repeats it, so stop it while you look.
 - **The default audio or subtitle track of a new encode can differ.** If a language selection
   drops the default track, another kept track takes its place, and a source with no default track
   no longer gains one: [stream selection](profiles.md#stream-selection).
+- **`ger` and `deu` are one language.** `audio_languages`, `subtitle_languages` and
+  `default_audio_language` find a track by any code of its language, so a track they used to miss
+  is kept. A file with no audio in the list keeps all its audio, so one that was kept whole only
+  because its `ger` did not match `deu` now keeps German and loses the rest. The default flag can
+  move for the same reason. `holdfast plan` counts what would go:
+  [stream selection](profiles.md#stream-selection).
 - **A new ledger is readable by holdfast's own account only** (mode `0600`). **Yours keeps the
   mode it has.** After a new install, or if you start again with an empty ledger, a backup or an
   `export` that runs as another account needs access of its own:
