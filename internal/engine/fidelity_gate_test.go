@@ -111,7 +111,7 @@ func fidelityRunFrom(t *testing.T, mkSrc func(t *testing.T, ffmpeg, path string)
 	}
 	st = newTestStore(t, root)
 	prober := probe.New(ffmpeg, ffprobe)
-	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}
+	var enc Encoder = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}
 	if mkEnc != nil {
 		enc = mkEnc(cfg, prober)
 	}

@@ -182,7 +182,7 @@ func TestRegress0008F70_AnExtChangingAppliedSwapIsHeldWithNoRecordAtAll(t *testi
 	prober := probe.New(ffmpeg, ffprobe)
 	logs := &capturedLog{}
 	broken := unwritableIncidents{Store: real, err: errors.New("simulated: the job store cannot be written")}
-	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, broken, logs.logger())
+	eng := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, broken, logs.logger())
 	eng.renameFn = applyingRename(errSwap)
 	eng.fsLookup = lookups("nfs")
 	if err := eng.RunOneshot(context.Background()); err != nil {
@@ -219,7 +219,7 @@ func TestRegress0008F70_AnExtChangingAppliedSwapIsHeldWithNoRecordAtAll(t *testi
 
 	// AC15i: a LATER run with a WRITABLE store leaves it alone - not enumerated, not
 	// encoded, not deleted, not swept as a stale temp.
-	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober}, real, discardLogger())
+	next := New(cfg, prober, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread}, real, discardLogger())
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatalf("later RunOneshot: %v", err)
 	}

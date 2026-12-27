@@ -55,7 +55,7 @@ func mkHevcOf(t *testing.T, ffmpeg, src, out, meta string) {
 	default:
 		args = append(args, "-i", meta, "-map", "0:v:0", "-map_chapters", "1")
 	}
-	ff(t, ffmpeg, append(args, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+	ff(t, ffmpeg, append(args, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:frame-threads=1",
 		"-pix_fmt", "yuv420p10le", "--", out)...)
 }
 

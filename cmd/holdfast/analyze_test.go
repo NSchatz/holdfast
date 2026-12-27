@@ -47,7 +47,7 @@ func encodeFixtureFrames(t *testing.T, path, codec, size, pixFmt, frames string)
 	}
 	out, err := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
 		"-i", "testsrc2=duration=12:size="+size+":rate=5", "-frames:v", frames,
-		"-c:v", codec, "-preset", "ultrafast", "-pix_fmt", pixFmt, "--", path).CombinedOutput()
+		"-c:v", codec, "-threads", "1", "-preset", "ultrafast", "-pix_fmt", pixFmt, "--", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("build fixture %s (%s %s %s): %v\n%s", path, codec, size, pixFmt, err, out)
 	}

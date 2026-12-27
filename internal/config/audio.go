@@ -29,7 +29,7 @@ const (
 	AudioOff = "off"
 	// AudioReencodeOn re-encodes every carried lossless track to audio_codec.
 	AudioReencodeOn = "on"
-	// AudioDownmixStereo adds a stereo downmix of a surround track (docs/design/audio.md#downmix).
+	// AudioDownmixStereo adds a stereo downmix of a surround track (docs/design/audio.md).
 	AudioDownmixStereo = "stereo"
 	// AudioLoudnessR128 normalises every re-encoded and added track to EBU R 128 in two passes.
 	AudioLoudnessR128 = "ebu_r128"

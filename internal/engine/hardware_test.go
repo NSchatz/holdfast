@@ -145,7 +145,7 @@ func TestAuto_NoUsableHardwareSkipsThenFallsBackToSoftware(t *testing.T) {
 		c := baseCfg(d)
 		c.Encoder, c.HWFallback = encoder.Auto, config.HWFallbackSoftware
 		return c
-	}(), eng.Probe, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: baseCfg(d), Probe: eng.Probe}, st, discardLogger())
+	}(), eng.Probe, FFmpegEncoder{FFmpeg: ffmpeg, Cfg: baseCfg(d), Probe: eng.Probe, X265: oneFrameThread}, st, discardLogger())
 	next.Hardware = none
 	if err := next.RunOneshot(context.Background()); err != nil {
 		t.Fatal(err)

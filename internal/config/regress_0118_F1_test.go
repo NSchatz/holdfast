@@ -46,7 +46,7 @@ func TestRegress0118F1_TheShippedExampleDoesNotRestateTheRetiredDownscalingNonGo
 		t.Errorf("config.example.yaml still says %q. That is the downscaling non-goal stated in a "+
 			"SECOND document, and it contradicts the build: a root or a rule may set max_height, and "+
 			"a replacement made under it is a smaller picture than the source the swap then deletes. "+
-			"The posture is anchored in README.md under %q and belongs nowhere else",
+			"The posture is anchored in docs/features.md under %q and belongs nowhere else",
 			retired, "downscaling-posture")
 	}
 

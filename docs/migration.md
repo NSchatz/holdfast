@@ -132,7 +132,7 @@ replacement of it. Read this before you switch.
   transformations this tool will make on request are deinterlacing, an output height ceiling,
   cropping black bars (`crop: auto`) and the audio keys - re-encoding lossless audio tracks, an added stereo downmix and two-pass EBU R128
   loudness ([docs/design/audio.md](design/audio.md)) - each off by default and each stated in full
-  in the [README's non-goals](../README.md#non-goals).
+  in [docs/features.md](features.md#on-request).
 
 <a id="server-and-nodes"></a>
 

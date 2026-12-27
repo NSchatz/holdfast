@@ -241,7 +241,7 @@ func runSelection(t *testing.T, ffmpeg, ffprobe string, cfg config.Config, enc E
 	prober := probe.New(ffmpeg, ffprobe)
 	ts := newTestStore(t, filepath.Dir(cfg.LibraryRoots[0]))
 	if enc == nil {
-		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, argvObserver: argv.record}
+		enc = FFmpegEncoder{FFmpeg: ffmpeg, Cfg: cfg, Probe: prober, X265: oneFrameThread, argvObserver: argv.record}
 	}
 	eng := New(cfg, prober, enc, ts, discardLogger())
 	eng.planObserver = plans.record

@@ -359,7 +359,7 @@ func TestS0163_AC13_RestoreListsEveryRetentionOfConcurrentSwapsInOneDirectory(t 
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfgBody := "library_roots:\n  - " + lib + "\nstate_dir: " + filepath.Join(dir, "state") +
-		"\nvmaf_enable: false\nmin_bitrate_kbps: 0\npreset: ultrafast\nworkers: 3\nundo_window_hours: 24\n"
+		"\nvmaf_enable: false\nmin_bitrate_kbps: 0\npreset: ultrafast\nworkers: 3\nundo_window_hours: 24\n" + oneFrameThread
 	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
