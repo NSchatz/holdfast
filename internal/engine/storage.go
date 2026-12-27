@@ -369,7 +369,7 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 func (g *storageGuard) nameGone(name string) bool {
 	top := filepath.Clean(name)
 	for {
-		if _, point := g.point(top); point || g.mounted[top] {
+		if g.mountMet(top) {
 			return false
 		}
 		above := filepath.Dir(top)
@@ -399,6 +399,19 @@ func (g *storageGuard) nameGone(name string) bool {
 	}
 	_, err := os.Lstat(top)
 	return notThere(err) && present()
+}
+
+// mountMet reports whether a mount was met at path, under this name of its folder or another.
+func (g *storageGuard) mountMet(path string) bool {
+	names := []string{path}
+	if g.walk != nil {
+		others, _ := g.walk.OtherNames(path)
+		names = append(names, others...)
+	}
+	return slices.ContainsFunc(names, func(name string) bool {
+		_, point := g.point(name)
+		return point || g.mounted[name]
+	})
 }
 
 // emptyAbove finds the nearest folder at or above dir that is there, and reports it, and why it
