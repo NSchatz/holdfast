@@ -92,8 +92,8 @@ func Open(path string) (*SQLite, error) {
 	// run, which is always safe. Default (FULL) fsyncs every single commit, which
 	// under concurrent workers serializes on disk latency badly enough to make the
 	// worker pool pointless.
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", uriPath(path))
-	db, err := sql.Open("sqlite", dsn)
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)%s", uriPath(path), labTxLock())
+	db, err := sql.Open(labDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %q: %w", path, err)
 	}
@@ -172,7 +172,7 @@ func OpenSnapshot(path string) (*SQLite, error) {
 	// shared helper that sometimes sets it would make "did this open create a file?"
 	// a question about an argument rather than about which function was called.
 	dsn := fmt.Sprintf("file:%s?mode=ro&immutable=1&_pragma=query_only(1)", uriPath(path))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(labDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %q as an unchanging snapshot: %w", path, err)
 	}
@@ -193,7 +193,7 @@ func openReadOnlyDB(path string) (*sql.DB, error) {
 	// the header, and a reader has no business setting either. query_only is belt and
 	// braces beside mode=ro, and it costs nothing.
 	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)", uriPath(path))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(labDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %q read-only: %w", path, err)
 	}

@@ -78,7 +78,7 @@ func openExclusive(path string, upgrade bool) (*SQLite, error) {
 	// recorded in the file itself: a ledger Open wrote is WAL already.
 	dsn := fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(1000)&_pragma=locking_mode(EXCLUSIVE)"+
 		"&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", uriPath(path))
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(labDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %q exclusively: %w", path, err)
 	}
