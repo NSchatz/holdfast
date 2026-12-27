@@ -18,12 +18,12 @@ import (
 // it was.
 func again(t *testing.T, s *Storage) Walk {
 	t.Helper()
-	covered, entered, accepted := len(s.covered), len(s.entered), len(s.accepted)
+	covered, entered, accepted, names := len(s.covered), len(s.entered), len(s.accepted), allNames(s)
 	w, err := s.Rewalk(context.Background(), goneFrom(s))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.covered) != covered || len(s.entered) != entered || len(s.accepted) != accepted {
+	if len(s.covered) != covered || len(s.entered) != entered || len(s.accepted) != accepted || !reflect.DeepEqual(allNames(s), names) {
 		t.Error("the walk wrote to the record it was given")
 	}
 	seen := map[Region]string{}
@@ -50,6 +50,15 @@ func again(t *testing.T, s *Storage) Walk {
 		t.Errorf("%d listings for %d covered folders", len(w.Entries), len(w.Coverage))
 	}
 	return w
+}
+
+// allNames copies what s knows of folders with more than one name, the groups included.
+func allNames(s *Storage) map[string][]string {
+	out := map[string][]string{}
+	for name, group := range s.names {
+		out[name] = slices.Clone(group)
+	}
+	return out
 }
 
 // goneFrom is what the engine's guard answers, by what s holds of the roots and mounts: what is
@@ -810,5 +819,106 @@ func TestRewalk_ARefusalIsTheSameAfterARemount(t *testing.T) {
 	second := leftOut(again(t, s), "/srv/media/tv/show")
 	if first == nil || second == nil || first.Detail != second.Detail {
 		t.Errorf("mounted twice, it is refused with %v and with %v", first, second)
+	}
+}
+
+// knownAs checks every name s knows a file by, the one it is asked by left out.
+func knownAs(t *testing.T, when string, s *Storage, file string, want ...string) {
+	t.Helper()
+	got, all := s.OtherNames(file)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !all || !slices.Equal(got, want) {
+		t.Errorf("%s: %s is also known as\n%v (all of them: %v), want\n%v", when, file, got, all, want)
+	}
+}
+
+// What the ledger holds a film by can be written under any name of its folder, so a later walk
+// keeps the names it meets as the start keeps its own.
+func TestRewalk_KeepsTheNamesItMeets(t *testing.T) {
+	const tv, copied = "/srv/media/tv/show/a.mkv", "/srv/media/u-copy/show/a.mkv"
+	f, s := admitFixture(t)
+	knownAs(t, "at the start", s, tv, copied)
+	f.symlink("/srv/media/z-tv", "/srv/media/tv")
+	f.bind("/srv/media/z-show", "/srv/media/tv/show")
+	f.mkdir("/srv/media/z-new/sub").symlink("/srv/media/e-link", "/srv/media/z-new")
+	f.symlink("/srv/media/f-link", "/srv/media/z-new")
+	w := again(t, s)
+	knownAs(t, "met since", w.Storage, tv, copied, "/srv/media/z-tv/show/a.mkv", "/srv/media/z-show/a.mkv")
+	knownAs(t, "by a new name", w.Storage, "/srv/media/z-show/a.mkv", tv, copied, "/srv/media/z-tv/show/a.mkv")
+	knownAs(t, "a new folder read under a link", w.Storage, "/srv/media/e-link/sub/b.mkv",
+		"/srv/media/z-new/sub/b.mkv", "/srv/media/f-link/sub/b.mkv")
+	knownAs(t, "a folder with one name", w.Storage, "/srv/media/a-link/c.mkv", "/srv/media/real/c.mkv")
+	knownAs(t, "the start's own record", s, tv, copied)
+
+	// Met again they are no news.
+	if w2 := again(t, w.Storage); w2.Storage != w.Storage {
+		t.Error("a walk that found nothing new made a new record")
+	}
+}
+
+// A library root that a start declined can show another folder of the library since.
+func TestRewalk_KeepsTheNameOfARootReadElsewhere(t *testing.T) {
+	const root = "/srv/other"
+	f := newFS().mkfile("/srv/media/films/a.mkv").mkfile("/srv/media/tv/b.mkv")
+	f.bind(root, "/srv/media/films")
+	s := startOf(f, nil, "/srv/media", root).Storage
+	knownAs(t, "at the start", s, root+"/a.mkv", "/srv/media/films/a.mkv")
+	f.bind(root, "/srv/media/tv")
+	w := again(t, s)
+	knownAs(t, "bound elsewhere", w.Storage, root+"/b.mkv", "/srv/media/tv/b.mkv")
+	knownAs(t, "what it was bound to", w.Storage, "/srv/media/films/a.mkv")
+}
+
+// A name whose storage is away may still be what the ledger holds a film by, so it stays. One that
+// leads to another folder now is a name of that one, and one that was deleted is none.
+func TestRewalk_ANameStaysUntilItIsGone(t *testing.T) {
+	const drive, films, other = "/srv/media/z-links", "/srv/media/films", "/srv/media/other"
+	const link = drive + "/films"
+	start := func() (*fakeFS, *Storage) {
+		f := newFS().mkfile(films + "/a.mkv").mkfile(other + "/b.mkv")
+		s := startOf(f, nil, "/srv/media").Storage
+		f.mount(drive, "ext4").symlink(link, films).mkfile(drive + "/notes.txt")
+		s = again(t, s).Storage
+		knownAs(t, "met", s, films+"/a.mkv", link+"/a.mkv")
+		return f, s
+	}
+	for name, lose := range map[string]func(f *fakeFS){
+		"its bare mountpoint is there": func(f *fakeFS) { f.remake(drive) },
+		"its mountpoint is gone":       func(f *fakeFS) { delete(f.nodes, drive) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s := start()
+			delete(f.table, drive)
+			delete(f.nodes, link)
+			delete(f.nodes, drive+"/notes.txt")
+			lose(f)
+			f.symlink("/srv/media/z-second", films) // so there is something new to write down
+			knownAs(t, "away", again(t, s).Storage, films+"/a.mkv", link+"/a.mkv", "/srv/media/z-second/a.mkv")
+		})
+	}
+	t.Run("it leads elsewhere", func(t *testing.T) {
+		f, s := start()
+		f.symlink("/srv/media/y-second", films)
+		s = again(t, s).Storage
+		f.nodes[link].link = other
+		w := again(t, s)
+		knownAs(t, "led on", w.Storage, films+"/a.mkv", "/srv/media/y-second/a.mkv")
+		knownAs(t, "led on", w.Storage, other+"/b.mkv", link+"/b.mkv")
+	})
+}
+
+// The mounts a walk reads under another name are reported: the storage of such a name can go away
+// and take its mountpoint along, and it is not a removed link then.
+func TestRewalk_ReportsTheMountsItReadsUnderAnotherName(t *testing.T) {
+	f, s := admitFixture(t)
+	f.bind("/srv/media/z-show", "/srv/media/tv/show")
+	f.mount("/srv/media/z-disk", "ext4").symlink("/srv/media/e-disk", "/srv/media/z-disk")
+	f.symlink("/srv/media/z-tv", "/srv/media/tv")
+	w := again(t, s)
+	for dir, want := range map[string]bool{"/srv/media/z-show": true, "/srv/media/z-disk": true, "/srv/media/z-tv": false, "/srv/media/tv/show": false} {
+		if slices.Contains(w.OtherMounts, dir) != want {
+			t.Errorf("%s reported as a mount read under another name = %v, want %v: %v", dir, !want, want, w.OtherMounts)
+		}
 	}
 }

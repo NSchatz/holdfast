@@ -25,6 +25,8 @@ type Walk struct {
 	// Mounts is every mount this walk accepted that was not what is recorded of its path, and
 	// every library root in Renamed.
 	Mounts []string
+	// OtherMounts is every mount this walk read under another name, which it did not take.
+	OtherMounts []string
 	// Renamed is every directory this walk took that was read under another name before, which
 	// is gone. What the start said of it, that it was read elsewhere, no longer holds.
 	Renamed []string
@@ -140,6 +142,7 @@ func (w *rewalk) enter(dir, real string, isLink bool) error {
 				if !refused.gone || w.r.isConfiguredRoot(dir) {
 					w.leaveOut(refused)
 				}
+				w.otherMount(refused, isLink)
 				return nil
 			}
 			var err error
@@ -148,6 +151,7 @@ func (w *rewalk) enter(dir, real string, isLink bool) error {
 			}
 			if renamed, refused = w.keepsItsName(admitted, dir, target, want.Region); refused != nil {
 				w.leaveOut(refused)
+				w.otherMount(refused, isLink)
 				return nil
 			}
 			if isLink && admitted.excluded(target) {
@@ -286,6 +290,13 @@ func (w *rewalk) untouched(child, real string, e *Entry) (at string, refused *Re
 }
 
 func (w *rewalk) known(dir string) bool { _, ok := w.now.covered[dir]; return ok }
+
+// otherMount reports a folder refused as a second name where it is a mount. A link to one is none.
+func (w *rewalk) otherMount(refused *Refusal, isLink bool) {
+	if refused.readAs != "" && !isLink && w.r.mountedAt(refused.Path) {
+		w.out.OtherMounts = append(w.out.OtherMounts, refused.Path)
+	}
+}
 
 // follow follows a link with looks at links alone, and stops before a mount that does not pass.
 // It returns the mount it ended on and the path it got to, the rest of it unresolved.
@@ -433,10 +444,13 @@ func (w *rewalk) readElsewhere(root, real string) bool {
 	if !known {
 		if by, met := w.now.entered[live.Region]; !met || !stillExposes(w.r, by.path, live.Region) {
 			w.leaveOutRoot(w.now.refuseRoot(w.r, root))
+		} else {
+			w.alsoNamed(root, by.path)
 		}
 		return false
 	}
 	if stillExposes(w.r, name, live.Region) {
+		w.alsoNamed(root, name)
 		if _, read := w.out.Entries[name]; !read {
 			w.leaveOutRoot(&Refusal{Path: root, Detail: "it is read under " + name + ", which is left out itself",
 				Next: "what is said of that path"})
@@ -457,11 +471,36 @@ func (w *rewalk) readElsewhere(root, real string) bool {
 }
 
 func readUnderName(dir, name string) *Refusal {
-	return &Refusal{Path: dir, Detail: "it exposes storage that is read under " + name,
+	return &Refusal{Path: dir, readAs: name, Detail: "it exposes storage that is read under " + name,
 		Next: "nothing: its files are read once, from there"}
 }
 
-func (w *rewalk) leaveOut(r *Refusal) { w.out.LeftOut = append(w.out.LeftOut, r) }
+func (w *rewalk) leaveOut(r *Refusal) {
+	w.out.LeftOut = append(w.out.LeftOut, r)
+	w.alsoNamed(r.Path, r.readAs)
+}
+
+// alsoNamed records that dir is another name of the folder read as name, as the start does of a
+// path it declines. A name that leads to another folder now is given up. One that nothing is at
+// stays: its storage can be away, and what the ledger holds a file by there counts until it is back.
+func (w *rewalk) alsoNamed(dir, name string) {
+	if dir == name || !w.known(name) || slices.Contains(w.now.names[dir], name) {
+		return
+	}
+	names, reg := w.own().names, w.now.covered[name].Region
+	together := []string{dir, name}
+	for _, other := range slices.Concat(names[dir], names[name]) {
+		if at, err := w.r.c.Platform.Inspect(other); err != nil || at.Region == reg {
+			together = append(together, other)
+		}
+	}
+	for _, other := range together {
+		nameApart(names, other)
+	}
+	for _, other := range together {
+		nameTogether(names, dir, other)
+	}
+}
 
 // own returns the record to write to, copied first so that s stays as its readers know it.
 func (w *rewalk) own() *Storage {
@@ -469,7 +508,7 @@ func (w *rewalk) own() *Storage {
 		next := *w.now
 		next.covered, next.linked, next.entered = maps.Clone(next.covered), maps.Clone(next.linked), maps.Clone(next.entered)
 		next.mounts, next.filled, next.skipped = maps.Clone(next.mounts), maps.Clone(next.filled), maps.Clone(next.skipped)
-		next.named = maps.Clone(next.named)
+		next.named, next.names = maps.Clone(next.named), maps.Clone(next.names)
 		next.accepted = next.Accepted()
 		w.now, w.copied = &next, true
 	}
@@ -487,6 +526,7 @@ func (w *rewalk) add(r *checkRun, dir, target string, live Info, isLink bool) {
 	}
 	if isLink {
 		s.linked[target] = dir
+		w.alsoNamed(target, dir)
 	}
 	s.accept(r)
 	if slices.Contains(r.res.Mounts, dir) {

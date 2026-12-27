@@ -655,3 +655,115 @@ func TestRewalk_AMountTheGuardGaveUpOnIsNotOpened(t *testing.T) {
 		t.Error("the guard waits for a mount that does not answer")
 	}
 }
+
+// walked is an undoRig whose engine has made its first pass, and looks at mounts as a test lays them.
+func walked(t *testing.T, change func(*config.Config), films ...string) *undoRig {
+	t.Helper()
+	r := newUndoRig(t, nil)
+	for _, name := range films {
+		r.rec.source(t, filepath.Join(r.root, name))
+	}
+	r.restart(t, change)
+	r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+	r.scan(t)
+	return r
+}
+
+func (r *undoRig) scan(t *testing.T) {
+	t.Helper()
+	if err := r.eng.RunOneshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A folder made after the start can have two names at once: a pass reads it under a link, and a
+// submission uses its own. Both are one film to every question about it, as names the start met are.
+func TestRewalk_AFilmHasEveryNameALaterWalkMet(t *testing.T) {
+	lowBitrate := func(c *config.Config) { c.MinBitrateKbps = 1 << 30 }
+	late := func(t *testing.T, change func(*config.Config)) (r *undoRig, linked, real string) {
+		r = walked(t, change, "tv/old.mkv")
+		linked, real = filepath.Join(r.root, "a-new", "film.mkv"), filepath.Join(r.root, "new", "film.mkv")
+		if err := errors.Join(os.Mkdir(filepath.Dir(real), 0o755), os.Symlink(filepath.Dir(real), filepath.Dir(linked))); err != nil {
+			t.Fatal(err)
+		}
+		return r, linked, real
+	}
+	t.Run("a verdict is not reached twice", func(t *testing.T) {
+		r, linked, real := late(t, lowBitrate)
+		r.rec.source(t, real)
+		r.scan(t)
+		if row, ok := ledgerRowFor(t, r.ts, linked); !ok || row.Outcome.Reason != SkipLowBitrate {
+			t.Fatalf("the fixture's film is %s %q (found %v)", row.Status, row.Outcome.Reason, ok)
+		}
+		submit(t, r.eng, real)
+		if row, ok := ledgerRowFor(t, r.ts, real); ok {
+			t.Errorf("a film decided as %s was decided again as %s: %s %q", linked, real, row.Status, row.Outcome.Reason)
+		}
+	})
+	t.Run("a withholding made while a pass is under way", func(t *testing.T) {
+		r, linked, real := late(t, nil)
+		r.scan(t)
+		r.rec.source(t, real)
+		r.eng.heldPaths.Store(&heldPaths{}) // what a pass reads once, and has read by now
+		if _, err := r.eng.heldByName(t.Context(), linked); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.ts.ExcludePath(t.Context(), real); err != nil {
+			t.Fatal(err)
+		}
+		if r.process(t, linked); encoded(r.rec, linked) {
+			t.Error("a film withheld under its folder's own name was encoded under the link's")
+		}
+	})
+}
+
+// A second mount of a folder, met since the start, can go away and take its mountpoint along. That is
+// no removed link: what the ledger holds a film by under it still counts.
+func TestRewalk_AMountReadUnderAnotherNameIsAwayWithItsMountpoint(t *testing.T) {
+	for _, mount := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a mount %v", mount), func(t *testing.T) {
+			r := walked(t, nil, "tv/old.mkv")
+			second, film := filepath.Join(r.root, "z-second"), filepath.Join(r.root, "tv", "film.mkv")
+			// A link stands in for the bind mount, which a test cannot make: one folder at two paths.
+			if err := os.Symlink(filepath.Dir(film), second); err != nil {
+				t.Fatal(err)
+			}
+			if mount {
+				r.p.mount(second, "")
+			}
+			r.scan(t)
+			if _, err := r.ts.ExcludePath(t.Context(), filepath.Join(second, "film.mkv")); err != nil {
+				t.Fatal(err)
+			}
+			mustRemove(t, second)
+			r.p.unmount(second)
+			r.rec.source(t, film)
+			r.scan(t)
+			if encoded(r.rec, film) == mount {
+				t.Errorf("encoded = %v, want %v:\n%s", !mount, !mount, r.logs)
+			}
+		})
+	}
+}
+
+// A folder the start read under a link, and declined by its own name, is read under a newer link once
+// the first is gone. Whether a file is gone from it is asked of the name it is read by now.
+func TestRewalk_ADeletedFilmHoldsNothingUnderANameThatChanged(t *testing.T) {
+	r, linked, real := twoNames(t)
+	r.restart(t, nil)
+	r.eng.storage.host = func() startup.Platform { return opened{r.p} }
+	r.scan(t)
+	deleted := filepath.Join(filepath.Dir(real), "S01E01.mkv")
+	if _, err := r.ts.ExcludePath(t.Context(), deleted); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(filepath.Dir(linked)), os.Symlink(filepath.Dir(real), filepath.Join(r.root, "b"))); err != nil {
+		t.Fatal(err)
+	}
+	r.scan(t)
+	other := r.rec.source(t, filepath.Join(r.root, "films", "S01E01.mkv"))
+	r.scan(t)
+	if !encoded(r.rec, other) {
+		t.Errorf("a deleted film holds another one with its file name:\n%s", r.logs)
+	}
+}

@@ -16,8 +16,9 @@ import (
 //
 // The missing-storage guard (storage.go) forgets nothing that a walk no longer covers: a root or
 // a mount that is away stays known as away. It is told of each mount a walk accepts, which is
-// held to from then on as the start's are, and of each folder a walk left out for being on other
-// storage, since it learns of those from the folders a pass reads.
+// held to from then on as the start's are, of each mount a walk reads under another name, and of
+// each folder a walk left out for being on other storage, since it learns of those from the folders
+// a pass reads.
 
 // lookAgain brings the coverage up to date and returns the listings of the pass that asked.
 // The walk's listings are the pass's own, so each covered folder is listed once for both.
@@ -56,6 +57,7 @@ func (e *Engine) lookAgain(ctx context.Context) (*listings, error) {
 		}
 	}
 	e.storageGuard().nowRead(walk.Renamed)
+	e.storageGuard().otherMounts(walk.OtherMounts)
 	e.reportLeftOut(walk)
 	e.reportFolders(was.dirs, walk.Coverage)
 	e.coverage.Store(&coverage{dirs: walk.Coverage, storage: walk.Storage})

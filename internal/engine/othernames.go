@@ -82,7 +82,7 @@ func (e *Engine) otherNames(ctx context.Context, c *coverage, f string) (same, u
 				same = append(same, name)
 			}
 		case i >= walked && !e.inLibrary(name): // no name this library can give a file now
-		case ferr == nil && notThere(err) && e.storageGuard().nameGone(name):
+		case ferr == nil && notThere(err) && e.storageGuard().nameGone(c.storage, name):
 		default:
 			unsure = append(unsure, name)
 			continue

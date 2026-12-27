@@ -82,10 +82,10 @@ type storageGuard struct {
 	walk     *startup.Storage // nil without a startup check
 	excluded func(dir string) bool
 	unread   map[string]bool // what the walk could not read, of what it did not cover
-	mounted  map[string]bool // every mount the walk met, covered or not
 
 	mu       sync.Mutex
 	declined map[string]string       // what the startup walk did not cover, and why
+	mounted  map[string]bool         // every mount a walk met, covered or not
 	points   map[string]storagePoint // by cleaned path
 	away     map[string]string       // what has been reported, and why
 	warned   map[string]bool         // what this pass has warned of
@@ -164,6 +164,26 @@ func (g *storageGuard) point(dir string) (storagePoint, bool) {
 	defer g.mu.Unlock()
 	p, ok := g.points[dir]
 	return p, ok
+}
+
+// isMount reports whether dir is a root, or a mount that a walk or a check has met.
+func (g *storageGuard) isMount(dir string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, point := g.points[dir]
+	return point || g.mounted[dir]
+}
+
+// otherMounts remembers the mounts that a later walk read under another name, as the start's are.
+func (g *storageGuard) otherMounts(dirs []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, dir := range dirs {
+		if g.mounted == nil {
+			g.mounted = map[string]bool{}
+		}
+		g.mounted[dir] = true
+	}
 }
 
 // known is every root and mount there is a point for, in order.
@@ -412,12 +432,12 @@ func (g *storageGuard) confirmGone(log *slog.Logger, dir string, gone func() boo
 // nameGone reports whether name, which was not there a moment ago, is gone from storage that is
 // present: the nearest folder above it that is there holds something, is on the storage of the
 // start, and no mount was between the two. Of a folder the walk declined check draws no conclusion,
-// so where that is another name of one it covered, the covered name is asked about instead. A root
-// this run did not check has only its content to show that it is there.
-func (g *storageGuard) nameGone(name string) bool {
+// so where that is another name of one that is read, which now says, the read name is asked about
+// instead. A root this run did not check has only its content to show that it is there.
+func (g *storageGuard) nameGone(now *startup.Storage, name string) bool {
 	top := filepath.Clean(name)
 	for {
-		if _, point := g.point(top); point || g.mounted[top] {
+		if g.isMount(top) {
 			return false
 		}
 		above := filepath.Dir(top)
@@ -431,8 +451,8 @@ func (g *storageGuard) nameGone(name string) bool {
 	folder := filepath.Dir(top)
 	present := func() bool {
 		_, why := g.check(folder)
-		if why == storageUncovered && g.walk != nil {
-			names, _ := g.walk.OtherNames(filepath.Join(folder, "x"))
+		if why == storageUncovered && now != nil {
+			names, _ := now.OtherNames(filepath.Join(folder, "x"))
 			for _, name := range names {
 				if covered := filepath.Dir(name); why != "" && sameFile(folder, covered) {
 					_, why = g.check(covered)

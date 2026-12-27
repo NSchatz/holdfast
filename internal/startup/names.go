@@ -17,17 +17,30 @@ const maxOtherNames = 32
 // alsoNamed notes that the walk declined child because it had covered that folder as another path.
 func (r *checkRun) alsoNamed(child string, reg Region) {
 	if prev, ok := r.entered[reg]; ok && prev.err == nil && !prev.pruned && prev.path != child {
-		r.nameTogether(prev.path, child)
+		nameTogether(r.names, prev.path, child)
 	}
 }
 
-// nameTogether records that a and b are one folder.
-func (r *checkRun) nameTogether(a, b string) {
-	group := append([]string{a, b}, append(r.names[a], r.names[b]...)...)
+// nameTogether records that a and b are one folder. It makes a new list and changes none, because a
+// published record can hold the old one.
+func nameTogether(names map[string][]string, a, b string) {
+	group := slices.Concat([]string{a, b}, names[a], names[b])
 	slices.Sort(group)
 	group = slices.Compact(group)
 	for _, name := range group {
-		r.names[name] = group
+		names[name] = group
+	}
+}
+
+// nameApart takes name from the folder it was a name of.
+func nameApart(names map[string][]string, name string) {
+	rest := slices.DeleteFunc(slices.Clone(names[name]), func(other string) bool { return other == name })
+	delete(names, name)
+	for _, other := range rest {
+		names[other] = rest
+	}
+	if len(rest) == 1 {
+		delete(names, rest[0])
 	}
 }
 

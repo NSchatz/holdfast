@@ -651,18 +651,18 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	r, linked, _ := twoNames(t)
 	r.restart(t, nil)
 	mustRemove(t, filepath.Dir(linked))
-	if g := r.eng.storageGuard(); !g.nameGone(linked) {
+	if g := r.eng.storageGuard(); !g.nameGone(r.eng.coverage.Load().storage, linked) {
 		t.Fatal("the fixture's link is not gone")
 	}
-	g := r.eng.storageGuard()
+	g, now := r.eng.storageGuard(), r.eng.coverage.Load().storage
 	g.mounted[filepath.Dir(linked)] = true
-	if g.nameGone(linked) {
+	if g.nameGone(now, linked) {
 		t.Error("a name on a mount that is away was taken for a removed one")
 	}
 	// One that appeared after the start is known as a point.
 	delete(g.mounted, filepath.Dir(linked))
 	g.update(filepath.Dir(linked), func(p *storagePoint) { p.changed = true })
-	if g.nameGone(linked) {
+	if g.nameGone(now, linked) {
 		t.Error("a name on a mount that came after the start and is away was taken for a removed one")
 	}
 	// An ordinary folder with nothing left in it may be a mountpoint nobody knows of.
@@ -670,11 +670,11 @@ func TestTwoNames_AMountThatTookItsMountpointWithItIsAway(t *testing.T) {
 	if err := os.Mkdir(plain, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if g.nameGone(filepath.Join(plain, "film.mkv")) {
+	if g.nameGone(now, filepath.Join(plain, "film.mkv")) {
 		t.Error("an empty folder was taken for proof that a name was removed")
 	}
 	mustWrite(t, filepath.Join(plain, "other.txt"))
-	if !g.nameGone(filepath.Join(plain, "film.mkv")) {
+	if !g.nameGone(now, filepath.Join(plain, "film.mkv")) {
 		t.Error("a name that was removed from an ordinary folder still counts")
 	}
 }
@@ -693,7 +693,7 @@ func TestTwoNames_ADeclinedMountIsRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.p.unmount(folder)
-	if g.nameGone(real) {
+	if g.nameGone(r.eng.coverage.Load().storage, real) {
 		t.Error("a name on a declined mount that is away was taken for a removed one")
 	}
 }

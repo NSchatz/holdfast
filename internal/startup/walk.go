@@ -279,7 +279,7 @@ func (r *checkRun) descend(dir string, info, parent Info, isRoot bool) {
 		r.considerDirectory(child, ci, info)
 		if _, covered := r.covered[child]; covered && e.IsLink {
 			r.linked[target] = child
-			r.nameTogether(child, target)
+			nameTogether(r.names, child, target)
 		}
 	}
 }

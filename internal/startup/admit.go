@@ -28,6 +28,8 @@ type Refusal struct {
 	SinceStart bool
 	// gone is whether nothing is at Path at all.
 	gone bool
+	// readAs is the covered path that the storage at Path is read under, where that refused it.
+	readAs string
 }
 
 func (r *Refusal) Error() string { return r.Path + ": " + r.Detail }
@@ -112,7 +114,7 @@ func (s *Storage) refuseRoot(r *checkRun, root string) *Refusal {
 				return &Refusal{Path: root, Detail: prev.describeExcluded("this library root"),
 					Next: "nothing, if that is meant: its files stay out for as long as the exclude_paths pattern does"}
 			}
-			return &Refusal{Path: root,
+			return &Refusal{Path: root, readAs: prev.path,
 				Detail: "this library root exposes storage the startup check walked under " + prev.path,
 				Next:   "submit the file by its path under " + prev.path}
 		}
@@ -150,11 +152,13 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 		return live, nil
 	}
 
-	next := "submit the file under the path a scan reaches it by, or restart holdfast if the layout has changed"
+	next, readAs := "submit the file under the path a scan reaches it by, or restart holdfast if the layout has changed", ""
 	if prev, entered := s.entered[live.Region]; entered && stillExposes(r, prev.path, live.Region) {
 		// One the start could not list is declined too: a scan takes nothing from it either.
 		if prev.err != nil {
 			next = "let holdfast list " + prev.path + ", then restart it"
+		} else if !prev.pruned {
+			readAs = prev.path
 		}
 		r.entered[live.Region] = prev
 	}
@@ -168,7 +172,7 @@ func (s *Storage) admitChild(r *checkRun, child string, parent Info) (Info, *Ref
 		return live, refused
 	}
 	if !descend {
-		return live, &Refusal{Path: child, Detail: why, Next: next}
+		return live, &Refusal{Path: child, Detail: why, Next: next, readAs: readAs}
 	}
 	// A directory the walk covered that is not what it was. One deleted and made again is a
 	// plain new folder. One on other storage, one that is a mount point now, and one that was
