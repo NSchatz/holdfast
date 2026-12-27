@@ -347,7 +347,7 @@ reason. Neither writes a ledger row, because neither is a decision anybody took.
 **Hold-backs are read when the file is processed**, not when the daemon started. A swap
 that parks an incident records two paths that must not be touched again, and the next
 submission naming either of them is refused - even in a deployment running with
-`scan_interval_sec: 0`, where no later library scan ever happens.
+`scan_interval_sec: 0`, where a later library scan may never happen.
 
 **On shutdown**, work already in flight is finished before the job store is closed, and
 submissions still waiting in the queue are discarded - unprocessed, and with no ledger row,

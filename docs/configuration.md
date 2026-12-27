@@ -135,11 +135,10 @@ load cap `max_load` (`0`: none), and a pause while Tautulli reports an active st
 `tautulli_api_key` reference; unset; `tautulli_pause: false` keeps Tautulli for playback evidence without the
 pause). They hold back new files and never interrupt an encode in flight.
 
-**Set `scan_interval_sec` with any of the three.** When one of them says stop, the scan in progress ends, and
-the files it did not hand out wait for the *next scan*. With `scan_interval_sec: 0` there is none until you ask
-for one or restart. A `serve` that starts outside its `run_window` then does nothing, also once the window
-opens. The [undo window](commands.md#restore) needs an interval too: the originals it holds are released at
-the start of a scan.
+**They only delay.** When one of them, or a pause, refuses a scan or cuts one short, `serve` starts a new scan
+by itself once nothing says stop any more, also with `scan_interval_sec: 0`
+([how soon](docker.md#the-scan-that-was-put-off)). What does need an interval is the
+[undo window](commands.md#restore): the originals it holds are released at the start of a scan.
 
 Prometheus metrics are on (`metrics_enable: true`, at `/metrics`), and notifications are off until
 `notify_url` carries a reference ([docs/api-reference.md](api-reference.md)).
