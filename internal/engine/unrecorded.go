@@ -49,6 +49,9 @@ type UnrecordedOriginal struct {
 	Path  string
 	Bytes int64
 	Links uint64 // how many names the file has, this one included
+	// Modified is when the file was last written: it tells two originals of one path apart. Like Bytes
+	// and Links it is zero where the file could not be looked at.
+	Modified time.Time
 	// From is the path it came from, "" where that is not certain.
 	From string
 	At   AtSource
@@ -120,7 +123,7 @@ func FindUnrecorded(ctx context.Context, walk startup.Result, ledger UndoLedger,
 			out = append(out, u)
 			continue
 		}
-		u.Bytes, u.Links = fi.Size(), probe.NLinkOf(fi)
+		u.Bytes, u.Links, u.Modified = fi.Size(), probe.NLinkOf(fi), fi.ModTime()
 		why := u.identify(fi, mounts[filepath.Dir(p)])
 		var rows []store.UndoJob
 		if u.From != "" {
@@ -363,6 +366,10 @@ func (u *UndoWindow) RestoreUnrecorded(ctx context.Context, o UnrecordedOriginal
 	kept, err := os.Lstat(o.Path)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("%w: %w", ErrRetentionUnreadable, err)
+	}
+	// Still the file that was found: one cut short since must not go over a good encode.
+	if why := o.identify(kept, false); why != "" {
+		return RestoreResult{}, fmt.Errorf("%w: %s", ErrCannotTell, why)
 	}
 	return u.putBack(ctx, store.Retained{
 		SourcePath: o.From, SwappedPath: o.Output, SwappedFingerprint: o.OutputFingerprint,

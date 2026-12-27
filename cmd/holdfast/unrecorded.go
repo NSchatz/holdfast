@@ -63,12 +63,40 @@ func restoreUnrecorded(cfg *config.Config, path string, stdout, stderr io.Writer
 		}
 		return restoreFound(cfg, found, absoluteLedgerPath(path), dbPath, stdout, stderr)
 	}
+	unread, leftOut := notLookedIn(walk)
+	if len(unread) > 0 {
+		fmt.Fprintf(stdout, "this list is not complete: %d folder(s) could not be read, and an original there is not in it:\n", len(unread))
+		writePlaces(stdout, unread)
+		fmt.Fprintln(stdout)
+	}
+	for _, root := range walk.EmptyRoots {
+		fmt.Fprintf(stdout, "the library root %s holds no media file. If its storage is not mounted, mount it and run this again.\n\n", shown(root))
+	}
+	if len(found) == 0 {
+		looked := 0
+		for _, dir := range walk.Coverage {
+			if engine.IsRetentionDir(dir) {
+				looked++
+			}
+		}
+		fmt.Fprintf(stdout, "no original without an undo record in the %d %s folder(s) it looked in.\n", looked, engine.UndoDirName)
+	}
 	writeUnrecorded(stdout, found, dbPath)
-	if !writeNotLookedIn(stdout, walk) || err != nil {
+	if len(leftOut) > 0 {
+		fmt.Fprintf(stdout, "\nit did not look in %d folder(s) that a scan leaves out too:\n", len(leftOut))
+		writePlaces(stdout, leftOut[:min(len(leftOut), leftOutShown)])
+		if more := len(leftOut) - leftOutShown; more > 0 {
+			fmt.Fprintf(stdout, "  and %d more\n", more)
+		}
+	}
+	if err != nil || len(unread) > 0 || slices.ContainsFunc(found, unreadable) {
 		return exitError
 	}
 	return exitOK
 }
+
+// unreadable reports whether the original itself could not be looked at.
+func unreadable(u engine.UnrecordedOriginal) bool { return u.Modified.IsZero() }
 
 // restoreFound puts back the one of found that path names: by its own path, by the path it came
 // from, or by that of the file holdfast made from it.
@@ -115,10 +143,6 @@ func writeUnrecorded(w io.Writer, found []engine.UnrecordedOriginal, dbPath stri
 			held += u.Bytes
 		}
 	}
-	if len(found) == 0 {
-		fmt.Fprintln(w, "every original found in a "+engine.UndoDirName+" folder has a live undo record, or there is none.")
-		return
-	}
 	if len(sure) > 0 {
 		fmt.Fprintf(w, "%d original(s) with no undo record in %s, so nothing releases them:\n", len(sure), dbPath)
 		for _, u := range sure {
@@ -163,7 +187,10 @@ func oneLine(s string) string {
 }
 
 func writeFound(w io.Writer, u engine.UnrecordedOriginal) {
-	fmt.Fprintf(w, "\n%s\n  size: %d bytes\n", shown(u.Path), u.Bytes)
+	fmt.Fprintf(w, "\n%s\n", shown(u.Path))
+	if !unreadable(u) {
+		fmt.Fprintf(w, "  size: %d bytes, last written %s\n", u.Bytes, u.Modified.Format("2006-01-02 15:04"))
+	}
 	if u.From == "" {
 		fmt.Fprintln(w, "  came from: cannot tell")
 	} else {
@@ -171,10 +198,12 @@ func writeFound(w io.Writer, u engine.UnrecordedOriginal) {
 			engine.AtUnknown: "cannot tell",
 			engine.AtNothing: "nothing, so this may be the only copy",
 			engine.AtSame:    "this same file. This is only a second name (hard link) for it",
-			engine.AtOther: "another file. The ledger does not say what it is, so this may be the only whole copy. " +
-				"To put this back, move that file away first",
-			engine.AtOutput: "the file holdfast made from this one",
+			engine.AtOther:   "another file. The ledger does not say what it is, so this may be the only whole copy",
+			engine.AtOutput:  "the file holdfast made from this one",
 		}[u.At]
+		if u.At == engine.AtOther && u.Unsure == "" { // or the film is moved away for a put-back that is refused
+			there += ". To put this back, move that file away first, and keep it"
+		}
 		if u.At == engine.AtOutput && u.Output != u.From {
 			there = "nothing. The file holdfast made from this one is " + shown(u.Output)
 		}
@@ -185,46 +214,52 @@ func writeFound(w io.Writer, u engine.UnrecordedOriginal) {
 	}
 }
 
-// notLookedInShown is how many folders the report names before it only counts them.
-const notLookedInShown = 20
+// leftOutShown is how many of the folders a scan leaves out are named before they are only counted.
+const leftOutShown = 20
 
-// writeNotLookedIn says which folders the report knows nothing about, because "none found" is
-// not an answer for those. It reports whether every library root could be read.
-func writeNotLookedIn(w io.Writer, walk startup.Result) bool {
-	type place struct{ path, why string }
-	var places []place
+type place struct{ path, why string }
+
+func writePlaces(w io.Writer, places []place) {
+	for _, p := range places {
+		fmt.Fprintf(w, "  %s: %s\n", shown(p.path), oneLine(p.why))
+	}
+}
+
+// notLookedIn sorts the folders the report knows nothing about, because "none found" is no answer
+// for those: unread is what could not be read, and leftOut what the configuration keeps a scan out
+// of, folders of originals first.
+func notLookedIn(walk startup.Result) (unread, leftOut []place) {
 	said := map[string]bool{}
-	add := func(path, why string) {
+	add := func(to *[]place, path, why string) {
 		if !said[path] {
 			said[path] = true
-			places = append(places, place{path, why})
+			*to = append(*to, place{path, why})
 		}
 	}
-	rootsRead := true
 	for _, c := range walk.Causes {
 		if c.Row == 2 || c.Row == 3 { // a root that is missing, or cannot be inspected or listed
-			rootsRead = false
-			add(c.Path, c.Detail)
+			add(&unread, c.Path, c.Detail)
 		}
 	}
 	for _, n := range walk.Notices {
-		switch {
-		case n.Kind == startup.NoticeEmptyRoot:
-			add(n.Path, "it holds no media file. If its storage is not mounted, mount it and run this again")
-		case notTraversed[n.Kind]:
-			add(n.Path, n.Detail)
+		switch n.Kind {
+		case startup.NoticeUnreadable, startup.NoticeListingFailed, startup.NoticeUnresolvable:
+			// A link that leads nowhere hides no other folder. What it led to is looked at under its own
+			// name, or is outside the library.
+			if _, err := os.Stat(n.Path); errors.Is(err, os.ErrNotExist) && !engine.IsRetentionDir(n.Path) {
+				said[n.Path] = true
+			}
+			add(&unread, n.Path, n.Detail)
+		case startup.NoticeRegionWalked: // under another name, which is in unread itself where it could not be read
+			said[n.Path] = true
 		}
 	}
-	if len(places) == 0 {
-		return rootsRead
-	}
-	fmt.Fprintf(w, "\nThis report says nothing about originals in %d folder(s):\n", len(places))
-	for i, p := range places {
-		if i == notLookedInShown {
-			fmt.Fprintf(w, "  and %d more\n", len(places)-i)
-			break
+	for _, originals := range []bool{true, false} {
+		for _, n := range walk.Notices {
+			if notTraversed[n.Kind] && engine.IsRetentionDir(n.Path) == originals {
+				add(&leftOut, n.Path, n.Detail)
+			}
 		}
-		fmt.Fprintf(w, "  %s: %s\n", shown(p.path), oneLine(p.why))
 	}
-	return rootsRead
+	return unread, leftOut
 }

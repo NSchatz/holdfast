@@ -236,6 +236,9 @@ type Result struct {
 	// not be inspected, resolved or listed, or it was excluded or declined. Nothing is known of
 	// what is there, so nothing may be concluded from it later.
 	Uncovered []string
+	// EmptyRoots is every library root that was listed and holds no media file, on any storage.
+	// Only a local one has a notice. A share that is not mounted looks like this too.
+	EmptyRoots []string
 	// Storage is what this check established about the storage it covered, for whoever has
 	// to ask later whether a path is still on it. nil from RunScratchOnly, which walks
 	// nothing.

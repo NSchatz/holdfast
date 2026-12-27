@@ -458,17 +458,13 @@ func (r *checkRun) isMountPoint(child string, ci, parent Info) bool {
 func (r *checkRun) reportEmptyRoots(rootInfo []*Info) {
 	for i, root := range r.roots {
 		info, covered := r.covered[root]
-		if rootInfo[i] == nil || r.declined[root] || !covered {
+		if rootInfo[i] == nil || r.declined[root] || !covered || r.regionHasMedia(info.Region) {
 			continue
 		}
-		idx, ok := r.recordIndex(root)
-		if !ok || !r.res.Records[idx].Class.IsLocal() {
-			continue
+		r.res.EmptyRoots = append(r.res.EmptyRoots, root)
+		if idx, ok := r.recordIndex(root); ok && r.res.Records[idx].Class.IsLocal() {
+			r.notice(NoticeEmptyRoot, root, "present, and holds no media file this run would enumerate")
 		}
-		if r.regionHasMedia(info.Region) {
-			continue
-		}
-		r.notice(NoticeEmptyRoot, root, "present, and holds no media file this run would enumerate")
 	}
 }
 
