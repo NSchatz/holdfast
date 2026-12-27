@@ -585,87 +585,107 @@ func TestRestore_ListsAClaimedOriginalAsBeingReleased(t *testing.T) {
 
 // A kept original waits for a person, so the list says why and what to do, and no window.
 func TestRestore_ListsWhyAnOriginalIsKept(t *testing.T) {
-	cfgPath, lib, state, src := undoLibrary(t, 24, "")
+	cfgPath, _, state, src := undoLibrary(t, 24, "")
+	cut := filepath.Join(filepath.Dir(src), "cut.mkv", "cut.mkv")
 	st := openStore(t, state)
-	for reason, name := range map[store.KeptReason]string{store.KeptCopyMissing: "gone.mkv", store.KeptCopyDamaged: "cut.mkv"} {
-		p := filepath.Join(filepath.Dir(src), name)
-		if err := st.Retain(context.Background(), store.Retained{SourcePath: p, SwappedPath: p,
-			RetainedPath: filepath.Join(lib, engine.UndoDirName, name), SourceBytes: 1, SwappedFingerprint: "1:1",
-			RetainedAt: 1, ExpiresAt: reason.Expiry()}); err != nil {
-			t.Fatal(err)
-		}
+	for name, reason := range map[string]store.KeptReason{"gone.mkv": store.KeptCopyMissing, "cut.mkv": store.KeptCopyDamaged,
+		"deleted.mkv": store.KeptCopyMissing} {
+		holdOriginal(t, st, filepath.Join(filepath.Dir(src), name, name), name == "cut.mkv", name != "deleted.mkv",
+			store.Retained{SwappedFingerprint: "1:1", RetainedAt: 1, ExpiresAt: reason.Expiry()})
 	}
 	st.Close()
-	cut := filepath.Join(filepath.Dir(src), "cut.mkv")
-	if err := os.WriteFile(cut, []byte("stub"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	code, out, errOut := cli(t, "restore", "--config", cfgPath)
 	// A restore refuses while the damaged file is there, so the list does not send anybody to it.
 	for name, want := range map[string]string{"gone.mkv": "is missing - restore this one,",
-		"cut.mkv": "is damaged or much smaller - move what is at " + cut + " away and restore this one,"} {
-		found := false
-		for _, line := range strings.Split(out, "\n") {
-			found = found || strings.Contains(line, name) && strings.Contains(line, want) && !strings.Contains(line, " left ")
+		"cut.mkv":     "is damaged or much smaller - move what is at " + cut + " away and restore this one,",
+		"deleted.mkv": "  the original is not there: the next scan drops this record, unless the film's folder is empty"} {
+		if line := listed(out, name); code != 0 || !strings.Contains(line, want) || strings.Contains(line, " left ") {
+			t.Errorf("exit %d, %s is not listed as %q:\n%s%s", code, name, want, out, errOut)
 		}
-		if code != 0 || !found {
-			t.Errorf("exit %d, no line lists %s as %q:\n%s%s", code, name, want, out, errOut)
+	}
+	if !strings.Contains(out, "delete the film's folder too if nothing else is left in it") {
+		t.Errorf("the list says to delete by hand, and not that the folder goes too:\n%s", out)
+	}
+}
+
+// holdOriginal records rec for an original at path, whose copy and whose retained file are there or not.
+// Each path here has a folder of its own: in one folder, a film of the same size and second counts as
+// another's copy under a new name.
+func holdOriginal(t *testing.T, st *store.SQLite, path string, copied, there bool, rec store.Retained) {
+	t.Helper()
+	rec.SourcePath, rec.SwappedPath, rec.SourceBytes = path, path, 8
+	rec.RetainedPath = filepath.Join(filepath.Dir(path), engine.UndoDirName, filepath.Base(path))
+	errs := []error{os.MkdirAll(filepath.Dir(rec.RetainedPath), 0o755), os.WriteFile(path, []byte("copy"), 0o600)}
+	if rec.SwappedFingerprint == "" {
+		rec.SwappedFingerprint = probe.Fingerprint(path)
+	}
+	if there {
+		errs = append(errs, os.WriteFile(rec.RetainedPath, []byte("original"), 0o600))
+	}
+	if !copied {
+		errs = append(errs, os.Remove(path))
+	}
+	for _, err := range append(errs, st.Retain(context.Background(), rec)) {
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }
 
-// The next scan releases an original only if nothing holds it back, and the list says which it is.
+// listed is the line of a list that names file.
+func listed(out, file string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, file+"  ") {
+			return line
+		}
+	}
+	return ""
+}
+
+// The list says of every original whether a release would take it, and why not. While its window is
+// open too: a film that is lost by then is one to restore, and an older build does not look at all.
 func TestRestore_ListsWhatHoldsAnOriginalBack(t *testing.T) {
-	const next = "released on the next scan"
+	const drops = "the original is not there: the next scan drops this record, unless the film's folder is empty or its storage is away"
 	key := filepath.Join(t.TempDir(), "key")
 	if err := os.WriteFile(key, []byte("synthetic"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, extra := range map[string]string{"window": "", "ceiling": "playback_source: tautulli\ntautulli_url: http://127.0.0.1:9\n" +
-		"tautulli_api_key: file:" + key + "\nundo_retain_until_played: 0.9\n"} {
-		t.Run(name, func(t *testing.T) {
-			cfgPath, _, state, src := undoLibrary(t, 24, extra)
+	played := "playback_source: tautulli\ntautulli_url: http://127.0.0.1:9\ntautulli_api_key: file:" + key +
+		"\nundo_retain_until_played: 0.9\nundo_retain_ceiling_hours: 48\n"
+	now := time.Now()
+	for _, tc := range []struct {
+		name, extra      string
+		taken, closes    time.Duration // from now
+		whole, but, none string        // the end of the line of a film that is whole, before a doubt, and without an original
+	}{
+		{"open", "", -time.Hour, 23 * time.Hour, " left", " left, but ", " left, but the original is not there"},
+		{"closed", "", -25 * time.Hour, -time.Hour, "window closed - released on the next scan", "window closed - held back: ",
+			"window closed - " + drops},
+		{"held for a playback", played, -25 * time.Hour, -time.Hour, " more", " more, but ", " more, but the original is not there"},
+		{"ceiling", played, -49 * time.Hour, -25 * time.Hour, "window closed, ceiling passed - released on the next scan",
+			"window closed, ceiling passed - held back: ", "window closed, ceiling passed - " + drops},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath, _, state, src := undoLibrary(t, 24, tc.extra)
 			st := openStore(t, state)
-			want := map[string]string{"whole.mkv": next, "lost.mkv": "held back: nothing is at the copy's path",
-				"new.mkv": "held back: the file at the copy's path was written less than an hour ago", "gone.mkv": "held back: stat "}
+			want := map[string]string{"whole.mkv": tc.whole, "lost.mkv": tc.but + "nothing is at the copy's path",
+				"new.mkv": tc.but + "the file at the copy's path was written less than an hour ago", "gone.mkv": tc.none}
 			for file := range want {
-				// A folder each: in one, a film of the same size and second is another's copy under a new name.
-				p := filepath.Join(filepath.Dir(src), file, file)
-				kept := filepath.Join(filepath.Dir(p), engine.UndoDirName, file)
-				for _, err := range []error{os.MkdirAll(filepath.Dir(kept), 0o755), os.WriteFile(kept, []byte("original"), 0o600),
-					os.WriteFile(p, []byte("copy"), 0o600)} {
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				rec := store.Retained{SourcePath: p, SwappedPath: p, RetainedPath: kept, SourceBytes: 8,
-					SwappedFingerprint: probe.Fingerprint(p), RetainedAt: 1, ExpiresAt: 2}
-				var err error
-				switch file {
-				case "lost.mkv":
-					err = os.Remove(p)
-				case "gone.mkv":
-					err = os.Remove(kept)
-				case "new.mkv":
+				rec := store.Retained{RetainedAt: now.Add(tc.taken).Unix(), ExpiresAt: now.Add(tc.closes).Unix()}
+				if file == "new.mkv" {
 					rec.SwappedFingerprint = "4:1"
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := st.Retain(context.Background(), rec); err != nil {
-					t.Fatal(err)
-				}
+				holdOriginal(t, st, filepath.Join(filepath.Dir(src), file, file), file != "lost.mkv", file != "gone.mkv", rec)
 			}
 			st.Close()
 			code, out, errOut := cli(t, "restore", "--config", cfgPath)
 			for file, says := range want {
-				found := false
-				for _, line := range strings.Split(out, "\n") {
-					found = found || strings.Contains(line, file+"  ") && strings.Contains(line, says) && (says == next || !strings.Contains(line, next))
+				if line := listed(out, file); code != 0 || !strings.Contains(line, says+"  (retained ") {
+					t.Errorf("exit %d, %s is not listed as %q:\n%s%s", code, file, says, out, errOut)
 				}
-				if code != 0 || !found {
-					t.Errorf("exit %d, no line lists %s as %q:\n%s%s", code, file, says, out, errOut)
-				}
+			}
+			if strings.Contains(out, "delete one by hand") {
+				t.Errorf("nothing is kept, and the list says how to delete it:\n%s", out)
 			}
 		})
 	}

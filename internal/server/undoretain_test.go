@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -98,5 +99,19 @@ func TestSummary_KeptWithoutCopyBlock(t *testing.T) {
 	}
 	if want := (undoKeptDTO{1, 100, 2, 200}); got != want {
 		t.Errorf("undo_kept_without_copy = %+v, want %+v", got, want)
+	}
+}
+
+// unlisted is a ledger whose undo records cannot be read.
+type unlisted struct{ *store.SQLite }
+
+func (unlisted) ListRetained(context.Context) ([]store.Retained, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+// A ledger that cannot be read is no finding that nothing is kept.
+func TestSummary_KeptWithoutCopyIsNullWhereItCannotBeRead(t *testing.T) {
+	if got := string(summaryWith(t, config.Config{}, unlisted{emptyStore(t)})["undo_kept_without_copy"]); got != "null" {
+		t.Errorf("undo_kept_without_copy = %s, want null", got)
 	}
 }

@@ -212,7 +212,7 @@ func (u *UndoWindow) keepWithoutCopy(ctx context.Context, r *store.Retained, sta
 	u.Log.Warn("undo window: the copy holdfast swapped in is missing or damaged, so its original may be the last one and is kept past "+
 		"its window", "path", r.SourcePath, "retained", r.RetainedPath, "copy", r.SwappedPath, "reason", string(reason), "found", why,
 		"next", next+"put the original back with `holdfast restore "+r.SourcePath+"`; if the film was meant to go, or the file there is the one "+
-			"you want, delete the retained original by hand")
+			"you want, delete the retained original by hand, and the film's folder too if nothing else is left in it")
 	return releasedKept
 }
 
@@ -288,20 +288,24 @@ func (u *UndoWindow) mayRelease(ctx context.Context, r *store.Retained, original
 	return 0, true
 }
 
-// HeldBack is what keeps the next pass from releasing r, whose window has closed: what a look at its
-// copy finds, or another record that needs the same file. "" is nothing.
-func (u *UndoWindow) HeldBack(r store.Retained) string {
+// HeldBack is what would keep a pass from releasing r now, were its window closed: what a look at its
+// copy finds, or another record that needs the same file. "" is nothing. gone is that the original
+// itself is not there, and such a pass drops the record instead, if the storage is there.
+func (u *UndoWindow) HeldBack(r store.Retained) (why string, gone bool) {
 	original, err := os.Stat(r.RetainedPath)
+	if notThere(err) {
+		return "the original is not there", true
+	}
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	if state, why := u.lookForCopy(r, original); state != copyThere {
-		return why
+		return why, false
 	}
 	if u.promisedByAnother(r, original) {
-		return "another record leads to the same file"
+		return "another record leads to the same file", false
 	}
-	return ""
+	return "", false
 }
 
 // InTheWay is the path of what a restore of r leaves alone, and refuses for, or "": what is at the

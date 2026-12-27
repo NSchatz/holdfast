@@ -146,8 +146,8 @@ func TestReleaseCopy_AnOriginalGoesOnlyWhileItsCopyIsThere(t *testing.T) {
 						f.play(t, r, 0.95, "tv")
 					}
 					tc.change(t, &r)
-					if held := f.u.HeldBack(r); (held == "") != (tc.want == released) {
-						t.Errorf("held back by %q, want that to be nothing only where the original goes", held)
+					if held, gone := f.u.HeldBack(r); (held == "") != (tc.want == released) || gone {
+						t.Errorf("held back by %q, original gone %v; want nothing only where the original goes", held, gone)
 					}
 					rep := f.u.ReleaseExpired(context.Background())
 					got, live := f.record(t, r)
@@ -394,8 +394,8 @@ func TestReleaseCopy_AKeptOriginalIsRestoredOrDeletedByHand(t *testing.T) {
 				f.u.ReleaseExpired(ctx)
 				return err
 			}
-			if _, err := f.u.Restore(ctx, r.SourcePath); err != nil {
-				t.Fatalf("restore = %v", err)
+			if res, err := f.u.Restore(ctx, r.SourcePath); err != nil || res.Removed != "" {
+				t.Fatalf("restore = %v, and it says it removed %q; nothing was there", err, res.Removed)
 			}
 			f.u.ReleaseExpired(ctx)
 			if got, _ := f.record(t, r); probe.FileSize(r.SourcePath) != 300 || got.RestoredAt == nil {
@@ -454,8 +454,8 @@ func TestReleaseCopy_AnotherRecordsOriginalIsNotReleased(t *testing.T) {
 			if _, err := f.u.List(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if held := f.u.HeldBack(r); (held == "") != tc.goes {
-				t.Errorf("held back by %q, want that to be nothing only where the original goes", held)
+			if held, gone := f.u.HeldBack(r); (held == "") != tc.goes || gone {
+				t.Errorf("held back by %q, original gone %v; want nothing only where the original goes", held, gone)
 			}
 			f.u.ReleaseExpired(ctx)
 			if exists(r.RetainedPath) == tc.goes {
@@ -766,5 +766,186 @@ func TestReleaseCopy_AFloorThatNoReleaseMeetsIsSaid(t *testing.T) {
 	}
 	if exists(goes.RetainedPath) {
 		t.Error("the floor did not release the original whose copy is there")
+	}
+}
+
+// refusing is a ledger that does not write why an original is kept: it fails with err, or, where that
+// is nil, answers that the record is no longer the one that was read.
+type refusing struct {
+	store.Store
+	err error
+}
+
+func (s refusing) SetRetentionExpiry(ctx context.Context, r store.Retained, at int64) (bool, error) {
+	if (store.Retained{ExpiresAt: at}).Kept() != "" {
+		return false, s.err
+	}
+	return s.Store.SetRetentionExpiry(ctx, r, at)
+}
+
+// An original counts as kept, and is said to be, only where the ledger holds that.
+func TestReleaseCopy_KeptIsWhatTheLedgerHolds(t *testing.T) {
+	locked := errors.New("database is locked")
+	for _, tc := range []struct {
+		name string
+		err  error
+		late bool // the copy goes once the release has claimed the record
+	}{{"cannot be written", locked, false}, {"cannot be written after the claim", locked, true}, {"changed meanwhile", nil, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetainFixture(t, windowOnly)
+			r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+			lose := func() { remove(t, r.SwappedPath) }
+			f.u.Store = refusing{f.st, tc.err}
+			if tc.late {
+				f.u.Store = claiming{f.u.Store, lose}
+			} else {
+				lose()
+			}
+			rep := f.u.ReleaseExpired(context.Background())
+			if got, live := f.record(t, r); !live || got.ExpiresAt != r.ExpiresAt || rep.KeptWithoutCopy != 0 || !exists(r.RetainedPath) {
+				t.Errorf("record %+v (live %v), report %+v; want the record as it was, and none reported kept", got, live, rep)
+			}
+			if f.warned("is kept past") || f.warned("could not") != (tc.err != nil) {
+				t.Errorf("the log says it is kept, or not why it is not:\n%s", f.logs)
+			}
+		})
+	}
+}
+
+// What cannot be listed shows nothing, and a small file at the path does not end the look beside it.
+func TestReleaseCopy_TheFolderIsLookedThrough(t *testing.T) {
+	t.Run("one that cannot be listed", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root lists every folder")
+		}
+		f := newRetainFixture(t, windowOnly)
+		r := f.film(t, "Film/film.mkv", "Film/film.mkv", 2*time.Hour)
+		remove(t, r.SwappedPath)
+		dir := filepath.Dir(r.SwappedPath)
+		if err := os.Chmod(dir, 0o300); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		rep := f.u.ReleaseExpired(context.Background())
+		if got, live := f.record(t, r); !live || got.ExpiresAt != r.ExpiresAt || rep.KeptWithoutCopy != 0 {
+			t.Errorf("record %+v (live %v), report %+v; want it as it was", got, live, rep)
+		}
+	})
+	t.Run("a small file in the place of a renamed copy", func(t *testing.T) {
+		f := newRetainFixture(t, windowOnly)
+		r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+		if err := os.Rename(r.SwappedPath, filepath.Join(f.root, "Film (2020).mkv")); err != nil {
+			t.Fatal(err)
+		}
+		put(t, r.SwappedPath, 1)
+		if rep := f.u.ReleaseExpired(context.Background()); rep.Released != 1 || exists(r.RetainedPath) {
+			t.Errorf("report %+v; want it released, with its copy beside the path", rep)
+		}
+	})
+}
+
+// A folder the scan leaves out is on storage that is there. One whose storage is away is waited for,
+// and that is counted and said.
+func TestReleaseCopy_AWaitForStorageIsSaid(t *testing.T) {
+	ctx := context.Background()
+	f := newStorageFixture(t, 1, func(_ *storageFixture, c *config.Config) { c.ExcludePaths = []string{"later"} })
+	left := f.retain(t, filepath.Join(f.root, "later"), "film.dat")
+	remove(t, left.SwappedPath)
+	rep := f.eng.ReleaseExpired(ctx)
+	if got, _, err := f.ts.GetRetained(ctx, left.SourcePath); err != nil || got.Kept() != store.KeptCopyMissing || rep.StorageAway != 0 {
+		t.Errorf("in a folder left out: record %+v, %v, report %+v; want it kept", got, err, rep)
+	}
+	away := f.retain(t, f.nas, "film.dat")
+	remove(t, away.SwappedPath)
+	f.disks[f.nas] = "another-disk"
+	if rep := f.eng.ReleaseExpired(ctx); rep.StorageAway != 1 || f.logged("WARN", awayText) != 1 {
+		t.Errorf("on storage that is away: report %+v; want the wait counted, and said once:\n%s", rep, f.logs)
+	}
+}
+
+// What the floor leaves for a later pass still counts as held past its window. A kept original does
+// not: no playback and no ceiling releases it.
+func TestReleaseCopy_TheFloorCountsWhatItLeaves(t *testing.T) {
+	for name, held := range map[string]int{"a file that is new": 1, "nothing": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newRetainFixture(t, func(root string) config.Config { c := retainCfg(root); c.UndoRetainMinFreeGB = 1; return c })
+			f.u.freeBytes = func(string) (uint64, error) { return 0, nil }
+			f.u.fsID = func(string) (string, error) { return "one", nil }
+			r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+			remove(t, r.SwappedPath)
+			if held == 1 {
+				put(t, r.SwappedPath, newBytes+1)
+				written(t, r.SwappedPath, f.now)
+			}
+			rep := f.u.ReleaseExpired(context.Background())
+			if rep.HeldPastWindow != held || rep.KeptWithoutCopy != 1-held || rep.Released != 0 || !exists(r.RetainedPath) {
+				t.Errorf("report %+v; want %d held past its window, and %d kept", rep, held, 1-held)
+			}
+		})
+	}
+}
+
+// A copy is never an empty file, whatever the record says, and nine tenths are nine tenths to the byte.
+func TestReleaseCopy_TheLinesAreExact(t *testing.T) {
+	f := newRetainFixture(t, windowOnly)
+	r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+	put(t, r.SwappedPath, 0)
+	r.SwappedFingerprint = probe.Fingerprint(r.SwappedPath)
+	if err := f.sql.Retain(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if f.u.ReleaseExpired(context.Background()); !exists(r.RetainedPath) {
+		t.Error("an empty file was taken for the copy, and the last copy released")
+	}
+	check := func(was, size int64) {
+		if got, want := tooSmall(size, fmt.Sprintf("%d:1", was)), size <= 0 || 10*size < 9*was; got != want {
+			t.Fatalf("%d of %d bytes: too small = %v, want %v", size, was, got, want)
+		}
+	}
+	for was := int64(1); was < 4000; was++ {
+		for size := was*9/10 - 1; size <= was*9/10+2; size++ {
+			check(was, size)
+		}
+	}
+	for _, was := range []int64{1<<33 + 7, 1<<40 + 3, 9_999_999_999, 1<<46 + 1, 123_456_789_012_345} {
+		for size := was/10*9 - 3; size <= was/10*9+12; size++ {
+			check(was, size)
+		}
+	}
+}
+
+// A claim that a dead sweep left, given back, is a window that has closed, and no claim.
+func TestReleaseCopy_ADeadClaimIsGivenBackAsAClosedWindow(t *testing.T) {
+	f := newRetainFixture(t, windowOnly)
+	r := f.film(t, "film.mkv", "film.mkv", 2*time.Hour)
+	r.ExpiresAt = -(f.now.Unix() - 3600)
+	if err := f.sql.Retain(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	f.u.Store = claiming{f.st, func() { put(t, r.SwappedPath, newBytes+1); written(t, r.SwappedPath, f.now) }}
+	f.u.ReleaseExpired(context.Background())
+	if got, live := f.record(t, r); !live || got.BeingReleased() || got.ExpiresAt > f.now.Unix() || !exists(r.RetainedPath) {
+		t.Errorf("record %+v (live %v), original there %v; want a closed window, that nobody is releasing", got, live, exists(r.RetainedPath))
+	}
+}
+
+// An undo folder alone in the film's folder shows no deletion, since a bare mountpoint can hold one.
+// So the film's folder goes too, as the log says, and then the record does.
+func TestReleaseCopy_AnOriginalDeletedByHandTakesItsFolderAlong(t *testing.T) {
+	f := newStorageFixture(t, 1)
+	dir := filepath.Join(f.root, "Film (2020)")
+	r := f.retain(t, dir, "film.dat")
+	remove(t, r.SwappedPath)
+	f.eng.ReleaseExpired(context.Background())
+	if f.logged("WARN", "delete the retained original by hand, and the film's folder too if nothing else is left in it") != 1 {
+		t.Errorf("the log does not say what to delete:\n%s", f.logs)
+	}
+	remove(t, r.RetainedPath)
+	if f.eng.ReleaseExpired(context.Background()); !f.hasRecord(t, r) {
+		t.Error("a folder with nothing but an undo folder was taken for a deletion")
+	}
+	remove(t, dir)
+	if f.eng.ReleaseExpired(context.Background()); f.hasRecord(t, r) {
+		t.Error("the record is still there, and nothing it speaks of is")
 	}
 }

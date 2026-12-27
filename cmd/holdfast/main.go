@@ -557,20 +557,24 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 	}
 	fmt.Fprintf(stdout, "%d retained original(s), holding %d byte(s) that the undo window has not yet returned:\n", len(rows), held)
 	now := time.Now().Unix()
-	unrooted := 0
+	unrooted, byHand := 0, false
 	for _, r := range rows {
-		held := ""
-		if r.ExpiresAt <= now {
-			held = undo.HeldBack(r)
+		_, rooted := cfg.RootFor(r.RetainedPath)
+		if !rooted {
+			unrooted++
 		}
-		left := remainingWindow(r.ExpiresAt, now, held)
+		next, but, gone := outlook(undo, r, rooted)
+		left := remainingWindow(r.ExpiresAt, now, next, but)
 		if cfg.UndoRetainEnabled() && r.ExpiresAt <= now {
-			left = heldPastWindow(r.RetainedAt, cfg, now, held)
+			left = heldPastWindow(r.RetainedAt, cfg, now, next, but)
 		}
 		if r.BeingReleased() {
 			left = "being released"
 		}
-		if kept := r.Kept(); kept != "" {
+		if kept := r.Kept(); kept != "" && gone {
+			left = next
+		} else if kept != "" {
+			byHand = true
 			left = "kept: the copy it was swapped for is missing - "
 			if kept == store.KeptCopyDamaged {
 				left = "kept: the copy it was swapped for is damaged or much smaller - "
@@ -582,9 +586,10 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 		}
 		fmt.Fprintf(stdout, "  %s  %d bytes  %s  (retained %s)\n",
 			r.SourcePath, r.SourceBytes, left, r.RetainedPath)
-		if _, ok := cfg.RootFor(r.RetainedPath); !ok {
-			unrooted++
-		}
+	}
+	if byHand {
+		fmt.Fprintln(stdout, "after you delete one by hand, delete the film's folder too if nothing else is left in it: "+
+			"in an empty folder its record stays.")
 	}
 	// A record under no configured root is kept by the release and refused by a restore
 	// while its path is unreachable; the remedy, where the root moved, is a reroot.
@@ -596,35 +601,45 @@ func listRetained(ctx context.Context, undo *engine.UndoWindow, cfg *config.Conf
 	return 0
 }
 
-// remainingWindow renders how long a retention has left. An expired one says so rather
-// than printing a negative duration: it is not gone yet (the release runs at the start
-// of the next scan), and the honest report of that state is its own sentence. held is what
-// keeps that release from taking it, "" where nothing does.
-func remainingWindow(expiresAt, now int64, held string) string {
-	left := time.Duration(expiresAt-now) * time.Second
-	if left <= 0 {
-		return "window closed - " + nextScan(held)
+// outlook is what the next scan does with r where its time has come, and what a line says before that,
+// from ", but": a film that is lost while its window is open is one to restore now. gone is that
+// the original itself is not there, and rooted that it is under a configured library root.
+func outlook(undo *engine.UndoWindow, r store.Retained, rooted bool) (next, but string, gone bool) {
+	held, gone := undo.HeldBack(r)
+	switch {
+	case held == "":
+		return "released on the next scan", "", false
+	case !gone:
+		next = "held back: " + held
+	case rooted:
+		next = held + ": the next scan drops this record, unless the film's folder is empty or its storage is away"
+	default:
+		next = held // the scan keeps that record, and a line of its own says why
 	}
-	return left.Round(time.Minute).String() + " left"
+	return next, ", but " + held, gone
 }
 
-// nextScan is what the next scan does with an original whose time has come.
-func nextScan(held string) string {
-	if held != "" {
-		return "held back: " + held
+// remainingWindow renders how long a retention has left. An expired one says so rather
+// than printing a negative duration: it is not gone yet (the release runs at the start
+// of the next scan), and the honest report of that state is its own sentence. next and but
+// are outlook's.
+func remainingWindow(expiresAt, now int64, next, but string) string {
+	left := time.Duration(expiresAt-now) * time.Second
+	if left <= 0 {
+		return "window closed - " + next
 	}
-	return "released on the next scan"
+	return left.Round(time.Minute).String() + " left" + but
 }
 
 // heldPastWindow renders a retention whose window has closed while undo_retain_until_played holds
-// it: what releases it, and how long the ceiling has left. held is remainingWindow's.
-func heldPastWindow(retainedAt int64, cfg *config.Config, now int64, held string) string {
+// it: what releases it, and how long the ceiling has left. next and but are outlook's.
+func heldPastWindow(retainedAt int64, cfg *config.Config, now int64, next, but string) string {
 	left := time.Duration(retainedAt+int64(cfg.UndoRetainCeiling().Seconds())-now) * time.Second
 	if left <= 0 {
-		return "window closed, ceiling passed - " + nextScan(held)
+		return "window closed, ceiling passed - " + next
 	}
 	return "window closed - held until a playback passes " + strconv.FormatFloat(cfg.UndoRetainUntilPlayed, 'g', -1, 64) +
-		" of the file, at most " + left.Round(time.Minute).String() + " more"
+		" of the file, at most " + left.Round(time.Minute).String() + " more" + but
 }
 
 // restoreOne puts one original back, or refuses and says why. Every refusal exits

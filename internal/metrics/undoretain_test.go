@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,22 @@ func TestMetrics_KeptWithoutCopySeries(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the scrape does not carry %q", want)
 		}
+	}
+}
+
+// unlisted is a ledger whose undo records cannot be read.
+type unlisted struct{ store.Store }
+
+func (unlisted) ListRetained(context.Context) ([]store.Retained, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+// A ledger that cannot be read publishes no 0, and takes no other series with it.
+func TestMetrics_KeptWithoutCopyIsAbsentWhereItCannotBeRead(t *testing.T) {
+	st := openStore(t)
+	m := New(st, nil)
+	m.SetUndoKept(unlisted{st})
+	if body := scrape(t, m); strings.Contains(body, "kept_without_copy{") || !strings.Contains(body, "holdfast_files_total") {
+		t.Errorf("a failed read published a figure, or took the others with it:\n%s", body)
 	}
 }
