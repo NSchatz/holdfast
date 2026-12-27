@@ -229,6 +229,9 @@ func (p *Prober) VideoStreams(ctx context.Context, f string) (streams []VideoStr
 		// fields are read only to confirm they are empty; anything in them is a row this
 		// parser cannot read, which establishes nothing.
 		fields := strings.Split(line, ",")
+		if len(fields) == 1 && intRe.MatchString(fields[0]) {
+			continue // TRIAL: a program's own copy of the stream row, which carries no disposition
+		}
 		if len(fields) < 2 {
 			return nil, false
 		}
