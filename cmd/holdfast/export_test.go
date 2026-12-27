@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -272,6 +273,54 @@ func TestExport_CarriesTheStreamsAJobDropped(t *testing.T) {
 	if got := string(byPath["/lib/before-this-build.mkv"]["dropped_streams"]); got != "null" {
 		t.Errorf("a row that recorded nothing exports dropped_streams as %s, want null: reading it as "+
 			"[] claims a job kept every stream when nobody recorded anything at all", got)
+	}
+}
+
+// TestExport_WritesARowInEveryFinalState: a swap nobody could confirm and one applied despite
+// an error are the rows an audit is after, and /api/history has them. The set comes from
+// Status.Terminal and not from a list here, so a status added later is graded too.
+func TestExport_WritesARowInEveryFinalState(t *testing.T) {
+	stateDir, cfgPath := exportFixture(t)
+	st := openFixtureStore(t, stateDir)
+	ctx := context.Background()
+	want := map[string]string{}
+	for _, status := range store.TerminalStatuses() {
+		path := "/lib/" + string(status) + ".mkv"
+		want[path] = string(status)
+		if status != store.Indeterminate && status != store.AppliedDespiteError {
+			finishRow(t, st, path, status, &store.Outcome{Encoder: "cpu"})
+			continue
+		}
+		if ok, err := st.Claim(ctx, path, "fp", "w0", 3, store.DecisionInputs{}); err != nil || !ok {
+			t.Fatalf("claim %s: ok=%v err=%v", path, ok, err)
+		}
+		if err := st.RecordSwapIncident(ctx, store.SwapIncident{
+			SourcePath: path, SourceFingerprint: "fp", ReplacementPath: "/lib/.work.mkv",
+			SourceAttrs: "fp", ReplacementAttrs: "fp2", Outcome: status, SwapError: "rename: i/o error",
+		}); err != nil {
+			t.Fatalf("record the incident of %s: %v", path, err)
+		}
+	}
+	// Work in progress is no record, and stays out.
+	if ok, err := st.Claim(ctx, "/lib/inflight.mkv", "fp", "w0", 3, store.DecisionInputs{}); err != nil || !ok {
+		t.Fatalf("claim in-flight: ok=%v err=%v", ok, err)
+	}
+	_ = st.Close()
+
+	code, stdout, stderr := runExport(t, "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("export exited %d: %s", code, stderr)
+	}
+	got := map[string]string{}
+	for _, line := range exportLines(t, stdout) {
+		var row struct{ Path, Status string }
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("a line that is no JSON object: %v\n%s", err, line)
+		}
+		got[row.Path] = row.Status
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the export carries\n  %v\nwant every final row and nothing else\n  %v", got, want)
 	}
 }
 

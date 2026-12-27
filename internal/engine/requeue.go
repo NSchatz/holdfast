@@ -240,10 +240,9 @@ func Requeue(ctx context.Context, st store.Store, sel RequeueSelector, maxFailur
 // A GUARD token only ever sits on a skipped row and --failed only on a failed one, so
 // neither can reach a parked row at all.
 //
-// It reads through List rather than EachTerminal for the same reason: EachTerminal is the
-// export's walk and carries the three ordinary terminal statuses only. A requeue is an
-// operator command run by hand, not something on the scan's path, so holding the matching
-// rows is a cost it can pay where the scan could not.
+// It reads through List rather than EachTerminal, which takes no selection and is the export's
+// walk. A requeue is an operator command run by hand, not something on the scan's path, so
+// holding the matching rows is a cost it can pay where the scan could not.
 func requeueStatuses(sel RequeueSelector) []store.Status {
 	switch {
 	case sel.Guard != "":
@@ -251,10 +250,7 @@ func requeueStatuses(sel RequeueSelector) []store.Status {
 	case sel.Failed:
 		return []store.Status{store.Failed}
 	default:
-		return []store.Status{
-			store.Done, store.Skipped, store.Failed, store.WouldTranscode,
-			store.Indeterminate, store.AppliedDespiteError,
-		}
+		return store.TerminalStatuses()
 	}
 }
 

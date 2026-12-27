@@ -37,10 +37,7 @@ var activeAndPending = []store.Status{store.Pending, store.Probing, store.Encodi
 // decision is complete for that scan, and the operator reading it is comparing candidates
 // against the skipped and the actually-reclaimed counts - which is this view. Serving it
 // in the queue would say a worker is still examining a file nothing is examining.
-var terminal = []store.Status{
-	store.Done, store.Skipped, store.Failed, store.WouldTranscode,
-	store.Indeterminate, store.AppliedDespiteError,
-}
+var terminal = store.TerminalStatuses()
 
 // jobDTO is the wire shape of one job row (a reporting projection of store.Job -
 // fingerprint is intentionally omitted; it is an internal dedup key, not UI data).

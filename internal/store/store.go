@@ -16,6 +16,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -65,14 +66,14 @@ const (
 // Terminal reports whether the attempt is over and the row is its record. It is NOT a
 // synonym for "never claimed again": Failed may be retried by Claim and WouldTranscode is
 // re-claimable, while Indeterminate and AppliedDespiteError never are.
-func (s Status) Terminal() bool {
-	switch s {
-	case Done, Skipped, Failed, WouldTranscode, Indeterminate, AppliedDespiteError:
-		return true
-	default:
-		return false
-	}
-}
+func (s Status) Terminal() bool { return slices.Contains(terminalStatuses, s) }
+
+// terminalStatuses is every status Terminal answers for. Whatever walks or serves the record
+// reads this list, so a status added here is in all of them at once.
+var terminalStatuses = []Status{Done, Skipped, Failed, WouldTranscode, Indeterminate, AppliedDespiteError}
+
+// TerminalStatuses is that list for a reader outside this package, theirs to change.
+func TerminalStatuses() []Status { return slices.Clone(terminalStatuses) }
 
 // Active reports whether s is an in-progress sub-state a worker is holding. An active row
 // left behind by a crashed worker is what RecoverStale resets to pending.
