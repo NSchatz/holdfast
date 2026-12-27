@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
@@ -143,12 +144,6 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	in, tmp := job.Source, job.Output
 	prof, plan := job.Profile, job.Streams
 
-	// The output's packet listing, read at most once, by the first of the checks below that
-	// needs it (the closed-GOP check inside the fidelity gate, the timing check, and the
-	// playability gate's cold starts) and only where one of them runs. It belongs to this call:
-	// another attempt, or another file, has a listing of its own.
-	listing := e.outputListing(tmp, job.readsOutputStream())
-
 	// THE SEAMS, announced before any gate runs: this is the plan the checks below read, and
 	// the intended stream map inside it. The encode announced the ones its command line was
 	// built from at its own seams, so a reader holding both can ask whether they were ONE
@@ -217,6 +212,12 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 		return none, GateStreamParity, store.FailureDeterministic, err
 	}
 
+	// The two files' packet listings, each read at most once, by the first of the checks below
+	// that needs it (the closed-GOP check inside the fidelity gate, the timing check, the copied
+	// tracks and the playability gate's cold starts) and only where one of them runs. They belong
+	// to this call: another attempt, or another file, has a listing of its own.
+	source, listing := e.packetListings(job, outStreams)
+
 	// 5a. CHAPTER PARITY: the output carries the source's chapter table - the same chapters,
 	// titled and placed as the source's are - and every chapter the source places inside the
 	// film lies inside the output (docs/design/swap.md#chapter-parity). Chapters are not a
@@ -264,8 +265,19 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// before the decode. A REMUX is held to it as well: a copy carries timestamps exactly, and
 	// the bit-identity check below compares bytes, not times. timingParity classifies its own
 	// rejections.
-	if class, err := e.timingParity(ctx, in, listing); err != nil {
+	if class, err := e.timingParity(ctx, source, listing); err != nil {
 		return none, GateLength, class, err
+	}
+
+	// 5d. THE COPIED TRACKS, the second half of gate 5 and under its token: every audio and
+	// subtitle track the job copied has the source's own packets, as many and in the same order
+	// (docs/design/swap.md#copied-tracks). Gate 5 above counts the output's streams and reads
+	// their tags, and nothing else reads a copied track: one that stops half way, or holds nothing,
+	// passes every other gate. It reads the two listings the timing check has just taken, so it
+	// goes right after it and costs no run of its own. A REMUX copies its tracks as an encode does
+	// and is held to it. copiedTracks classifies its own rejections.
+	if class, err := e.copiedTracks(ctx, job, outStreams, source, listing); err != nil {
+		return none, GateStreamParity, class, err
 	}
 
 	// 6. decode-integrity healthcheck on EVERY encode. TRANSIENT: an output that does not
@@ -302,8 +314,8 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// channels, layout and sample rate, a decoded length within two codec frames of its
 	// source track's, and its integrated loudness within R 128's tolerance where it was
 	// normalised (docs/design/audio.md#audio-gates). A plan that copies its audio is not
-	// held to them: copied tracks are the source's bytes, and adding a decode here would
-	// change decisions on configurations that never asked for audio.
+	// held to them: the copied tracks have been proven to be the source's own above, and a
+	// decode here would refuse a job for damage its source already has.
 	if job.AudioTracks.Transforms() {
 		if gate, class, err := e.audioGates(ctx, job, outStreams); err != nil {
 			return none, gate, class, err
@@ -488,7 +500,7 @@ const closedGOPWant = "closed GOPs (x265_open_gop: false): every keyframe an IDR
 // Every mismatch is DETERMINISTIC, a GOP structure that could not be read off the file
 // included; the one TRANSIENT refusal is a GOP read that could not be run at all, and only
 // where no other field was found lost.
-func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing *outputListing) (store.FailureClass, error) {
+func (e *Engine) outputFidelity(ctx context.Context, job *EncodePlan, listing *packetListing) (store.FailureClass, error) {
 	out := e.Probe.OutputFacts(ctx, job.Output)
 	obs := hdr.Observed{
 		PixFmt:   out.PixFmt,
@@ -534,28 +546,34 @@ func (p *EncodePlan) readsOutputStream() bool {
 	return !p.Video.Copy && (p.Video.GOP.closed() || p.Profile.PlayabilityColdStartCount() > 0)
 }
 
-// outputListing is the packet listing of ONE output, for one run of its gates: one ffprobe over
-// the file, read as it streams by the timing check's reader (probe.Timestamps) and, where a gate
-// needs it, by playability's (playability.Stream). Each reader classifies the listing itself -
-// what it accepts, what it refuses and in which words - exactly as when each ran its own, and a
-// listing that failed or stopped part-way is an error to both (docs/design/swap.md#one-listing).
+// packetListing is the packet listing of ONE file, for one run of a job's gates: one ffprobe over
+// the file, read as it streams by the timing check's reader (probe.Timestamps), by the copied
+// tracks' where the job copied any (probe.Track) and, where a gate needs it, by playability's
+// (playability.Stream). Each reader classifies the listing itself - what it accepts, what it
+// refuses and in which words - exactly as when each ran its own, and a listing that failed or
+// stopped part-way is an error to all of them (docs/design/swap.md#one-listing).
 //
 // The listing is taken the first time a gate asks and handed back after that only while it
-// still describes the file: the file on disk must be the one it was taken of (outputListing.of),
+// still describes the file: the file on disk must be the one it was taken of (packetListing.of),
 // and the run must not have been cancelled since. Anything else lists the file again, which is
 // what each gate did when it had a listing of its own.
-type outputListing struct {
+type packetListing struct {
 	e    *Engine
 	file string
+	// source is whether the file is the job's source, which is never read for playability.
+	source bool
 	// both is whether the listing is read for playability too.
 	both bool
+	// streams are the file's own streams where the listing is read for the copied tracks too:
+	// it then lists every one of them. nil lists the first video stream alone.
+	streams []probe.Stream
 
 	// of is the file as it was when the listing began, nil where no listing was taken of a file
 	// that could be examined.
 	of os.FileInfo
 
-	times    probe.Timestamps
-	timesErr error
+	// listed is what ffprobe said: the timing check's reading and the copied tracks'.
+	listed probe.Packets
 
 	// packets and packetsErr are playability's reading, where streamed says it was made.
 	streamed   bool
@@ -565,20 +583,43 @@ type outputListing struct {
 
 // outputListing is file's listing, not taken yet. both says a gate will ask for playability's
 // reading of it.
-func (e *Engine) outputListing(file string, both bool) *outputListing {
-	return &outputListing{e: e, file: file, both: both}
+func (e *Engine) outputListing(file string, both bool) *packetListing {
+	return &packetListing{e: e, file: file, both: both}
+}
+
+// sourceListing is a source's listing, not taken yet.
+func (e *Engine) sourceListing(file string) *packetListing {
+	return &packetListing{e: e, file: file, source: true}
+}
+
+// packetListings are the listings of a job's two files, not taken yet: of every stream where the
+// job copied a track, and of the video alone where it did not.
+func (e *Engine) packetListings(job *EncodePlan, outStreams []probe.Stream) (source, out *packetListing) {
+	source, out = e.sourceListing(job.Source), e.outputListing(job.Output, job.readsOutputStream())
+	if pairs, err := job.copiedPairs(outStreams); err == nil && len(pairs) > 0 {
+		source.streams, out.streams = job.Streams.Intended(), outStreams
+	}
+	return source, out
 }
 
 // timestamps is the listing as the timing check reads it.
-func (l *outputListing) timestamps(ctx context.Context) (probe.Timestamps, error) {
+func (l *packetListing) timestamps(ctx context.Context) (probe.Timestamps, error) {
 	if !l.current(ctx) {
 		l.list(ctx)
 	}
-	return l.times, l.timesErr
+	return l.listed.Video, l.listed.VideoErr
+}
+
+// tracks is the listing as the copied tracks are read from it, by stream index.
+func (l *packetListing) tracks(ctx context.Context) (map[int]probe.Track, error) {
+	if !l.current(ctx) {
+		l.list(ctx)
+	}
+	return l.listed.Tracks, l.listed.TracksErr
 }
 
 // stream is the listing as the closed-GOP check and the cold starts read it.
-func (l *outputListing) stream(ctx context.Context) (*playability.Stream, error) {
+func (l *packetListing) stream(ctx context.Context) (*playability.Stream, error) {
 	if !l.streamed || !l.current(ctx) {
 		l.both = true
 		l.list(ctx)
@@ -588,7 +629,7 @@ func (l *outputListing) stream(ctx context.Context) (*playability.Stream, error)
 
 // current reports whether the listing taken still describes the file on disk: the same inode,
 // size and modification time, at the resolution the filesystem keeps.
-func (l *outputListing) current(ctx context.Context) bool {
+func (l *packetListing) current(ctx context.Context) bool {
 	if l.of == nil || ctx.Err() != nil {
 		return false
 	}
@@ -597,7 +638,7 @@ func (l *outputListing) current(ctx context.Context) bool {
 }
 
 // list runs the listing.
-func (l *outputListing) list(ctx context.Context) {
+func (l *packetListing) list(ctx context.Context) {
 	// Examined BEFORE the listing: a file rewritten while it was listed is not the file
 	// examined here, and is listed again.
 	of, err := os.Stat(l.file)
@@ -606,20 +647,35 @@ func (l *outputListing) list(ctx context.Context) {
 	}
 	l.of, l.streamed, l.packets, l.packetsErr = of, l.both, nil, nil
 	if !l.both {
-		l.times, _, l.timesErr = l.e.Probe.VideoTimestampsShared(ctx, l.file, nil, nil)
+		l.listed = l.run(ctx, nil, nil)
 		return
 	}
-	var (
-		packets playability.Listing
-		ran     error
-	)
-	l.times, ran, l.timesErr = l.e.Probe.VideoTimestampsShared(ctx, l.file, &packets, packets.Messages())
-	l.packets, l.packetsErr = packets.Stream(ctx, ran)
+	var packets playability.Listing
+	l.listed = l.run(ctx, &packets, packets.Messages())
+	l.packets, l.packetsErr = packets.Stream(ctx, l.listed.Ran)
+}
+
+// run is the one ffprobe over the file: of every stream where the copied tracks are read too, and
+// of the first video stream alone otherwise. An output is opened by its file: URL, as the
+// playability gate opens it, and a source by its path.
+func (l *packetListing) run(ctx context.Context, second, messages io.Writer) (got probe.Packets) {
+	p := l.e.Probe
+	switch {
+	case l.streams != nil && l.source:
+		return p.PacketsShared(ctx, l.file, l.streams, second, messages)
+	case l.streams != nil:
+		return p.PacketsShared(ctx, "file:"+l.file, l.streams, second, messages)
+	case l.source:
+		got.Video, got.VideoErr = p.VideoTimestamps(ctx, l.file)
+	default:
+		got.Video, got.Ran, got.VideoErr = p.VideoTimestampsShared(ctx, l.file, second, messages)
+	}
+	return got
 }
 
 // closedGOP reads file's HEVC GOP structure and holds it to a closed one: "" where it is
 // closed, what it found otherwise (playability.ClosedGOP).
-func (e *Engine) closedGOP(ctx context.Context, file string, listing *outputListing) (string, error) {
+func (e *Engine) closedGOP(ctx context.Context, file string, listing *packetListing) (string, error) {
 	s, err := listing.stream(ctx)
 	if err != nil {
 		return "", err
@@ -635,7 +691,7 @@ func (e *Engine) closedGOP(ctx context.Context, file string, listing *outputList
 // and segment by segment (playability.Checker.Check), under the root's playability keys. A
 // decode that ran and failed is DETERMINISTIC - the same output fails the same way - and a
 // check that could not be run is TRANSIENT.
-func (e *Engine) playabilityGate(ctx context.Context, job *EncodePlan, listing *outputListing) (store.FailureClass, error) {
+func (e *Engine) playabilityGate(ctx context.Context, job *EncodePlan, listing *packetListing) (store.FailureClass, error) {
 	o := playability.Options{ColdStarts: job.Profile.PlayabilityColdStartCount(), Segments: job.Profile.PlayabilitySegmentsOn()}
 	if o.ColdStarts <= 0 && !o.Segments {
 		return "", nil
@@ -732,7 +788,8 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 	return "", nil
 }
 
-// timingParity is gate 3's timestamp half on its own: the video out lists is presented at in's times
+// timingParity is gate 3's timestamp half on its own: the video out lists is presented at the times
+// of the video in lists
 // (timing.Check). Where the output shows a different number of frames than the source has
 // packets left to show, or a packet the source shows carries no timestamp, the source's first
 // packets are decoded - one more ffprobe, on that path alone - so that only the packets a decoder
@@ -747,8 +804,8 @@ func (e *Engine) lengthParity(ctx context.Context, in, out string) (store.Failur
 //
 // It is not part of lengthParity, which the stray-temp sweep also asks: the sweep's question is
 // whether a temp is finished, and a stricter answer there would only license deleting more.
-func (e *Engine) timingParity(ctx context.Context, in string, out *outputListing) (store.FailureClass, error) {
-	src, err := e.Probe.VideoTimestamps(ctx, in)
+func (e *Engine) timingParity(ctx context.Context, in, out *packetListing) (store.FailureClass, error) {
+	src, err := in.timestamps(ctx)
 	if err != nil {
 		return listingClass(err), fmt.Errorf("timing parity could not be established: the source's video "+
 			"timestamps could not be listed (%v). The source is kept", err)
@@ -761,7 +818,7 @@ func (e *Engine) timingParity(ctx context.Context, in string, out *outputListing
 	err = timing.Check(src, got, nil)
 	var need *timing.NeedsStart
 	if errors.As(err, &need) {
-		start, serr := e.Probe.VideoStart(ctx, in, need.Packets)
+		start, serr := e.Probe.VideoStart(ctx, in.file, need.Packets)
 		if serr != nil {
 			return listingClass(serr), fmt.Errorf("timing parity could not be established: the source's first "+
 				"%d video packets could not be decoded (%v). The source is kept", need.Packets, serr)

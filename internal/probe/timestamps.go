@@ -55,7 +55,7 @@ var ErrTimestampsUnanswered = errors.New("ffprobe did not answer")
 // that carries no timestamp is not an error: N/A is what the file stores, and the gate decides
 // what it means.
 func (p *Prober) VideoTimestamps(ctx context.Context, f string) (Timestamps, error) {
-	ts, _, err := p.listVideo(ctx, f, nil, nil)
+	ts, _, err := p.list(ctx, f, nil, nil, nil)
 	return ts, err
 }
 
@@ -72,23 +72,32 @@ func (p *Prober) VideoTimestamps(ctx context.Context, f string) (Timestamps, err
 // ffprobe opens the file by its file: URL, so an error it prints names the file as the
 // playability gate's own listing names it (playability.Checker.ReadStream).
 func (p *Prober) VideoTimestampsShared(ctx context.Context, f string, listing, messages io.Writer) (ts Timestamps, ran, err error) {
-	return p.listVideo(ctx, "file:"+f, listing, messages)
+	return p.list(ctx, "file:"+f, nil, listing, messages)
 }
 
 // listingWaitDelay bounds how long a killed ffprobe's error pipe may stay open
 // (exec.Cmd.WaitDelay), so a child it left behind cannot hold a cancelled listing. The listing's
 // own pipe is not covered by it - os/exec closes that one early only while it is copying another -
-// so listVideo closes it itself when ctx ends.
+// so list closes it itself when ctx ends.
 const listingWaitDelay = 2 * time.Second
 
-// listVideo runs the one packet listing. listing and messages may be nil.
-func (p *Prober) listVideo(ctx context.Context, input string, listing, messages io.Writer) (_ Timestamps, ran, err error) {
+// firstVideoStream is the listing VideoTimestamps reads.
+var firstVideoStream = []string{"-select_streams", "V:0", "-show_entries", "packet=pts,dts,flags:stream=time_base"}
+
+// list runs the one packet listing: of the first video stream alone, or of every stream where
+// tracks is there to read the others. listing and messages may be nil.
+func (p *Prober) list(ctx context.Context, input string, tracks *trackReader, listing, messages io.Writer) (_ Timestamps, ran, err error) {
 	unanswered := func(err error) (Timestamps, error, error) {
 		return Timestamps{}, err, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, err)
 	}
-	cmd := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "V:0",
-		"-show_entries", "packet=pts,dts,flags:stream=time_base", "-of", "compact=p=1:nk=0", "--", input)
-	cmd.Stderr, cmd.WaitDelay = messages, listingWaitDelay
+	listed := firstVideoStream
+	if tracks != nil {
+		listed = everyStream
+	}
+	args := append(append([]string{"-v", "error"}, listed...), "-of", "compact=p=1:nk=0", "--", input)
+	cmd := exec.CommandContext(ctx, p.FFprobe, args...)
+	lost := &lostReads{to: messages}
+	cmd.Stderr, cmd.WaitDelay = lost, listingWaitDelay
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return unanswered(err)
@@ -101,6 +110,9 @@ func (p *Prober) listVideo(ctx context.Context, input string, listing, messages 
 	if p.listingPipe != nil {
 		pipe = p.listingPipe(stdout)
 	}
+	if tracks != nil {
+		pipe = tracks.over(pipe)
+	}
 	ts, readErr, parseErr := readListing(pipe, listing)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil || waitErr != nil {
@@ -110,6 +122,9 @@ func (p *Prober) listVideo(ctx context.Context, input string, listing, messages 
 			ran = ctx.Err()
 		}
 		return Timestamps{}, ran, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, errors.Join(ctx.Err(), waitErr))
+	}
+	if err := lost.err(); err != nil {
+		return unanswered(err)
 	}
 	return ts, readErr, parseErr
 }

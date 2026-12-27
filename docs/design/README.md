@@ -12,6 +12,8 @@ reasoning lives in the document, not in this index.
   [`docs/design/swap.md`](swap.md#chapter-parity).
 - **An output replaces its source only when its video is presented at the source's times, frame for frame, within one tick of the coarser time base** -
   [`docs/design/swap.md`](swap.md#timing-parity).
+- **An output replaces its source only when every audio and subtitle track the job copied is the source's own, packet for packet, or by what it holds where a muxer rewrites the packets** -
+  [`docs/design/swap.md`](swap.md#copied-tracks).
 - **An output replaces its source only when it decodes from a cold start at its keyframes and segment by segment, the way players and media servers start it; that proves one decoder starts it, not that every client plays it** -
   [`docs/design/swap.md`](swap.md#playability).
 - **The quality gate bounds the worst frame, not only the average** -

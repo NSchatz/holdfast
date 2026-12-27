@@ -321,7 +321,7 @@ func TestOutputListing_AFailedListingPassesNeitherGate(t *testing.T) {
 				if playFirst {
 					play()
 				}
-				class, err := eng.timingParity(context.Background(), out, l)
+				class, err := eng.timingParity(context.Background(), eng.sourceListing(out), l)
 				check("timing", class, tc.timing, err, tc.wantTiming)
 				if !playFirst {
 					play()

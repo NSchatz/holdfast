@@ -194,7 +194,13 @@ func (p *Prober) VideoStreamHashes(ctx context.Context, f string) (hashes []stri
 	if err != nil || ctx.Err() != nil {
 		return nil, false
 	}
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+	return streamHashes(string(out))
+}
+
+// streamHashes reads what the streamhash muxer prints: one hash per stream, in the order the
+// streams were mapped. ok is false where it printed none, or a line that does not read.
+func streamHashes(out string) (hashes []string, ok bool) {
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

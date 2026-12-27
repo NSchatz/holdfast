@@ -418,7 +418,9 @@ const (
 	// GateSize: the min-savings reject. An output that did not reclaim enough space.
 	GateSize = "size"
 	// GateStreamParity: the output does not carry the streams this job intended, or its
-	// streams could not be enumerated to check.
+	// streams could not be enumerated to check; or an audio or subtitle track the job copied
+	// is not the source's own, or that could not be established
+	// (docs/design/swap.md#copied-tracks).
 	GateStreamParity = "stream-parity"
 	// GateChapters: the output's chapter table is not the source's - a chapter dropped,
 	// added, retitled or moved - or one of its chapters lies past the output's end, or the

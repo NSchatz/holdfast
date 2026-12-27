@@ -43,7 +43,9 @@ and fixes the trust gaps:
   **atomic same-filesystem rename** ([docs/design/swap.md](docs/design/swap.md#swap-invariant)), and
   only after the output passes *every* gate: correct codec,
   duration/packet parity, **timestamp parity** (the video presented at the source's times, frame for frame -
-  [docs/design/swap.md](docs/design/swap.md#timing-parity)), strictly smaller, per-type stream-count parity, **output fidelity** (the bit
+  [docs/design/swap.md](docs/design/swap.md#timing-parity)), strictly smaller, per-type stream-count parity, **copied-track parity** (every audio and
+  subtitle track the job copies is the source's own, packet for packet -
+  [docs/design/swap.md](docs/design/swap.md#copied-tracks)), **output fidelity** (the bit
   depth, chroma, colour tags and HDR10 metadata the job's plan declares -
   [docs/design/encode-plan.md](docs/design/encode-plan.md#fidelity)), full decode-integrity,
   **playability** (decoded from a cold start at a sample of its keyframes and as HLS-style segments,

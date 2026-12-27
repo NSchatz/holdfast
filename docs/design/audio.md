@@ -150,8 +150,10 @@ normalisation, with `loudness-unmeasurable` on the row.
   frame size (verify-streams-hdr.md claim 9).
 - **A full decode of every output audio stream** (`decode`, transient, as the video's decode
   check is): `-xerror`, one stream at a time, copied tracks included on a plan that transforms
-  any. A plan that copies all its audio is not held to it - those are the source's bytes, and a
-  new decode there would change decisions on configurations that never asked for audio.
+  any. A plan that copies all its audio is not held to it: a decode there would refuse a job for
+  damage its source already has. Every copied track, on either plan, is held to the source's own
+  packets instead ([copied tracks](swap.md#copied-tracks)), and is decoded for that only where its
+  muxer writes other packets than the source's.
 - **Integrated loudness within 1.0 LU of -23 LUFS** where the track was normalised (`loudness`,
   deterministic), measured on the output track by the same meter the first pass used. R 128
   permits +-1.0 LU "where attaining the Target Level is not achievable practically"; a lossy

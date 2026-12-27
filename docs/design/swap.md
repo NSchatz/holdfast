@@ -31,6 +31,10 @@ The timing-parity check joins them by addition, as the second half of the length
 replacement's video must be presented at the source's times, frame for frame
 ([timing parity](#timing-parity)).
 
+The copied-track check joins them by addition, as the second half of the stream-count parity: every
+audio and subtitle track the job copied must be the source's own, packet for packet
+([copied tracks](#copied-tracks)).
+
 The playability gate joins them by addition on every encode: the replacement must decode from a
 cold start at a sample of its keyframes, and segment by segment, the way players and media
 servers start it ([playability](#playability)).
@@ -146,8 +150,8 @@ there the slots must be the same.
 The cost is one ffprobe packet listing of each file: every packet of that video stream with
 its timestamps, and the stream's time base, read by demuxing and never by decoding. It reads each
 file once more end to end, which is why it runs after the gates that cost a header read and before
-the full decode. The output's is the one the playability gate reads too
-([one listing](#one-listing)). Only where the counts differ, or a packet carries no timestamp, does it pay one
+the full decode. Both are the listings the copied tracks are compared by, and the output's is the
+one the playability gate reads too ([one listing](#one-listing)). Only where the counts differ, or a packet carries no timestamp, does it pay one
 ffprobe more, which decodes the source's first packets and nothing past them (below).
 
 Which frames a decoder shows. A packet the demuxer flags to discard is decoded and never shown -
@@ -232,28 +236,117 @@ source, whose hidden frames shift the output's slots by two; and a Matroska sour
 leading pictures (an IDR's RADL pictures) were stored before zero, which ffmpeg, given no time for
 them, places on the instants of the frames after them. That is the fail-safe direction.
 
-### One listing of the output
+### One listing of each file
 
 <a id="one-listing"></a>
 
-The timing check, the closed-GOP check and the playability gate's cold starts all read the output's
-packets, and one ffprobe run answers all three (`outputListing`, `internal/engine/verify.go`): one
-read of the whole output, not one each. What is shared is the run and never a verdict:
+The timing check, the copied-track check, the closed-GOP check and the playability gate's cold
+starts all read the output's packets, and the first two read the source's. One ffprobe run over each
+file answers all of them (`packetListing`, `internal/engine/verify.go`): one read of the whole file,
+not one each. What is shared is the run and never a verdict:
 
 - each side reads ffprobe's lines itself, as they stream, with the reader it had when the run was
-  its own (`probe.Prober.VideoTimestampsShared`, `playability.Listing`). A line one of them refuses
-  does not end the other's reading. The packets are kept, the text never is;
+  its own (`probe.Prober.PacketsShared`, `playability.Listing`). A line one of them refuses does not
+  end the other's reading. The video's packets are kept, the text never is, and of every other
+  stream only a count and a digest are ([copied tracks](#copied-tracks));
+- the readers of the video are handed the video's lines alone, byte for byte as a listing of the
+  video alone prints them. ffprobe names a file's streams after its packets, so which stream the
+  video is comes from the stream list the gate before has read, and the listing is held to it at its
+  end: one whose first video stream is another is of another file, and an error to every reader;
 - each side classifies a listing that failed in its own terms. ffprobe exiting non-zero is
-  transient to the timing check; to playability it is deterministic where ffprobe printed an error
-  and transient where it printed none. A listing whose run did not end at its own exit 0, or that
-  could not be read to its end, is an error to both, however complete what it listed looks;
+  transient to the timing and the copied-track checks; to playability it is deterministic where
+  ffprobe printed an error and transient where it printed none. A listing whose run did not end at
+  its own exit 0, or that could not be read to its end, is an error to all, however complete what it
+  listed looks. So is one beside which the Matroska demuxer said that a read of the file failed:
+  ffprobe ends its listing there and still exits 0. The other demuxers end theirs without a word, or
+  with the one they have for a file that was cut short, and the source then reads as shorter than
+  its output, which is refused as deterministic. Any other message is no verdict, since healthy
+  files have a parser complain;
 - it answers for one file, in one run of the gates. Nothing in holdfast writes the output once the
   first gate has run, and the listing does not take that on trust: it is handed back only while the
   file's inode, size and modification time are those it had when the listing began, and only while
   the run is not cancelled. Anything else lists the file again;
-- it is taken when the first gate asks, and read for playability only on a plan whose gates ask:
-  a remux, or a root with `playability_cold_starts: 0` and no closed GOPs declared, pays for the
-  timing check's reading alone.
+- it is taken when the first gate asks, of the video alone in a job that copied no audio and no
+  subtitle track, and read for playability only on a plan whose gates ask: a remux, or a root with
+  `playability_cold_starts: 0` and no closed GOPs declared, does not pay for that reading.
+
+## Copied tracks
+
+<a id="copied-tracks"></a>
+
+**An output replaces its source only when every audio and subtitle track the job copied is the
+source's own.** Most jobs encode the picture and copy everything else, and no other gate looks at
+what a copied track holds: the intended-stream check counts the streams and reads their tags, the
+length gate measures the container and the video, the decode and perceptual gates look at the
+picture, and the audio gates hold a track the job encoded to its plan. An output whose main audio
+stops half way, or whose subtitle track is there and empty, passes all of them.
+
+The check (`internal/trackcopy`, under the label `stream-parity`) runs right after the timing check,
+on every job including a remux, and reads the listings that check has just taken. It pairs the audio
+and subtitle tracks the plan copies, in the source's order, with the output's streams of the same
+type, in order: a track the plan re-encodes keeps its place and is left out, and one it adds comes
+after the copies. The output is refused unless each pair passes all of this:
+
+- **the track reads back in the source's codec.** ffmpeg writes Windows Media Audio or Blu-ray PCM
+  into a MOV without an error; every packet is there, and the file names no codec for them, so
+  nothing can play it. MPEG audio is one codec under its layers' three names, since an MP4 has one
+  name for all of them, and so are Matroska's two names for plain text;
+- **its packets are the source's**: as many, of the same bytes, in the same order. That is what a
+  stream copy is in any container. ffprobe prints each packet's size and a murmur3 hash of its
+  content, and what is kept of a track is how many packets it has, how many bytes, and a SHA-256
+  over both fields of every packet, so a film's hundreds of thousands of packets cost no memory;
+- **or, where a muxer writes other packets for a faithful copy, they hold the same.** Only then is
+  anything more run: one ffmpeg over each file, whatever the number of tracks.
+
+What the muxers of the pinned build rewrite, measured over every container a job writes:
+
+| track | copied into | what changes | compared by |
+|---|---|---|---|
+| AAC from MPEG-TS or M2TS | Matroska, MP4, MOV, FLV | the ADTS header comes off every packet | its samples |
+| AAC from any other container | MPEG-TS, M2TS | an ADTS header goes onto every packet | its samples |
+| AC-3 or E-AC-3 from a recording that begins inside a frame | MP4, MOV | the half frame is left out | its samples |
+| PCM from FLV | MP4, MOV | the same bytes are cut into other packets | its samples |
+| PGS whose segments are packets of their own (M2TS) | Matroska | the segments of one picture are joined | its payload |
+| `mov_text` | MP4, MOV | empty samples for the gaps between cues are added and merged | the cues: an empty sample is no packet |
+
+Audio is decoded to compare it, and never compared by its payload as one run of bytes: ADPCM copied
+from FLV into MOV keeps every byte and decodes to another sound. The decode takes everything the
+packets give, whatever part a container says to skip, since each container writes that down in its
+own way; it runs on one thread, and the samples are hashed as 64-bit floats, which hold every
+format a decoder gives exactly. It is lenient, as a player's is: a damaged source has the same errors in both
+files, and a recording that begins inside a frame has one in the source alone. Two tracks nothing
+could be read of are not the same. A Dolby Atmos or DTS:X track is not compared by its samples:
+the decoder leaves the object data out, so equal samples say nothing about it.
+
+A pair that differs is deterministic: the same source, configuration and ffmpeg build copy it the
+same way. A listing or a hash that could not be run is transient. The refusal names the track as a
+player's menu counts it in the source, and what each file holds of it: `audio track 2 (eng, 5.1): the
+source has 938 packets up to 20.0 s, the replacement 375 up to 8.0 s`.
+
+What it refuses that no earlier gate did, and that ffmpeg's own copy produces, each with the source
+kept:
+
+- a Matroska source none of whose audio blocks is marked as a keyframe: a stream copy drops every
+  packet before the first keyframe, so the output's track is empty;
+- a codec the output's container has no name for: Windows Media Audio, Vorbis from AVI or WMV, or
+  Blu-ray PCM, into MOV;
+- a track whose last packet has no duration in the source, into MP4, M4V or MOV: ALAC from Matroska,
+  FLAC from AVI or FLV, E-AC-3 and Opus from FLV, or DVD subtitles whose last cue has none. The
+  output's edit list ends the track before that packet, so no player plays it (85 ms of an ALAC track
+  at 48 kHz);
+- a recording whose AAC changes its channels on the way, out of MPEG-TS: the output's one header
+  describes one of the two, and the rest no longer decodes;
+- CEA-608 captions of the second field of a MOV, which are written back empty, and a `mov_text`
+  track whose edit list cuts into it, which comes out one cue short;
+- a PGS track with stray bytes behind a picture's last segment, which the muxer leaves out.
+
+What it does not prove: when a copied track is presented, since packets are compared and not their
+times; and what a font or a cover picture holds, of which the intended-stream check counts how many
+there are.
+
+The cost is no run of its own on an ordinary job. The two listings name every stream now, and hash
+each packet they name. In Matroska that reads not one byte more than the video's listing did, since
+the demuxer reads every block either way; in MP4 it also reads the audio it used to seek over.
 
 ## Playability
 

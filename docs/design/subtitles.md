@@ -93,7 +93,7 @@ matters here: a truncated write.
 A sidecar that fails its gate, or cannot be extracted, made durable or linked, is not published,
 is logged at `warn` with its reason, and is recorded on the job's row. The job still swaps. The
 swap's gates are about the replacement, and the replacement still carries the very stream the
-sidecar would have copied, stream-copied and checked by stream-count parity like every other
+sidecar would have copied, stream-copied and checked by stream-count parity and packet by packet like every other
 carried stream. Nothing is lost by the missing sidecar: it is an added convenience copy, and
 refusing the replacement over it would trade the space the job reclaims for a file that would
 not have held anything the replacement lacks.
