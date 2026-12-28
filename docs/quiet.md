@@ -14,10 +14,12 @@ What `serve` then does:
 1. It takes no new file: not from a scan, a request, a webhook or a watch. The health sweep starts no new
    decode.
 2. The files at work go all the way: the encode, every gate, the swap and its row in the ledger. That can
-   take hours, longer still while [a play holds a swap](post-swap-hook.md).
+   take hours, longer still while [a play holds a swap](post-swap-hook.md). It has no limit: a gate that hangs
+   keeps the old name for good, so whatever waits for the new one needs a limit of its own.
 3. When no scan runs and no file is at work, it logs `quiet: ...` and changes its process name from
    `holdfast` to `holdfast-quiet`. From here a stop interrupts nothing.
-4. It stays so for 2 hours. Then it takes its own name back, waits one more minute, and starts a scan.
+4. It stays so for 2 hours. Then it takes its own name back, waits one more minute, and starts a scan. If that
+   scan is refused (`max_load`, a run window, a pause), the next one is the one after `scan_interval_sec`.
 
 A program that stops holdfast looks for that name: `cat /proc/<pid>/comm`, or
 `docker top holdfast -o pid,comm`. As long as a process is called `holdfast`, one is at work: the other
