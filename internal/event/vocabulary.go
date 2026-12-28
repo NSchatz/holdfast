@@ -158,8 +158,9 @@ const (
 	// then another file was at the target name. The rename never replaces it, so both files stay
 	// and the encode is not used.
 	//
-	// It is a MUTABLE guard: the next scan looks again. While that file is there the scan answers
-	// target-already-exists, before any encode; once it is gone the file is taken.
+	// It is a MUTABLE guard: the next scan looks again. If the other file is gone by then, the file
+	// is taken. If it is still there, that scan answers target-already-exists before any encode, and
+	// that row stays until a requeue or another container_ext.
 	SkipTargetAppeared = "target-appeared"
 
 	// SkipUndeterminedSourceHeight is the SOURCE-HEIGHT guard: this file's configuration
