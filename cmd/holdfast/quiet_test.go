@@ -310,7 +310,7 @@ esac
 exec %[5]s "$@"
 `, l.lib, l.argv, l.encoding, l.hold, real), 0o755)
 	l.write(t, l.cfg, "library_roots:\n  - path: "+l.lib+"\n    watch: true\n    watch_settle_sec: 1\nstate_dir: "+
-		filepath.Join(dir, "state")+"\nserver_addr: "+l.addr+"\nworkers: 1\n"+oneFrameThread+extra, 0o600)
+		filepath.Join(dir, "state")+"\nserver_addr: "+l.addr+"\nworkers: 1\nmin_bitrate_kbps: 0\n"+oneFrameThread+extra, 0o600)
 	l.env = append(os.Environ(), subprocessEnv+"=1", shortQuietEnv+"=1", "HOLDFAST_FFMPEG="+stub)
 	return l
 }
@@ -397,7 +397,7 @@ func (d *daemon) name(t *testing.T) string {
 
 func (d *daemon) await(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Minute); !cond(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(90 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_, log := d.end(t, syscall.SIGKILL)
 			t.Fatalf("never saw %s; the log:\n%s", what, log)
@@ -598,6 +598,14 @@ func TestQuiet_ADryRunStaysOne(t *testing.T) {
 	d.awaitName(t, quietName)
 	d.awaitName(t, d.own)
 	time.Sleep(4 * time.Second) // the grace, and the scan after it
+	for name, r := range d.rows(t) {
+		if r["status"] != "would-transcode" {
+			t.Errorf("%s is %v, want would-transcode: a run without dry_run has to have something to do here", name, r["status"])
+		}
+	}
+	if n := len(d.rows(t)); n != 2 {
+		t.Errorf("%d rows, want one for each file", n)
+	}
 	_, log := d.end(t, syscall.SIGTERM)
 	if n := strings.Count(log, `msg="scan started"`); n != 2 {
 		t.Fatalf("%d scans, want the start's and the one after the rest:\n%s", n, log)
