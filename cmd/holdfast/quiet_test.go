@@ -559,9 +559,11 @@ func TestQuiet_ChangesNothingAboutAFile(t *testing.T) {
 		d.await(t, "both files", func() bool { return d.done(t, "a.mkv") && d.done(t, "b.mkv") })
 		rows = d.rows(t)
 		for _, r := range rows {
-			for k := range r {
+			for k, v := range r {
 				if clockAndPlace.MatchString(k) {
 					r[k] = "*"
+				} else if text, ok := v.(string); ok {
+					r[k] = strings.ReplaceAll(text, l.dir, "DIR")
 				}
 			}
 		}
