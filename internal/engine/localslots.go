@@ -24,6 +24,14 @@ func (e *Engine) localSlots() chan struct{} {
 	return e.localSlotPool
 }
 
+// JobsInFlight is how many files this process has in the pipeline outside a scan's node
+// feeders, which the scan itself outlasts: every local job, from the guards and the claim
+// through every gate, the swap and its record, and every job that took a recovered lease back.
+//
+// With Paused saying stop and no scan running, 0 stays 0: a submitted or watched file that
+// takes a slot meanwhile asks Paused again before it looks at anything, and gives it back.
+func (e *Engine) JobsInFlight() int { return len(e.localSlots()) + int(e.adopting.Load()) }
+
 // holdLocalSlot takes one local job slot and returns the one way to give it back; calling that
 // more than once is harmless. It blocks while every slot is held, and returns ctx's error,
 // holding nothing, when ctx ends first.

@@ -129,7 +129,7 @@ one job, with every check on from the start and its whole configuration in a fil
 - **Decide what it does:** [everything it can do](docs/features.md), [settings for part of a
   library](docs/profiles.md), [Plex, Jellyfin, Radarr and Sonarr](docs/post-swap-hook.md)
 - **Run it:** [the commands](docs/commands.md), [the undo window](docs/undo.md),
-  [upgrading](docs/upgrading.md), [retrying files](docs/requeue.md), [moving a library](docs/reroot.md),
+  [upgrading](docs/upgrading.md), [stopping without losing an encode](docs/quiet.md), [retrying files](docs/requeue.md), [moving a library](docs/reroot.md),
   [API and metrics](docs/api-reference.md)
 - **Check the reasoning:** [the design documents](docs/design/README.md)
 - **Work on it:** [contributing](CONTRIBUTING.md), [development](docs/development.md), [where things

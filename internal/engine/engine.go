@@ -106,6 +106,9 @@ type Engine struct {
 	// pool (localslots.go), built on first use.
 	localSlotPool  chan struct{}
 	localSlotsOnce sync.Once
+	// adopting counts the jobs taking a recovered lease back (AdoptLeases), which hold no
+	// local slot; JobsInFlight is its only reader.
+	adopting atomic.Int64
 	// pausePoll, when positive, replaces DefaultPausePoll, so a test need not wait it out.
 	pausePoll time.Duration
 	// nodeAttempts remembers, per path, the node attempts that failed in this process, for

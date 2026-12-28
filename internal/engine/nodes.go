@@ -337,8 +337,10 @@ func (e *Engine) AdoptLeases(ctx context.Context, leases []node.Lease, within ti
 		nj := &nodeJob{adopt: l.ID, reached: make(chan struct{})}
 		jobs[i] = nj
 		wg.Add(1)
+		e.adopting.Add(1)
 		go func() {
 			defer wg.Done()
+			defer e.adopting.Add(-1)
 			err := e.ProcessFile(withNodeJob(ctx, nj), "adopt"+strconv.Itoa(i), l.Path)
 			e.settle(ctx, nj)
 			if err != nil && ctx.Err() == nil {

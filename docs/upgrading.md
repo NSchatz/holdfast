@@ -24,7 +24,8 @@ ledger grows by about 10 MB for every 100,000 files in it.
 
 1. Stop holdfast. An encode in progress is thrown away and its source is not touched. Docker kills
    a container after 10 seconds unless you give it longer, as here. A kill just after a swap can
-   leave an original with [no undo record](undo.md#an-earlier-original-is-still-held).
+   leave an original with [no undo record](undo.md#an-earlier-original-is-still-held). To let the
+   encode finish first, [ask for a quiet moment](quiet.md).
 
    ```bash
    docker compose stop -t 60 holdfast

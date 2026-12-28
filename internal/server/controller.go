@@ -39,6 +39,10 @@ type Controller struct {
 	mu       sync.Mutex
 	paused   bool
 	scanning bool
+	// resting is the pause `serve` takes on SIGUSR1 (cmd/holdfast/quiet.go). It is apart
+	// from paused so that neither ends the other: an operator's pause outlasts a rest, and
+	// POST /api/resume does not end one.
+	resting bool
 	// closed is set by Wait and never cleared: no scan is admitted after it.
 	closed bool
 
@@ -112,7 +116,7 @@ func (c *Controller) notify() {
 func (c *Controller) Paused() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.paused
+	return c.paused || c.resting
 }
 
 // Scanning reports whether a scan is currently running.
@@ -148,9 +152,27 @@ func (c *Controller) Resume() {
 	}
 }
 
+// Rest stops the feeding of new files exactly as Pause does, for a rest of its own that
+// POST /api/resume does not end. No scan is admitted once it has returned, so Scanning
+// going false afterwards means no scan runs until EndRest.
+func (c *Controller) Rest() { c.setResting(true) }
+
+// EndRest ends the rest. Like Resume it starts no scan, and it leaves an operator's pause.
+func (c *Controller) EndRest() { c.setResting(false) }
+
+func (c *Controller) setResting(on bool) {
+	c.mu.Lock()
+	changed := c.resting != on
+	c.resting = on
+	c.mu.Unlock()
+	if changed {
+		c.notify()
+	}
+}
+
 // Rescan starts a library scan if one is not already running and we are not paused.
 // It returns (started, reason): started=false with a human reason when refused
-// ("paused", "already scanning", or "shutting down" once baseCtx is cancelled or Wait has
+// ("paused", "resting", "already scanning", or "shutting down" once baseCtx is cancelled or Wait has
 // been called, whichever caller asked). The scan runs on its own goroutine bound to
 // baseCtx; scanning flips false when it returns. Refusing to overlap scans is what
 // keeps two scans from double-claiming - though the store's Claim is the actual
@@ -178,6 +200,9 @@ func (c *Controller) Rescan() (started bool, reason string) {
 	case c.paused:
 		c.mu.Unlock()
 		return false, "paused"
+	case c.resting:
+		c.mu.Unlock()
+		return false, "resting"
 	case c.scanning:
 		c.mu.Unlock()
 		return false, "already scanning"

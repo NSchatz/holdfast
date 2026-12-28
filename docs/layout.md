@@ -3,7 +3,7 @@
 Where each part of the repository lives and what it owns.
 
 - `cmd/holdfast` - the CLI: `run` (oneshot engine), `serve` (same engine behind the HTTP API, graceful drain on
-  SIGTERM), `worker` (a node: leases encodes, uploads), `analyze` (a read-only census of the library roots; `--health`
+  SIGTERM, a quiet stretch to be stopped in on SIGUSR1: `quiet.go`), `worker` (a node: leases encodes, uploads), `analyze` (a read-only census of the library roots; `--health`
   adds a full-decode report), `plan` (what this configuration would do to the library and what it would save), `resolve`
   (operator determination for a job parked indeterminate, made durable BEFORE any licensed removal), `restore` (the undo
   window's operator half; LOCAL by design, never an HTTP endpoint, because it overwrites a library file with older
