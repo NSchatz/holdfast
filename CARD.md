@@ -7,7 +7,7 @@ a source only after the replacement passed every gate. Public repository, AGPL.
 
 - The image `ghcr.io/nschatz/holdfast:<version>` (multi-arch, distroless), and the example
   deployment `docker-compose.yml` pinned by digest; `docs/docker.md` is the deployment guide.
-- The CLI (`cmd/holdfast`): `serve`, `run`, `worker`, `analyze [--health]`, `plan`, `validate`,
+- The CLI (`cmd/holdfast`): `serve`, `run`, `quiet`, `worker`, `analyze [--health]`, `plan`, `validate`,
   `export`, `resolve`, `restore`, `requeue`, `reroot`, `version` (`docs/layout.md`).
 - The HTTP API: job ledger, queue, history, SSE, health sweep, playback evidence, nodes, scans, pause, exclusions
   (`docs/api-reference.md`); its generated schema at `GET /api/schema`.

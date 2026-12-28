@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 	// A stuck ffmpeg ends as a stalled encode that names itself, well inside the package's time limit.
 	procwatch.LimitForTests(time.Minute)
 	if os.Getenv(subprocessEnv) != "" {
+		if os.Getenv(shortQuietEnv) != "" {
+			quietTimes.rest, quietTimes.grace, quietTimes.poll = 4*time.Second, 2*time.Second, 20*time.Millisecond
+		}
 		os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

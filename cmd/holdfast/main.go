@@ -65,6 +65,7 @@ Usage:
 Commands:
   run        Load config and run one transcode scan over the library roots
   serve      Run the HTTP API (scan on demand / on an interval)
+  quiet      Ask a running serve to finish its files and rest, so that a stop interrupts nothing
   worker     Lease encodes from a serve at worker_server and upload the outputs (a node)
   analyze    Census the library roots: file counts, bytes and distributions (reads only)
   plan       Report what this configuration would do to the library and what it would save
@@ -99,6 +100,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
+	case "quiet":
+		return cmdQuiet(args[1:], stdout, stderr)
 	case "worker":
 		return cmdWorker(args[1:], stdout, stderr)
 	case "analyze":
@@ -1620,6 +1623,11 @@ func runServer(ctx context.Context, cfg *config.Config, log *slog.Logger, stderr
 		bg.Add(1)
 		go func() { defer bg.Done(); poller.Run(ctx) }() // the report-only playback evidence poll
 	}
+
+	// SIGUSR1 asks for a quiet stretch, in which a stop interrupts nothing (docs/quiet.md).
+	quiet := newQuietRest(ctrl, eng.JobsInFlight, log)
+	bg.Add(1)
+	go func() { defer bg.Done(); quiet.run(ctx) }()
 
 	addr := cfg.EffectiveServerAddr()
 	httpSrv := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second}

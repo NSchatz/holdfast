@@ -189,6 +189,21 @@ func TestSubmissionWaitsWhilePaused(t *testing.T) {
 	paused.Store(true)
 	eng.Paused = paused.Load
 	eng.pausePoll = 5 * time.Millisecond
+	// JobsInFlight counts the file from its claim to the record of its outcome, whatever the
+	// pipeline is doing with it, and never one that only waits.
+	var told atomic.Int32
+	eng.Observer = func(ev Event) {
+		told.Add(1)
+		if n := eng.JobsInFlight(); n != 1 {
+			t.Errorf("JobsInFlight = %d at the event %+v, want 1", n, ev)
+		}
+	}
+	idle := func(when string) {
+		t.Helper()
+		if n := eng.JobsInFlight(); n != 0 {
+			t.Errorf("JobsInFlight = %d %s, want 0", n, when)
+		}
+	}
 
 	noRow := func(p, when string) {
 		t.Helper()
@@ -206,6 +221,7 @@ func TestSubmissionWaitsWhilePaused(t *testing.T) {
 	waitTaken(t, subs)
 	enc.refuteStart(t, "while paused")
 	noRow(a, "while paused")
+	idle("while the submission waits")
 	if n := len(subs.Results()); n != 0 {
 		t.Fatalf("the paused submission was reported processed (%d result(s))", n)
 	}
@@ -222,6 +238,10 @@ func TestSubmissionWaitsWhilePaused(t *testing.T) {
 	}
 	cancel()
 	<-done
+	idle("after the file")
+	if told.Load() < 2 {
+		t.Errorf("the observer was told %d thing(s) about the file, want its claim and its outcome at least", told.Load())
+	}
 
 	// Cancelled while it waits: nothing claimed, nothing recorded, nothing reported.
 	paused.Store(true)

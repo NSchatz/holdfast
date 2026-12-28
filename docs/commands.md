@@ -185,6 +185,8 @@ Every endpoint, what it answers and which of them need a token: **[docs/api-refe
 - The Sonarr/Radarr webhook intake takes a third credential of its own (`webhook_token`) that authorises nothing
   else, and is likewise disabled without it.
 - Pause only ever *delays* work. It never interrupts an encode or the atomic swap.
+- `holdfast quiet` does the same for 2 hours without a token, and the process name says when nothing is at work any
+  more, so a stop interrupts nothing: **[docs/quiet.md](quiet.md)**.
 
 **Known limitation:** four single-value credentials (read, control, webhook, node) and no per-user accounts. The
 queue and history endpoints are capped at the most recent rows, not the whole ledger. They say what they were

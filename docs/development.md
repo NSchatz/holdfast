@@ -147,7 +147,7 @@ command does and whether it can change a film, `plan` against `dry_run`, the bou
 fail-safes · `docs/secrets.md` the reference forms, the resolver contract and its documented timeout bound, the
 scanner's ruleset, exit codes and one setup step, and the identity scan · `docs/docker.md` deployment
 (volumes, permissions, TZ, GPU passthrough, security posture) · `docs/upgrading.md` what to copy before an
-upgrade, what changes and how to go back · `docs/migration.md` the cutover from the
+upgrade, what changes and how to go back · `docs/quiet.md` the signal that makes `serve` quiet before a stop · `docs/migration.md` the cutover from the
 Bash transcoder and Tdarr · `docs/post-swap-hook.md` the Radarr, Sonarr, Plex and Jellyfin clients: their keys and
 requests, the arr re-download warning, the drain bound and the play hold · `docs/requeue.md` what a
 terminal row records about the configuration it was decided under, and the lever for the rows a
