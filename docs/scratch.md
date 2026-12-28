@@ -75,7 +75,8 @@ The working file inside `scratch_dir` is not in a library folder and keeps the n
    rename happens, the job records a failure naming the mismatch, and the source is
    left byte-for-byte unchanged.
 5. The existing atomic same-directory `rename()` runs, unchanged, with the existing
-   pre-swap attribute records and the source re-fingerprint guard in front of it.
+   pre-swap attribute records and the source re-fingerprint guard in front of it. Into another
+   container it [never replaces a file](design/swap.md#new-name).
 6. The scratch working file is removed.
 
 **The finalizing rename always reads a path in the source's own directory** - whether

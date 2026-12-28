@@ -154,6 +154,14 @@ const (
 	// directory its log line names, or removing the link by hand, and the next scan asks again.
 	SkipUndoLeftoverNotRemoved = "undo-leftover-not-removed"
 
+	// SkipTargetAppeared is the last look of a swap into another container: every gate passed, and
+	// then another file was at the target name. The rename never replaces it, so both files stay
+	// and the encode is not used.
+	//
+	// It is a MUTABLE guard: the next scan looks again. While that file is there the scan answers
+	// target-already-exists, before any encode; once it is gone the file is taken.
+	SkipTargetAppeared = "target-appeared"
+
 	// SkipUndeterminedSourceHeight is the SOURCE-HEIGHT guard: this file's configuration
 	// cannot decide it without knowing how tall the source is, and the probe could not
 	// establish that. Two configurations need it - a root carrying at least one rule whose
@@ -300,6 +308,7 @@ var SkipVocabulary = []string{
 	SkipStorageNotAccepted,
 	SkipEarlierOriginalHeld,
 	SkipUndoLeftoverNotRemoved,
+	SkipTargetAppeared,
 	SkipUndeterminedSourceHeight,
 	SkipDownscaleUnacknowledged,
 	SkipUnknownFieldOrder,

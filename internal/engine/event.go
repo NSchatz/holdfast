@@ -41,6 +41,7 @@ const (
 	SkipStorageNotAccepted            = event.SkipStorageNotAccepted
 	SkipEarlierOriginalHeld           = event.SkipEarlierOriginalHeld
 	SkipUndoLeftoverNotRemoved        = event.SkipUndoLeftoverNotRemoved
+	SkipTargetAppeared                = event.SkipTargetAppeared
 	SkipUndeterminedSourceHeight      = event.SkipUndeterminedSourceHeight
 	SkipDownscaleUnacknowledged       = event.SkipDownscaleUnacknowledged
 	SkipTelecineCadence               = event.SkipTelecineCadence

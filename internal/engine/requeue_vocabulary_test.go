@@ -44,6 +44,9 @@ var mutableSkipGuards = map[string]bool{
 	// A condition of this host: a leftover undo link that cannot be removed. The lever is the
 	// directory it is in, and the next pass tries again whatever a requeue does.
 	"SkipUndoLeftoverNotRemoved": true,
+	// A condition of the library: another file came to the target name during the job. The lever is
+	// that file, and the next pass looks again whatever a requeue does.
+	"SkipTargetAppeared": true,
 }
 
 // TestSkipGuards_EveryTerminalSkipTokenIsRequeueable grades [AC-9] of S0150: every
