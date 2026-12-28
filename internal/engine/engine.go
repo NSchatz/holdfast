@@ -76,7 +76,7 @@ const TempSuffix = ".holdfast-part"
 // the encode they rejected.
 var mutableGuardSkips = []string{SkipUndoRetentionFailed, SkipOperatorExcluded, SkipHardlinked, SkipHardwareUnavailable,
 	SkipDynamicHDRToolMissing, SkipNoRoom, SkipStorageNotAccepted, SkipEarlierOriginalHeld,
-	SkipUndoLeftoverNotRemoved}
+	SkipUndoLeftoverNotRemoved, SkipTargetAppeared}
 
 // Engine drives the transcode over a set of library roots.
 type Engine struct {
@@ -349,6 +349,9 @@ type Engine struct {
 	// failure - optionally one that nonetheless APPLIES the rename, which is the shape
 	// rename(2) describes for NFS and the single most important case here.
 	renameFn func(oldpath, newpath string) error
+
+	// noReplaceFn, when non-nil, replaces renameNoReplace: a test's filesystem that lacks it.
+	noReplaceFn func(oldpath, newpath string) error
 
 	// restatFn, when non-nil, replaces the re-stat that follows a failed rename. It is a
 	// seam in its own right because one scenario cannot be produced by the other two: a
@@ -3164,7 +3167,25 @@ func (e *Engine) ProcessFile(ctx context.Context, worker, f string) error {
 		record(store.Skipped, "", e.because(SkipUndoRetentionFailed, by, prof, ts, props))
 		return nil
 	}
-	if err := e.rename(tmp, final); err != nil {
+	rename := e.rename
+	if final != f {
+		rename = e.renameToNewName
+	}
+	if err := rename(tmp, final); err != nil {
+		// Something is at the target that was not there when this job looked, after the copy or
+		// before it: a film an *arr app imported under that name. Both files stay, and only this
+		// job's own go. A SKIP the next scan re-decides, for nothing is wrong with the file.
+		if final != f && targetTaken(err, tmp) {
+			abandon()
+			if storageMoved(swapping, tmp) {
+				return nil
+			}
+			e.Log.Warn("skip (another file appeared at the target right before the swap - both are left as they are)",
+				"file", f, "target", final, "next", "the next scan looks again")
+			_ = os.Remove(tmp)
+			record(store.Skipped, "", e.because(SkipTargetAppeared, by, prof, ts, props))
+			return nil
+		}
 		e.handleFailedSwap(ctx, f, key, tmp, final, srcRec, replRec, err, out, retained, abandon)
 		return nil
 	}

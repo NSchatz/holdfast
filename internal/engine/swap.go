@@ -435,6 +435,45 @@ func swapCause(err error) string {
 	return ""
 }
 
+// errNoReplaceUnsupported: the kernel or the filesystem has no rename that refuses to replace.
+var errNoReplaceUnsupported = errors.New("no rename without replacing here")
+
+// renameToNewName performs the rename of a swap into another container, whose target is not the
+// source's own name: whatever is there by now is somebody else's file, and no undo record holds it.
+// So it never replaces one. EEXIST says that something is there and nothing was renamed.
+func (e *Engine) renameToNewName(oldpath, newpath string) error {
+	if e.renameFn != nil {
+		return e.renameFn(oldpath, newpath)
+	}
+	noReplace := renameNoReplace
+	if e.noReplaceFn != nil {
+		noReplace = e.noReplaceFn
+	}
+	if err := noReplace(oldpath, newpath); !errors.Is(err, errNoReplaceUnsupported) {
+		return err
+	}
+	// THE SMALLER GUARD, where the filesystem has no such rename (NFS, some FUSE ones): looked at
+	// right before. A file that arrives between these two calls is still replaced.
+	switch _, err := os.Lstat(newpath); {
+	case err == nil:
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EEXIST}
+	case !errors.Is(err, os.ErrNotExist):
+		return err // nobody can say what is there, so nothing is renamed onto it
+	}
+	return os.Rename(oldpath, newpath)
+}
+
+// targetTaken reports whether a failed rename to a new name says that another file is there. The
+// replacement is then still at tmp. Where it is not, the rename may have happened and a repeated
+// request over a network found its own result: handleFailedSwap establishes that.
+func targetTaken(err error, tmp string) bool {
+	if !errors.Is(err, syscall.EEXIST) {
+		return false
+	}
+	_, there := os.Lstat(tmp)
+	return there == nil
+}
+
 // swapOutcome is the decision the four exhaustive cases produce.
 type swapOutcome struct {
 	Status   store.Status // Failed (source untouched) | AppliedDespiteError | Indeterminate

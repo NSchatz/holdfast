@@ -51,6 +51,16 @@ and hardware-dependent and is untestable in CI without a power-cut harness, so
 this is the portable discipline, documented as such, and not an absolute
 guarantee.
 
+<a id="new-name"></a>
+
+Where the output has another container, the swap is a rename to a NEW name and then the removal of
+the source. A file at that name is somebody else's, such as a film an *arr app imported while the
+encode ran, and no undo record holds it. So that rename is `renameat2(2)` with `RENAME_NOREPLACE`:
+the kernel looks and renames in one step, and never replaces. Both files then stay, the encode is
+discarded, and the row is skipped `target-appeared`, which the next scan looks at again. A
+filesystem without that rename (NFS, some FUSE ones) gets the smaller guard: holdfast looks at the
+name right before an ordinary rename, and a file that arrives between those two calls is replaced.
+
 ## Chapter parity
 
 <a id="chapter-parity"></a>
