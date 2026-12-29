@@ -14,9 +14,9 @@ import (
 // it; every other such shape is not.
 func TestVideoStreams_AListingBesideTheStreams(t *testing.T) {
 	const (
-		film    = `{"index": 0, "codec_type": "video", "disposition": {"attached_pic": 0}, "tags": {"timecode": "01:00:00:00"}}`
+		film    = `{"index": 0, "codec_type": "video", "avg_frame_rate": "24/1", "disposition": {"attached_pic": 0}, "tags": {"timecode": "01:00:00:00"}}`
 		linked  = `{"index": 0, "codec_type": "video"}`
-		tmcd    = `{"index": 2, "codec_type": "data", "codec_tag_string": "tmcd", "nb_frames": "1", "tags": {"timecode": "01:00:00:00"}}`
+		tmcd    = `{"index": 2, "codec_type": "data", "codec_tag_string": "tmcd", "nb_frames": "1", "avg_frame_rate": "16000/667", "tags": {"timecode": "01:00:00:00"}}`
 		program = `{"nb_streams": 2, "streams": [` + linked + `]}`
 	)
 	group := func(kind string, streams ...string) string {
@@ -46,6 +46,8 @@ func TestVideoStreams_AListingBesideTheStreams(t *testing.T) {
 		"telemetry beside the timecode":      {shape("", timecodeGroup, film, tmcd, `{"index": 3, "codec_type": "data", "codec_tag_string": "gpmd"}`), nil},
 		"a video without the timecode":       {shape("", timecodeGroup, videoRow(0, 0), tmcd), nil},
 		"another timecode than the video's":  {shape("", timecodeGroup, film, strings.Replace(tmcd, "01:00", "02:00", 1)), nil},
+		"a timecode track of half the rate":  {shape("", timecodeGroup, strings.Replace(film, "24/1", "48/1", 1), tmcd), nil},
+		"a timecode track of no known rate":  {shape("", timecodeGroup, film, strings.Replace(tmcd, "16000/667", "0/0", 1)), nil},
 		"a timecode track with two samples":  {shape("", timecodeGroup, film, strings.Replace(tmcd, `"1"`, `"2"`, 1)), nil},
 		"a timecode track with a reel name":  {shape("", timecodeGroup, film, strings.Replace(tmcd, `"tags": {`, `"tags": {"reel_name": "A001", `, 1)), nil},
 		"a cover picture ahead of the video": {shape("", timecodeGroup, videoRow(0, 1), strings.Replace(film, `"index": 0`, `"index": 4`, 1), tmcd), nil},

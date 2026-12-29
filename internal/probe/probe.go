@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -202,7 +203,7 @@ type VideoStream struct {
 // VideoStreamEntries is the single -show_entries argument VideoStreams issues, spelled once and
 // exported for StreamEntries' reason: a test that breaks this probe names it.
 const VideoStreamEntries = "program=nb_streams:stream_group=type:" +
-	"stream=index,codec_type,codec_tag_string,nb_frames:stream_disposition=attached_pic:stream_tags=timecode,reel_name"
+	"stream=index,codec_type,codec_tag_string,nb_frames,avg_frame_rate:stream_disposition=attached_pic:stream_tags=timecode,reel_name"
 
 // shapeStream is one stream as VideoStreams' probe answers it. Under a programme or a stream
 // group ffprobe prints it without its disposition.
@@ -211,6 +212,7 @@ type shapeStream struct {
 	CodecType   string `json:"codec_type"`
 	CodecTag    string `json:"codec_tag_string"`
 	NbFrames    string `json:"nb_frames"`
+	FrameRate   string `json:"avg_frame_rate"`
 	Disposition struct {
 		AttachedPic *int `json:"attached_pic"`
 	} `json:"disposition"`
@@ -303,8 +305,8 @@ func holdsVideo(streams []shapeStream) bool {
 // timecodeGroups reports whether every stream group that holds video is only an MP4 or MOV's
 // link between its one moving picture and that picture's timecode track, and the file loses
 // nothing by it. A data stream is never carried, so the timecode has to be one ffmpeg writes
-// again from the video's own `timecode` tag: a single timecode, equal to that tag, under no
-// reel name. Any other data stream in such a file (a camera's telemetry) would be lost, and a
+// again from the video's own `timecode` tag and frame rate: a single timecode, equal to that
+// tag, counting as many frames a second as the video has, under no reel name. Any other data stream in such a file (a camera's telemetry) would be lost, and a
 // group of any other kind (an enhancement layer's) is not a shape this pipeline knows.
 func (v *videoShape) timecodeGroups(streams []VideoStream) bool {
 	grouped := false
@@ -323,21 +325,38 @@ func (v *videoShape) timecodeGroups(streams []VideoStream) bool {
 	if len(streams) == 0 || streams[0].AttachedPicture {
 		return false
 	}
-	timecode := ""
+	timecode, count := "", 0
 	for _, s := range v.Streams {
 		if *s.Index == streams[0].Index {
-			timecode = s.Tags["timecode"]
+			timecode, count = s.Tags["timecode"], frameCount(s.FrameRate)
 		}
+	}
+	if timecode == "" || count == 0 {
+		return false
 	}
 	for _, s := range v.Streams {
 		if s.CodecType != TypeData {
 			continue
 		}
-		if !isTimecodeTrack(s) || s.NbFrames != "1" || timecode == "" || s.Tags["timecode"] != timecode || s.Tags["reel_name"] != "" {
+		if !isTimecodeTrack(s) || s.NbFrames != "1" || frameCount(s.FrameRate) != count ||
+			s.Tags["timecode"] != timecode || s.Tags["reel_name"] != "" {
 			return false
 		}
 	}
 	return true
+}
+
+// frameCount is how many frames a timecode counts in a second at an ffprobe rate, 0 where the
+// rate says none. It is a whole number: 30 at 30000/1001, and 24 at the 16000/667 ffprobe
+// states for a 24 fps track whose frame is not a whole number of ticks.
+func frameCount(rate string) int {
+	num, den, _ := strings.Cut(rate, "/")
+	n, errN := strconv.ParseFloat(num, 64)
+	d, errD := strconv.ParseFloat(den, 64)
+	if errN != nil || errD != nil || !(n > 0) || !(d > 0) {
+		return 0
+	}
+	return int(math.Round(n / d))
 }
 
 func isTimecodeTrack(s shapeStream) bool {

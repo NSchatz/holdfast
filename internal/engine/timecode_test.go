@@ -22,6 +22,23 @@ func mkTimecode(t *testing.T, ffmpeg, path string) {
 		"-timecode", "01:02:03;04", "--", path)
 }
 
+// TestProcessFile_ATimecodeIsKeptInMatroska: Matroska has no timecode track and keeps the
+// timecode as a tag of the video, which it spells its own way.
+func TestProcessFile_ATimecodeIsKeptInMatroska(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	d := t.TempDir()
+	mkTimecode(t, ffmpeg, filepath.Join(d, "movie.mp4"))
+	ts := run(t, ffmpeg, ffprobe, d, nil, func(c *config.Config) { c.ContainerExt = "mkv" })
+	if !ledgerHas(t, ts, store.Done, "movie.mkv") {
+		rows, _ := ts.List(context.Background(), nil, 0)
+		t.Fatalf("not encoded: %+v", rows)
+	}
+	streams, ok := probe.New(ffmpeg, ffprobe).Streams(context.Background(), filepath.Join(d, "movie.mkv"))
+	if !ok || len(streams) == 0 || streams[0].Timecode != "01:02:03;04" {
+		t.Errorf("the replacement's streams are %+v, want the source's timecode on the video", streams)
+	}
+}
+
 // timecodeTracks is the timecode of each timecode track a file carries.
 func timecodeTracks(t *testing.T, ffmpeg, ffprobe, path string) []string {
 	t.Helper()

@@ -56,7 +56,7 @@ type Stream struct {
 	Filename string
 	MimeType string
 	Title    string
-	// Timecode is the `timecode` stream tag, trimmed. TimecodeTrack says the stream is an MP4 or
+	// Timecode is the `timecode` stream tag, trimmed (Matroska spells it TIMECODE). TimecodeTrack says the stream is an MP4 or
 	// MOV timecode track, a data stream that holds nothing else.
 	Timecode      string
 	TimecodeTrack bool
@@ -160,7 +160,7 @@ func (p *Prober) Streams(ctx context.Context, f string) (streams []Stream, estab
 			Filename:          strings.TrimSpace(s.Tags["filename"]),
 			MimeType:          strings.TrimSpace(s.Tags["mimetype"]),
 			Title:             strings.TrimSpace(s.Tags["title"]),
-			Timecode:          strings.TrimSpace(s.Tags["timecode"]),
+			Timecode:          timecodeOf(s.Tags),
 			TimecodeTrack:     s.CodecType == TypeData && s.CodecTag == timecodeTag,
 			Profile:           strings.TrimSpace(s.Profile),
 			Channels:          s.Channels,
@@ -169,6 +169,16 @@ func (p *Prober) Streams(ctx context.Context, f string) (streams []Stream, estab
 		})
 	}
 	return streams, true
+}
+
+// timecodeOf is a stream's `timecode` tag, however its container spells the name.
+func timecodeOf(tags map[string]string) string {
+	for name, v := range tags {
+		if strings.EqualFold(name, "timecode") {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // sampleRateOf reads ffprobe's sample_rate, and 0 where it is absent or not a positive
