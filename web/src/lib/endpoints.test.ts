@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeFetch, jobRow, json, plain, total } from "../test-helpers";
 import {
   addExclusion,
+  keptRows,
   loadExclusions,
   loadHealth,
   loadHistory,
@@ -105,6 +106,28 @@ describe("endpoints: a field that is missing or null is null, never 0", () => {
     expect(row?.sourceCodec).toBeNull();
     expect(q?.now).toBeNull();
     expect(q?.total).toBeNull();
+  });
+
+  it("a row read again is the very row shown where nothing of it changed, and the new one where anything did", () => {
+    const read = (...rows: Record<string, unknown>[]) =>
+      parseQueue({ now: 1, queue: rows, queue_total: total(rows.length, 500) })?.rows ?? [];
+    const a = { path: "/library/a.mkv", progress_fraction: 0.5 };
+    const b = { path: "/library/b.mkv" };
+    const shown = read(jobRow(a), jobRow(b));
+    expect(shown).toHaveLength(2);
+
+    const same = keptRows(shown, read(jobRow(a), jobRow(b)));
+    expect(same[0]).toBe(shown[0]);
+    expect(same[1]).toBe(shown[1]);
+
+    const next = read(jobRow({ ...a, progress_fraction: null }), jobRow(b), jobRow({ path: "/library/c.mkv" }));
+    const moved = keptRows(shown, next);
+    expect(moved).toEqual(next);
+    expect(moved[0]).toBe(next[0]);
+    expect(moved[1]).toBe(shown[1]);
+
+    expect(keptRows(shown, read(jobRow(b)))).toEqual(read(jobRow(b)));
+    expect(keptRows(shown, [])).toEqual([]);
   });
 
   it("a total marked unavailable has no count, whatever number sits beside it", () => {

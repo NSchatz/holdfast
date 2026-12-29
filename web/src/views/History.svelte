@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Fetch } from "../lib/api";
-  import { HISTORY_PATH, loadHistory, TERMINAL_STATUSES } from "../lib/endpoints";
+  import { HISTORY_PATH, keptRows, loadHistory, TERMINAL_STATUSES } from "../lib/endpoints";
   import {
     ageNote,
     formatCount,
@@ -32,7 +32,10 @@
 
   const history = createResource(
     (signal) => loadHistory({ limit, statuses, cursor }, { token, fetch, signal }),
-    { intervalMs: () => intervalMs },
+    {
+      intervalMs: () => intervalMs,
+      settle: (shown, next) => ({ ...next, rows: keptRows(shown.rows, next.rows) }),
+    },
   );
 
   $effect(() => {

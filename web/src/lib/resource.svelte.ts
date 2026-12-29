@@ -26,6 +26,8 @@ export interface ResourceOptions<T> {
   intervalMs?: () => number | undefined;
   doc?: VisibilitySource;
   clock?: () => number;
+  /** The answer to show for `next`, which may keep the parts of `shown` that have not changed. */
+  settle?: (shown: T, next: T) => T;
   /** A read already under way that stands in for this one, or undefined to load. */
   early?: (signal: AbortSignal) => Promise<EarlyAnswer<T>> | undefined;
 }
@@ -46,7 +48,10 @@ export function createResource<T>(
     if (signal.aborted) {
       return;
     }
-    result = answer;
+    result =
+      options.settle !== undefined && result?.kind === "ok" && answer.kind === "ok"
+        ? { kind: "ok", value: options.settle(result.value, answer.value) }
+        : answer;
     readAt = Math.floor(at / 1000);
   };
 

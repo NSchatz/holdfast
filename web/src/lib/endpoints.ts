@@ -142,6 +142,27 @@ function jobs(v: unknown): Job[] | null {
   return out;
 }
 
+/**
+ * `next`, with each row that reads the same as the row shown in its place kept as that very
+ * object: a view then draws again only the rows that changed. Every field of a row is a
+ * plain value, so comparing them one by one compares the rows whole.
+ */
+export function keptRows(shown: readonly Job[], next: Job[]): Job[] {
+  return next.map((row, i) => {
+    const before = shown[i];
+    return before !== undefined && sameJob(before, row) ? before : row;
+  });
+}
+
+function sameJob(a: Job, b: Job): boolean {
+  for (const key in a) {
+    if (a[key as keyof Job] !== b[key as keyof Job]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // --- GET /api/summary ----------------------------------------------------------------
 
 export const SUMMARY_PATH = "/api/summary";
