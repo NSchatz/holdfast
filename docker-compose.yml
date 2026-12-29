@@ -28,7 +28,7 @@ services:
     #
     # The reference is read by scripts/compose-image-ref and resolved against the registry
     # by scripts/resolve-compose-image.sh on every release: docs/release.md, step 8.
-    image: ghcr.io/nschatz/holdfast:v0.7.2@sha256:6155fbbcdd3f0d8d8c1d435309b7bb58f4978e75362180373b89f990ed725a1e
+    image: ghcr.io/nschatz/holdfast:v0.8.0@sha256:084c21055ae14b38e987b2a81ab02d58e7774cb5519c194b8cf7d42bf841ed40
     # Build it yourself instead of pulling (or if the GHCR package is not readable
     # without credentials - see docs/release.md, step 8):
     # build:
