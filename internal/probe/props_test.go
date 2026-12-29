@@ -70,12 +70,23 @@ type cannedStream struct {
 	formatDuration string // container duration ("" = the container reports none)
 	frameSideData  string // flat=s=. frame side data (verbatim)
 	streamSideData string // flat=s=. stream side data (verbatim)
-	// videoStreams is the VERBATIM `-of csv=p=0` text a real ffprobe prints for the
-	// video-stream/attached-picture query, one `index,attached_pic` row per stream. It is
-	// raw rather than structured on purpose: the thing under test is the PARSE, and a
-	// fixture that handed the parser pre-parsed values would test nothing.
+	// videoStreams is the `-of json` text a real ffprobe prints for the video-stream query
+	// (shapeJSON). It is raw rather than structured on purpose: the thing under test is the
+	// PARSE, and a fixture that handed the parser pre-parsed values would test nothing.
 	videoStreams string
 }
+
+// shapeJSON is the video-stream query's answer for a file with these streams and no programme or
+// stream group.
+func shapeJSON(streams ...string) string {
+	return `{"programs": [], "stream_groups": [], "streams": [` + strings.Join(streams, ", ") + "]}"
+}
+
+func videoRow(index, attachedPic int) string {
+	return fmt.Sprintf(`{"index": %d, "codec_type": "video", "disposition": {"attached_pic": %d}}`, index, attachedPic)
+}
+
+const audioRow = `{"index": 1, "codec_type": "audio", "disposition": {"attached_pic": 0}}`
 
 const masteringFlat = `frames.frame.0.side_data_list.side_data.0.side_data_type="Mastering display metadata"
 frames.frame.0.side_data_list.side_data.0.red_x="34000/50000"
@@ -104,7 +115,7 @@ var scenarios = map[string]cannedStream{
 		codecTag: "avc1", pixFmt: "yuv420p",
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "6.000000",
-		videoStreams:   "0,0\n",
+		videoStreams:   shapeJSON(videoRow(0, 0)),
 	},
 	// An MP4 carrying artwork: the cover is a SECOND video stream with the attached_pic
 	// disposition, which is the shape that makes it dangerous to a blanket -c:v.
@@ -113,7 +124,7 @@ var scenarios = map[string]cannedStream{
 		codecTag: "avc1", pixFmt: "yuv420p",
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "120.000000",
-		videoStreams:   "0,0\n1,1\n",
+		videoStreams:   shapeJSON(videoRow(0, 0), videoRow(1, 1)),
 	},
 	// Two genuine moving-picture streams: a second angle or a bonus reel muxed in.
 	"twovideo.mkv": {
@@ -121,9 +132,9 @@ var scenarios = map[string]cannedStream{
 		codecTag: "avc1", pixFmt: "yuv420p",
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "120.000000",
-		videoStreams:   "0,0\n2,0\n",
+		videoStreams:   shapeJSON(videoRow(0, 0), audioRow, videoRow(2, 0)),
 	},
-	// A row this parser cannot read. ffprobe exiting 0 with output nobody can interpret
+	// A stream this parser cannot read. ffprobe exiting 0 with output nobody can interpret
 	// is still an answer nobody has, and it must read as "could not establish" rather
 	// than as "no additional stream".
 	"garbled.mkv": {
@@ -131,26 +142,26 @@ var scenarios = map[string]cannedStream{
 		codecTag: "avc1", pixFmt: "yuv420p",
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "120.000000",
-		videoStreams:   "0,0\nN/A,maybe\n",
+		videoStreams:   shapeJSON(videoRow(0, 0), `{"index": "N/A", "codec_type": "video"}`),
 	},
 	// A Matroska HDR10 source whose mastering display and content light sit in the
 	// container's Colour element: ffprobe prints the stream's (unrequested, so empty)
-	// side-data section as a trailing field, measured with the pinned ffprobe on an FFV1
+	// side-data section with it, measured with the pinned ffprobe on an FFV1
 	// clip carrying both blocks.
 	"sidedata.mkv": {
 		codecName: "ffv1", streamBitRate: "", formatBitRate: "12000000", fieldOrder: "progressive",
 		codecTag: "", pixFmt: "yuv420p10le",
 		colorPrimaries: "bt2020", colorTransfer: "smpte2084", colorSpace: "bt2020nc", colorRange: "tv",
 		formatDuration: "2.000000",
-		videoStreams:   "0,0,\n",
+		videoStreams:   shapeJSON(`{"index": 0, "codec_type": "video", "disposition": {"attached_pic": 0}, "side_data_list": [{}]}`),
 	},
-	// The same trailing section with something in it: a row nobody can interpret.
+	// The same file with something after the answer: a document nobody can interpret.
 	"sidedatagarbled.mkv": {
 		codecName: "ffv1", streamBitRate: "", formatBitRate: "12000000", fieldOrder: "progressive",
 		codecTag: "", pixFmt: "yuv420p10le",
 		colorPrimaries: "bt2020", colorTransfer: "smpte2084", colorSpace: "bt2020nc", colorRange: "tv",
 		formatDuration: "2.000000",
-		videoStreams:   "0,0,1\n",
+		videoStreams:   shapeJSON(videoRow(0, 0)) + "1",
 	},
 	"hdr10.mkv": {
 		codecName: "hevc", streamBitRate: "20000000", fieldOrder: "progressive",
@@ -268,10 +279,9 @@ func fakeFFprobeMain() {
 		fmt.Print(s.frameSideData)
 	case entries == "stream_side_data_list":
 		fmt.Print(s.streamSideData)
-	case entries == "stream=index:stream_disposition=attached_pic":
+	case entries == VideoStreamEntries:
 		// The video-stream/attached-picture query. It is answered verbatim rather than
-		// through the key=value machinery below because it is a per-STREAM listing (one
-		// row per stream in csv form), not the single-stream field lookup everything else
+		// through the key=value machinery below because it is a per-STREAM listing, not the single-stream field lookup everything else
 		// here is, and printing it any other way would be a fixture the real ffprobe does
 		// not match.
 		fmt.Print(s.videoStreams)
@@ -453,11 +463,11 @@ func TestVideoStreams_ReportsTheShapeOrSaysItCouldNotEstablishIt(t *testing.T) {
 			file: "sidedata.mkv", wantEstablished: true,
 			want: []VideoStream{{Index: 0, AttachedPicture: false}},
 			why: "a stream carrying stream-level side data (a Matroska HDR10 source) is printed " +
-				"with an empty trailing section, and is still one moving-picture stream",
+				"with an empty side-data section, and is still one moving-picture stream",
 		},
 		{
 			file: "sidedatagarbled.mkv", wantEstablished: false, want: nil,
-			why: "a trailing section that is not empty is a row nobody can interpret",
+			why: "an answer with something after its end is one nobody can interpret",
 		},
 		{
 			file: "garbled.mkv", wantEstablished: false, want: nil,

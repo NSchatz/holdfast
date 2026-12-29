@@ -28,6 +28,13 @@ configuration values **the decision that wrote it actually read**, and no others
 | `skipped / dolby-vision-conversion-failed` | `encoder` and `dolby_vision_p7` |
 | a guard that read no configuration (a symlinked source, `unknown-field-order`) | nothing, recorded **as** nothing read: a verdict no key can move |
 
+<a id="timecode-rows"></a>
+
+**An MP4 or MOV with a timecode track that an older build skipped stays skipped.** Older builds wrote
+`multi-video-stream` for every such file. This build encodes one whose timecode the replacement keeps, but the
+row recorded no key that could re-open it. `holdfast requeue --guard multi-video-stream` offers those files back;
+the files that still cannot be carried are skipped again.
+
 <a id="dynamic-hdr-rows"></a>
 
 **Rows an older build wrote under `dolby-vision` and `hdr10-plus` are not re-opened.** Before
