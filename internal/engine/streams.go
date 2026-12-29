@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -55,6 +56,29 @@ type StreamPlan struct {
 	// defaultAudioLanguage is the root's default_audio_language in canonical form, "" where
 	// it is unset (DefaultDispositionArgs).
 	defaultAudioLanguage string
+
+	// timecode is the source's timecode where a timecode track of its own holds it, "" where
+	// none does (timecodeOf).
+	timecode string
+}
+
+// timecodeOf is the timecode a source keeps in a timecode track linked to its film, "" where it
+// has none. The track is a data stream and is not carried, but ffmpeg writes the timecode again
+// from the film's own tag, so the output is held to having it (CheckOutputAdding).
+func timecodeOf(streams []probe.Stream) string {
+	film := ""
+	for _, s := range streams {
+		if s.Type == probe.TypeVideo && !s.AttachedPicture {
+			film = s.Timecode
+			break
+		}
+	}
+	for _, s := range streams {
+		if s.TimecodeTrack && s.Timecode == film {
+			return film
+		}
+	}
+	return ""
 }
 
 // SelectionNotAppliedNoAudio is the stable token a row records when the audio selection
@@ -78,7 +102,8 @@ const VmafSkippedRemuxOnly = "remux-only-video-identical"
 //
 // The rules, each the fail-safe reading of what an operator wrote:
 //
-//   - DATA streams are never carried, which is what `-map -0:d?` has always done.
+//   - DATA streams are never carried, which is what `-map -0:d?` has always done. The timecode
+//     a timecode track holds is the exception in effect: the output must still have it.
 //   - VIDEO and ATTACHMENT streams are always carried, attached pictures included. The
 //     language keys are about audio and subtitles; a cover picture is neither, and the
 //     multi-video parity the gate already holds is kept by carrying every one of them.
@@ -96,6 +121,8 @@ func DeriveStreamPlan(streams []probe.Stream, prof config.Profile, sourceVideoCo
 		sourceVideoCodec: sourceVideoCodec,
 
 		defaultAudioLanguage: prof.DefaultAudioLanguageCode(),
+
+		timecode: timecodeOf(streams),
 	}
 	audio := languageSet(prof.AudioLanguageCodes())
 	subs := languageSet(prof.SubtitleLanguageCodes())
@@ -546,6 +573,8 @@ func (p *StreamPlan) CheckOutput(out []probe.Stream) error {
 // in - an audio re-encode kept beside its original, a stereo downmix - each tallied by the
 // language and commentary disposition it will carry, exactly as an intended stream is. A plan
 // that declares none checks exactly what CheckOutput always did.
+//
+// It also holds the output to the timecode a source keeps in a timecode track.
 func (p *StreamPlan) CheckOutputAdding(out, added []probe.Stream) error {
 	want := streamTally(append(p.Intended(), added...))
 	got := streamTally(out)
@@ -564,6 +593,12 @@ func (p *StreamPlan) CheckOutputAdding(out, added []probe.Stream) error {
 				"Intended: %s. Output: %s",
 				describeTallyKey(key), want[key], n, describeTally(want), describeTally(got))
 		}
+	}
+	if p != nil && p.timecode != "" && !slices.ContainsFunc(out, func(s probe.Stream) bool {
+		return s.Type == probe.TypeVideo && s.Timecode == p.timecode
+	}) {
+		return fmt.Errorf("intended-stream check failed: the source's timecode track says %s and the "+
+			"output's video does not carry that timecode. The source is kept", p.timecode)
 	}
 	return nil
 }

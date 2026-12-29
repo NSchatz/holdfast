@@ -307,7 +307,7 @@ func TestEncode_RefusesASourceWhoseVideoStreamShapeIsNotEstablished(t *testing.T
 	src := filepath.Join(d, "movie.mkv")
 	mkH264(t, realFFmpeg, src, "3M")
 
-	blind := delegatingFFprobe(t, d, realFFprobe, "stream=index:stream_disposition=attached_pic", "")
+	blind := delegatingFFprobe(t, d, realFFprobe, probe.VideoStreamEntries, "")
 	cfg := baseCfg(d)
 	enc := FFmpegEncoder{FFmpeg: realFFmpeg, Cfg: cfg, Probe: probe.New(realFFmpeg, blind)}
 
