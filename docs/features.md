@@ -284,7 +284,9 @@ The rest of the reasoning: [the one seam a node job differs at](design/nodes.md#
 
 **It does not convert what it cannot carry.** A source with a pixel format it does not know
 (`exotic-pixel-format`) or with more than one moving picture (`multi-video-stream`) is **skipped, not
-converted**. Every reason a file is skipped for is in [the guard table](api-reference.md#skip-guards).
+converted**. A transport stream (`.ts`, `.m2ts`) that lists its video under a programme, as recordings
+do, is skipped under that second name too, and so is an MP4 or MOV that holds data beside a timecode track,
+such as a camera's telemetry. Every reason a file is skipped for is in [the guard table](api-reference.md#skip-guards).
 
 <a id="non-goal-library-manager"></a>
 

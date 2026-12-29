@@ -2472,7 +2472,7 @@ func TestProcessFile_SkipsAMultiVideoStreamSource(t *testing.T) {
 		mkH264(t, ffmpeg, src, "8M")
 		before, listBefore := md5f(t, src), dirListing(t, d)
 
-		fake := delegatingFFprobe(t, t.TempDir(), ffprobe, "stream=index:stream_disposition=attached_pic", "")
+		fake := delegatingFFprobe(t, t.TempDir(), ffprobe, probe.VideoStreamEntries, "")
 		ts := run(t, ffmpeg, fake, d, nil, nil)
 
 		if !ledgerHas(t, ts, store.Skipped, "movie.mkv") {
