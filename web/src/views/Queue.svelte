@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Fetch } from "../lib/api";
-  import { loadQueue, QUEUE_PATH } from "../lib/endpoints";
+  import { keptRows, loadQueue, QUEUE_PATH } from "../lib/endpoints";
   import {
     ageNote,
     formatCount,
@@ -21,6 +21,7 @@
 
   const queue = createResource((signal) => loadQueue({ token, fetch, signal }), {
     intervalMs: () => intervalMs,
+    settle: (shown, next) => ({ ...next, rows: keptRows(shown.rows, next.rows) }),
   });
 
   $effect(() => {

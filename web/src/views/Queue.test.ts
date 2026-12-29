@@ -140,6 +140,25 @@ describe("queue view", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("queue view: a poll moves on the time of a row that did not change, and redraws one that did", async () => {
+    vi.useFakeTimers();
+    const row = (path: string, fraction: number) =>
+      jobRow({ path, status: "encoding", updated_at: 1790000000, progress_fraction: fraction });
+    const answers = [
+      { now: 1790000060, queue: [row("/a.mkv", 0.25), row("/b.mkv", 0.25)], queue_total: total(2, 500) },
+      { now: 1790000125, queue: [row("/a.mkv", 0.25), row("/b.mkv", 0.75)], queue_total: total(2, 500) },
+    ];
+    const { fetch } = fakeFetch(() => json(answers.length > 1 ? answers.shift() : answers[0]));
+    const { container } = render(Queue, { fetch, intervalMs: 1000 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cellsOf(container, "/a.mkv")[7]).toBe("1 min 00 s");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cellsOf(container, "/a.mkv")[7]).toBe("2 min 05 s");
+    expect(cellsOf(container, "/b.mkv")[7]).toBe("2 min 05 s");
+    expect(cellsOf(container, "/a.mkv")[6]).toContain("25");
+    expect(cellsOf(container, "/b.mkv")[6]).toContain("75");
+  });
+
   it("queue view: states how old queue_total is beside it, where the server says it is not current", async () => {
     await shown({ now: 1790000125, queue: rows, queue_total: total(1234, 500, "", 12) });
     expect(textOf(screen.getByTestId("queue-total"))).toBe(
