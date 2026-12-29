@@ -1,7 +1,7 @@
 {
   "schema": "holdfast.http-surface",
   "schema_version": "1",
-  "holdfast_version": "v0.7.2",
+  "holdfast_version": "v0.8.0",
   "endpoints": [
     {
       "method": "GET",
@@ -5136,6 +5136,13 @@
           }
         },
         {
+          "status": 304,
+          "media_type": "",
+          "body": {
+            "kind": "empty"
+          }
+        },
+        {
           "status": 405,
           "media_type": "",
           "body": {
@@ -6536,6 +6543,84 @@
                       "required": true,
                       "type": {
                         "kind": "integer",
+                        "nullable": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "roots_age_seconds",
+                "required": true,
+                "type": {
+                  "kind": "integer",
+                  "nullable": true
+                }
+              },
+              {
+                "name": "undo_retention",
+                "required": true,
+                "type": {
+                  "kind": "object",
+                  "nullable": true,
+                  "fields": [
+                    {
+                      "name": "until_played_fraction",
+                      "required": true,
+                      "type": {
+                        "kind": "number"
+                      }
+                    },
+                    {
+                      "name": "ceiling_hours",
+                      "required": true,
+                      "type": {
+                        "kind": "integer"
+                      }
+                    },
+                    {
+                      "name": "min_free_gb",
+                      "required": true,
+                      "type": {
+                        "kind": "integer"
+                      }
+                    },
+                    {
+                      "name": "originals_held_past_window",
+                      "required": true,
+                      "type": {
+                        "kind": "integer",
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "name": "bytes_held_past_window",
+                      "required": true,
+                      "type": {
+                        "kind": "integer",
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "name": "evidence_source",
+                      "required": true,
+                      "type": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "evidence_covered_through",
+                      "required": true,
+                      "type": {
+                        "kind": "integer",
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "name": "evidence_last_failure",
+                      "required": true,
+                      "type": {
+                        "kind": "string",
                         "nullable": true
                       }
                     }
