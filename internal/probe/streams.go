@@ -56,6 +56,10 @@ type Stream struct {
 	Filename string
 	MimeType string
 	Title    string
+	// Timecode is the `timecode` stream tag, trimmed. TimecodeTrack says the stream is an MP4 or
+	// MOV timecode track, a data stream that holds nothing else.
+	Timecode      string
+	TimecodeTrack bool
 
 	// The audio facts an audio re-encode is planned from (docs/design/audio.md#reencode):
 	// ffprobe's profile, channels, channel_layout and sample_rate, verbatim. Profile is how a
@@ -85,8 +89,8 @@ const (
 // spelled once and exported so nothing has to restate it: a caller that needed to name the
 // probe (a test driving the unenumerable path, say) names THIS rather than a copy that
 // would go on matching after the probe itself moved.
-const StreamEntries = "stream=index,codec_type,codec_name,profile,channels,channel_layout,sample_rate:" +
-	"stream_disposition=default,attached_pic,comment:stream_tags=language,filename,mimetype,title"
+const StreamEntries = "stream=index,codec_type,codec_name,codec_tag_string,profile,channels,channel_layout,sample_rate:" +
+	"stream_disposition=default,attached_pic,comment:stream_tags=language,filename,mimetype,title,timecode"
 
 // probeStreams is the JSON shape ffprobe answers with. It is JSON and not the csv the
 // scalar probes use for one reason: a csv row omits an entry the stream does not carry,
@@ -98,6 +102,7 @@ type probeStreams struct {
 		Index         int    `json:"index"`
 		CodecType     string `json:"codec_type"`
 		CodecName     string `json:"codec_name"`
+		CodecTag      string `json:"codec_tag_string"`
 		Profile       string `json:"profile"`
 		Channels      int    `json:"channels"`
 		ChannelLayout string `json:"channel_layout"`
@@ -155,6 +160,8 @@ func (p *Prober) Streams(ctx context.Context, f string) (streams []Stream, estab
 			Filename:          strings.TrimSpace(s.Tags["filename"]),
 			MimeType:          strings.TrimSpace(s.Tags["mimetype"]),
 			Title:             strings.TrimSpace(s.Tags["title"]),
+			Timecode:          strings.TrimSpace(s.Tags["timecode"]),
+			TimecodeTrack:     s.CodecType == TypeData && s.CodecTag == timecodeTag,
 			Profile:           strings.TrimSpace(s.Profile),
 			Channels:          s.Channels,
 			ChannelLayout:     strings.TrimSpace(s.ChannelLayout),

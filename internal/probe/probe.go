@@ -7,11 +7,13 @@ package probe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -197,6 +199,36 @@ type VideoStream struct {
 	AttachedPicture bool
 }
 
+// VideoStreamEntries is the single -show_entries argument VideoStreams issues, spelled once and
+// exported for StreamEntries' reason: a test that breaks this probe names it.
+const VideoStreamEntries = "program=nb_streams:stream_group=type:" +
+	"stream=index,codec_type,codec_tag_string,nb_frames:stream_disposition=attached_pic:stream_tags=timecode,reel_name"
+
+// shapeStream is one stream as VideoStreams' probe answers it. Under a programme or a stream
+// group ffprobe prints it without its disposition.
+type shapeStream struct {
+	Index       *int   `json:"index"`
+	CodecType   string `json:"codec_type"`
+	CodecTag    string `json:"codec_tag_string"`
+	NbFrames    string `json:"nb_frames"`
+	Disposition struct {
+		AttachedPic *int `json:"attached_pic"`
+	} `json:"disposition"`
+	Tags map[string]string `json:"tags"`
+}
+
+// videoShape is VideoStreams' whole answer.
+type videoShape struct {
+	Programs []struct {
+		Streams []shapeStream `json:"streams"`
+	} `json:"programs"`
+	StreamGroups []struct {
+		Type    string        `json:"type"`
+		Streams []shapeStream `json:"streams"`
+	} `json:"stream_groups"`
+	Streams []shapeStream `json:"streams"`
+}
+
 // VideoStreams returns the file's video streams in container order AND reports whether
 // ffprobe ESTABLISHED that answer at all.
 //
@@ -204,51 +236,116 @@ type VideoStream struct {
 // a caller deciding whether a file may be re-encoded and then DELETED has to tell "this
 // file carries one video stream" from "I could not find out what this file carries", and
 // a slice that is empty or short in both cases collapses them. established is false
-// whenever ffprobe could not be run, was cancelled, exited non-zero, or printed a row
+// whenever ffprobe could not be run, was cancelled, exited non-zero, or answered something
 // this parser cannot read - every one of which leaves the shape of the file unknown, and
 // an unknown shape must fail safe rather than default to the common one.
+//
+// The streams are those of ffprobe's own list, which names each stream of the file once. A
+// transport stream's programmes and an MP4 or MOV's stream groups name the same streams a
+// second time, so a video stream listed there is a shape of its own. The one that is
+// established is a video linked to its timecode track (timecodeGroups). A video stream in a
+// programme is not: what else such a file holds, and what a replacement would lose of it, no
+// gate looks at.
 //
 // The position in the returned slice is the VIDEO-RELATIVE index (the N of `v:N`), which
 // is what an ffmpeg per-stream option is addressed by; Index is the absolute container
 // index, which is what an operator reading a probe sees.
 func (p *Prober) VideoStreams(ctx context.Context, f string) (streams []VideoStream, established bool) {
-	out, err := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v",
-		"-show_entries", "stream=index:stream_disposition=attached_pic",
-		"-of", "csv=p=0", "--", f).Output()
+	out, err := exec.CommandContext(ctx, p.FFprobe, "-v", "error",
+		"-show_entries", VideoStreamEntries, "-of", "json", "--", f).Output()
 	if err != nil || ctx.Err() != nil {
 		return nil, false
 	}
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	return parseVideoShape(out)
+}
+
+// parseVideoShape reads VideoStreams' answer.
+func parseVideoShape(out []byte) (streams []VideoStream, established bool) {
+	var shape videoShape
+	if json.Unmarshal(out, &shape) != nil {
+		return nil, false
+	}
+	return shape.videoStreams()
+}
+
+// videoStreams reads the shape, and is VideoStreams' contract.
+func (v *videoShape) videoStreams() (streams []VideoStream, established bool) {
+	seen := map[int]bool{}
+	for _, s := range v.Streams {
+		if s.Index == nil || *s.Index < 0 || seen[*s.Index] {
+			return nil, false
+		}
+		seen[*s.Index] = true
+		if s.CodecType != TypeVideo {
 			continue
 		}
-		// A stream that carries stream-level side data (a Matroska source's HDR10 mastering
-		// display and content light, stored in its Colour element) is printed with one more
-		// section, empty because none of its entries was asked for: "0,0,". Those trailing
-		// fields are read only to confirm they are empty; anything in them is a row this
-		// parser cannot read, which establishes nothing.
-		fields := strings.Split(line, ",")
-		if len(fields) < 2 {
+		pic := s.Disposition.AttachedPic
+		if pic == nil || (*pic != 0 && *pic != 1) {
 			return nil, false
 		}
-		idx, disp := fields[0], fields[1]
-		if !intRe.MatchString(idx) || (disp != "0" && disp != "1") {
+		streams = append(streams, VideoStream{Index: *s.Index, AttachedPicture: *pic == 1})
+	}
+	for _, p := range v.Programs {
+		if holdsVideo(p.Streams) {
 			return nil, false
 		}
-		for _, extra := range fields[2:] {
-			if strings.TrimSpace(extra) != "" {
-				return nil, false
-			}
-		}
-		n, cerr := strconv.Atoi(idx)
-		if cerr != nil {
-			return nil, false
-		}
-		streams = append(streams, VideoStream{Index: n, AttachedPicture: disp == "1"})
+	}
+	if !v.timecodeGroups(streams) {
+		return nil, false
 	}
 	return streams, true
 }
+
+func holdsVideo(streams []shapeStream) bool {
+	return slices.ContainsFunc(streams, func(s shapeStream) bool { return s.CodecType == TypeVideo })
+}
+
+// timecodeGroups reports whether every stream group that holds video is only an MP4 or MOV's
+// link between its one moving picture and that picture's timecode track, and the file loses
+// nothing by it. A data stream is never carried, so the timecode has to be one ffmpeg writes
+// again from the video's own `timecode` tag: a single timecode, equal to that tag, under no
+// reel name. Any other data stream in such a file (a camera's telemetry) would be lost, and a
+// group of any other kind (an enhancement layer's) is not a shape this pipeline knows.
+func (v *videoShape) timecodeGroups(streams []VideoStream) bool {
+	grouped := false
+	for _, g := range v.StreamGroups {
+		if !holdsVideo(g.Streams) {
+			continue
+		}
+		if g.Type != "Track Reference" || !slices.ContainsFunc(g.Streams, isTimecodeTrack) {
+			return false
+		}
+		grouped = true
+	}
+	if !grouped {
+		return true
+	}
+	if len(streams) == 0 || streams[0].AttachedPicture {
+		return false
+	}
+	timecode := ""
+	for _, s := range v.Streams {
+		if *s.Index == streams[0].Index {
+			timecode = s.Tags["timecode"]
+		}
+	}
+	for _, s := range v.Streams {
+		if s.CodecType != TypeData {
+			continue
+		}
+		if !isTimecodeTrack(s) || s.NbFrames != "1" || timecode == "" || s.Tags["timecode"] != timecode || s.Tags["reel_name"] != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func isTimecodeTrack(s shapeStream) bool {
+	return s.CodecType == TypeData && s.CodecTag == timecodeTag
+}
+
+// timecodeTag is the codec tag of an MP4 or MOV timecode track.
+const timecodeTag = "tmcd"
 
 // StreamCount counts streams of the given ffprobe type specifier: "v"=video,
 // "a"=audio, "s"=subtitle, "t"=attachment ("d"=data is intentionally excluded - the
