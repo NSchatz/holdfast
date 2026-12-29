@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, no CGO; registers as "sqlite"
@@ -22,6 +23,30 @@ type SQLite struct {
 	// per migration step it ran. It is written once, here, and read through
 	// MigrationReport.
 	applied []MigrationStep
+
+	// terminalHolds is TerminalHolds' statement, prepared by its first call and kept for the
+	// handle's life. A scan asks it once per file in the library, and on a row or two at one
+	// path preparing the statement costs more than running it. database/sql prepares it again
+	// by itself where the pool replaces its connection, and closes it with the handle.
+	terminalHolds atomic.Pointer[sql.Stmt]
+}
+
+const terminalHoldsQuery = `SELECT fingerprint, status, reason, decision_inputs, source_height FROM jobs WHERE path = ?`
+
+// terminalHoldsStmt is the kept statement. A failure to prepare it is not kept: the next call
+// tries again. Preparing waits for the handle's one connection, so no lock is held over it.
+func (s *SQLite) terminalHoldsStmt(ctx context.Context) (*sql.Stmt, error) {
+	if st := s.terminalHolds.Load(); st != nil {
+		return st, nil
+	}
+	st, err := s.db.PrepareContext(ctx, terminalHoldsQuery)
+	if err != nil {
+		return nil, err
+	}
+	if !s.terminalHolds.CompareAndSwap(nil, st) {
+		_ = st.Close() // another call kept its own first
+	}
+	return s.terminalHolds.Load(), nil
 }
 
 // MigrationReport is what the open this handle came from ACTUALLY DID to the database:
@@ -548,8 +573,11 @@ func (s *SQLite) Reopen(ctx context.Context, path, fingerprint string, clearFail
 // than one possible answer and the caller holds the one that decides it.
 func (s *SQLite) TerminalHolds(ctx context.Context, path string, current InputsForPath,
 	supersede ...string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT fingerprint, status, reason, decision_inputs, source_height FROM jobs WHERE path = ?`, path)
+	stmt, err := s.terminalHoldsStmt(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: terminal holds: %w", err)
+	}
+	rows, err := stmt.QueryContext(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("store: terminal holds: %w", err)
 	}

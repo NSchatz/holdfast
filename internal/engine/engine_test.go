@@ -1771,7 +1771,7 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 
 // ---- S0030: live progress, and what it must not cost -------------------------
 
-// The per-job subprocess budget for one done job with the VMAF gate off: 17 ffprobe
+// The per-job subprocess budget for one done job with the VMAF gate off: 16 ffprobe
 // invocations and 5 ffmpeg invocations (the encode, the decode-integrity check, and the
 // playability gate's remux and its two decoders).
 //
@@ -1824,6 +1824,8 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 //
 // It came DOWN from 18 when the timing half and the playability gate began to read the output's
 // packets from one listing, re-measured in the commit that moved it: ffprobe 18 -> 17.
+// Moved again by the container bit_rate riding the snapshot probe, which the budget job's
+// Matroska source paid a probe of its own for: ffprobe 17 -> 16.
 //
 // These constants are NOT the evidence for AC12 and must not be read as it - they are a
 // long-run ceiling, so that a per-PR "no worse than last time" cannot ratchet the cost up
@@ -1832,7 +1834,7 @@ func TestWorkerStore_PrunesSupersededRow(t *testing.T) {
 // fails if these numbers ever stop matching what it measures, so they cannot decay into
 // folklore.
 const (
-	probeBudgetFFprobe = 17
+	probeBudgetFFprobe = 16
 	probeBudgetFFmpeg  = 5
 )
 

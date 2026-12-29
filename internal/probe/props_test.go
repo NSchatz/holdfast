@@ -176,6 +176,20 @@ var scenarios = map[string]cannedStream{
 		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
 		formatDuration: "42.000000",
 	},
+	// Both bit rates, and they differ: ffprobe prints them under one key.
+	"twobr.mkv": {
+		codecName: "h264", streamBitRate: "8000000", formatBitRate: "9000000", fieldOrder: "progressive",
+		codecTag: "avc1", pixFmt: "yuv420p",
+		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
+		formatDuration: "42.000000",
+	},
+	// Neither is known.
+	"nobrs.mkv": {
+		codecName: "h264", streamBitRate: "N/A", formatBitRate: "N/A", fieldOrder: "progressive",
+		codecTag: "avc1", pixFmt: "yuv420p",
+		colorPrimaries: "bt709", colorTransfer: "bt709", colorSpace: "bt709", colorRange: "tv",
+		formatDuration: "42.000000",
+	},
 	"unknowncolor.mkv": {
 		codecName: "h264", streamBitRate: "8000000", fieldOrder: "unknown",
 		codecTag: "avc1", pixFmt: "yuv420p",
@@ -291,6 +305,10 @@ func fakeFFprobeMain() {
 			if !ok {
 				continue
 			}
+			// Without nw=1 the default writer wraps each section in [NAME] and [/NAME].
+			if of == "default" {
+				fmt.Println("[" + strings.ToUpper(name) + "]")
+			}
 			for _, f := range strings.Split(fields, ",") {
 				v := ""
 				switch name {
@@ -305,12 +323,25 @@ func fakeFFprobeMain() {
 					fmt.Printf("%s=%s\n", f, v) // batched, key=value (default=nw=1)
 				}
 			}
+			if of == "default" {
+				fmt.Println("[/" + strings.ToUpper(name) + "]")
+			}
 		}
 	}
 	os.Exit(0)
 }
 
 func fakeProber() *Prober { return &Prober{FFprobe: os.Args[0], FFmpeg: os.Args[0]} }
+
+// TestVideoProps_BitrateKbps: the stream's own bit rate, else the container's, else unknown.
+func TestVideoProps_BitrateKbps(t *testing.T) {
+	t.Setenv(fakeFFprobeEnv, "1")
+	for name, want := range map[string]int{"twobr.mkv": 8000, "nobr.mkv": 6000, "nobrs.mkv": 0} {
+		if got := fakeProber().VideoProps(context.Background(), "/lib/"+name).BitrateKbps(); got != want {
+			t.Errorf("%s: %d kbps, want %d", name, got, want)
+		}
+	}
+}
 
 func TestVideoProps_MatchesPerFieldProbes(t *testing.T) {
 	os.Setenv(fakeFFprobeEnv, "1")
