@@ -89,21 +89,28 @@ const scalarStreamEntries = "codec_name,bit_rate,field_order,codec_tag_string,pi
 // walks a whole library (TRANSCODE-PERF exists because of exactly that). ffprobe answers
 // stream and format sections in one call, so this costs zero extra subprocesses.
 //
-// Only `format=duration` is asked for, never `stream=duration`: with `-of default=nw=1`
-// there are no section wrappers, so both would print the same bare `duration=` key and
-// the later one would silently overwrite the earlier - inverting the format-then-stream
-// preference Prober.DurationSec applies. A container that reports no duration therefore
-// leaves the snapshot's duration UNKNOWN rather than guessed, which the reporting
-// surface renders as unknown progress (never as zero, never as a fabricated fraction).
+// Only `format=duration` is asked for, never `stream=duration`: both would land under the
+// one `duration` key and the later one would silently overwrite the earlier - inverting the
+// format-then-stream preference Prober.DurationSec applies. A container that reports no
+// duration therefore leaves the snapshot's duration UNKNOWN rather than guessed, which the
+// reporting surface renders as unknown progress (never as zero, never as a fabricated
+// fraction).
 //
 // `format=format_name` rides along for the same reason: it names the demuxer, which is how a
 // line on this process's stderr is attributed to the container rather than to a decoder (see
 // ContainerDamage). No stream section prints that key, so it overwrites nothing.
-const snapshotEntries = "stream=" + scalarStreamEntries + ":format=duration,format_name"
+//
+// `format=bit_rate` is BitrateKbps' fallback, without a probe of its own. The stream prints that
+// key too, so scalarFields keeps the container's under containerBitrateKey.
+const snapshotEntries = "stream=" + scalarStreamEntries + ":format=duration,format_name,bit_rate"
+
+// containerBitrateKey is where the snapshot keeps the container's bit_rate, which ffprobe
+// prints under the name the stream's own has.
+const containerBitrateKey = "format.bit_rate"
 
 // VideoProps takes one snapshot of f's source properties. The constructor runs a
-// single ffprobe (all scalar stream fields at once); the side-data probes and the
-// bit_rate container fallback are fetched lazily on first access (see the accessors).
+// single ffprobe (all scalar stream fields at once, with the container's bit_rate); the
+// side-data probes are fetched lazily on first access (see the accessors).
 // Across a full encode-bound pass this is a handful of probes in place of the ~15 the
 // per-field methods spawned when called across the guards and the encoder; a file that
 // skips at an early guard runs fewer still. Never nil: an unreadable file yields a
@@ -111,7 +118,7 @@ const snapshotEntries = "stream=" + scalarStreamEntries + ":format=duration,form
 // methods would (Codec() == "" then drives the engine's unreadable-source skip).
 func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 	// Eager: the one scalar probe (it replaces the old codec probe the earliest guard
-	// needs anyway). The bit_rate container fallback and the side-data probes are
+	// needs anyway). The side-data probes are
 	// deferred to first access - an already-target-codec file returns at the codec
 	// guard having paid exactly this one probe.
 	fields, diag := p.scalarFields(ctx, f)
@@ -119,9 +126,9 @@ func (p *Prober) VideoProps(ctx context.Context, f string) *VideoProps {
 		demuxErr: diag.fromDemuxer(fields["format_name"], fields["codec_name"])}
 }
 
-// scalarFields fetches every scalar stream entry (plus the container duration) in one
-// ffprobe call and parses the `key=value` lines into a map. Uses `-of default=nw=1` (no
-// section wrappers, keys kept) so each value is byte-identical to what the single-field
+// scalarFields fetches every scalar stream entry (plus the container's) in one
+// ffprobe call and parses the `key=value` lines into a map. Uses `-of default` (keys kept, and
+// the section wrappers that tell the container's bit_rate from the stream's) so each value is byte-identical to what the single-field
 // `default=nw=1:nk=1` probes returned - the same ffprobe formatting, just batched. A
 // field the stream does not carry is simply absent from the map (lookup yields ""),
 // matching a single-field probe's empty result on a non-zero exit / unknown value.
@@ -136,19 +143,30 @@ func (p *Prober) scalarFields(ctx context.Context, f string) (map[string]string,
 	m := map[string]string{}
 	diag := &diagnostics{}
 	cmd := exec.CommandContext(ctx, p.FFprobe, "-v", "error", "-select_streams", "v:0",
-		"-show_entries", snapshotEntries, "-of", "default=nw=1", "--", f)
+		"-show_entries", snapshotEntries, "-of", "default", "--", f)
 	cmd.Stderr = diag
 	out, err := cmd.Output()
 	if err != nil {
 		return m, &diagnostics{}
 	}
 	diag.flush()
+	inFormat := false
 	for _, line := range strings.Split(string(out), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
+			switch strings.TrimSpace(line) {
+			case "[FORMAT]":
+				inFormat = true
+			case "[/FORMAT]":
+				inFormat = false
+			}
 			continue
 		}
-		m[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		k = strings.TrimSpace(k)
+		if inFormat && k == "bit_rate" {
+			k = containerBitrateKey // the stream's own is under bit_rate
+		}
+		m[k] = strings.TrimSpace(v)
 	}
 	return m, diag
 }
@@ -270,12 +288,17 @@ func (vp *VideoProps) Codec() string { return vp.fields["codec_name"] }
 
 // BitrateKbps returns the resolved source bitrate in kbps (0 = unknown), identical to
 // Prober.BitrateKbps: the video stream's bit_rate (already in the eager scalar probe),
-// falling back to the container's. The fallback probe fires lazily and at most once,
-// and only when the stream carries no usable bit_rate - so a file that skipped before
-// this guard never triggered it.
+// falling back to the container's, which the same probe read. Only a snapshot whose probe
+// did not answer asks for the container's again, as Prober.BitrateKbps does.
 func (vp *VideoProps) BitrateKbps() int {
 	vp.brOnce.Do(func() {
-		vp.bitrate = vp.p.resolveBitrate(vp.ctx, vp.f, vp.fields["bit_rate"])
+		br := vp.fields["bit_rate"]
+		if container, read := vp.fields[containerBitrateKey]; read && !intRe.MatchString(br) {
+			if br = container; !intRe.MatchString(br) {
+				return // neither is known, and asking again would answer the same
+			}
+		}
+		vp.bitrate = vp.p.resolveBitrate(vp.ctx, vp.f, br)
 	})
 	return vp.bitrate
 }
