@@ -48,7 +48,9 @@ time (`preserve_mtime: true`).
 A failure that would come out the same again, such as a copy that is not smaller, is not repeated. One a
 later attempt could answer differently is tried `max_failures: 3` times. Then the file is **parked**, and it
 stays parked, whatever you change or repair, until [`holdfast requeue --failed`](commands.md#requeue) or
-until the file itself changes.
+until the file itself changes. A skip for lack of room (`no-room`) starts the count again: a file that
+failed once, then found the disk full, has all its attempts once more when there is room. A file that is
+already parked is not taken up, so a full disk does not free it.
 
 Every job's encode is declared once, as a plan the command line and every gate read
 ([docs/design/encode-plan.md](design/encode-plan.md#encode-plan)). The plan names

@@ -14,7 +14,7 @@ command moves it back. The copy is the way back.
 | v0.3.0 | 20 |
 | v0.4.0 to v0.6.1 | 25 |
 | v0.7.1 and v0.7.2 | 26 |
-| after v0.7.2 | 28 |
+| v0.8.0 | 28 |
 
 Steps 27 and 28 each add one index and change no row
 ([schema versioning](api-reference.md#schema-versioning)). They run once, at the first start. The
