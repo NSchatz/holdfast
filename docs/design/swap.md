@@ -135,17 +135,18 @@ default stops once they span 10 s, and then writes the sound it has. So:
 - a Matroska or MP4 source that carries such a stream, told by its first bytes, is opened a second
   time, and its subtitles, attachments and pictures are read from there. Reading on for them then
   takes in no sound, and the sound is read in step with the video.
-- the muxer's wait is 30 s (`-max_interleave_delta`), longer than an encoder holds frames back. It
-  is not without end, because the muxer is not told that a stream has ended: after the last cue it
+- the muxer's wait is 60 s (`-max_interleave_delta`), longer than an encoder holds frames back at
+  ordinary frame rates. It is not without end, because the muxer is not told that a stream has ended: after the last cue it
   would hold the rest of the film in memory.
 
 Any other source with such a stream is opened once, with a wait without end, and holds in memory
-what lies between two cues or after the last one. ffmpeg places a transport stream's times by the
+what lies between two cues or after the last one (a font holds nothing). ffmpeg places a transport stream's times by the
 streams an input is read for, so subtitles read on their own would be moved. A leased encode is
 opened once as well, since a worker takes one input.
 
-Of several audio tracks, one that ends minutes before the film has the same effect on the others.
-Nothing prevents that: the gate refuses the output, and the source stays as it is.
+Two shapes can still go out of step: one of several audio tracks ends minutes before the film, or
+the encoder holds back more than the wait, at a few frames a second or over a picture held for
+about a minute. Nothing prevents those: the gate refuses the output, and the source stays as it is.
 
 ## Timing parity
 

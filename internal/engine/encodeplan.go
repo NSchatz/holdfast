@@ -1065,9 +1065,9 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 // and stops holding once they span the wait. Past that it writes what it has: sound whose
 // picture is still in the encoder, ahead of it (docs/design/swap.md#interleave).
 const (
-	// boundedWait is longer than an encoder holds frames back, and is all that is held in
-	// memory once a stream has no packet left to give.
-	boundedWait = "30000000"
+	// boundedWait is longer than an encoder holds frames back at ordinary frame rates, and is
+	// all that is held in memory once a stream has no packet left to give.
+	boundedWait = "60000000"
 	// unboundedWait is for a source that is opened once and carries a sparse stream: only
 	// waiting for its next packet, however far away, keeps such an output in step.
 	unboundedWait = "0"
