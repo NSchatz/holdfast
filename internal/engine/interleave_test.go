@@ -19,7 +19,7 @@ import (
 
 // mkSparse writes a 60 s H.264 source with sound and one subtitle track of two cues, one at its
 // start and one at last, as forced subtitles are: the shape ffmpeg reads on through.
-func mkSparse(t *testing.T, ffmpeg, out, last string) {
+func mkSparse(t *testing.T, ffmpeg, out, last string, font bool) {
 	t.Helper()
 	srt := filepath.Join(t.TempDir(), "forced.srt")
 	if err := os.WriteFile(srt, []byte("1\n00:00:00,500 --> 00:00:01,000\nOne\n\n2\n00:00:"+last+",000 --> 00:00:"+last+",900\nTwo\n"), 0o600); err != nil {
@@ -29,10 +29,18 @@ func mkSparse(t *testing.T, ffmpeg, out, last string) {
 	if filepath.Ext(out) == ".mp4" {
 		codec = "mov_text"
 	}
-	if b, err := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+	var attach []string
+	if font {
+		f := filepath.Join(t.TempDir(), "a.ttf")
+		if err := os.WriteFile(f, make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		attach = []string{"-attach", f, "-metadata:s:t", "mimetype=application/x-truetype-font"}
+	}
+	if b, err := exec.Command(ffmpeg, append(append([]string{"-hide_banner", "-loglevel", "error", "-y",
 		"-f", "lavfi", "-i", "testsrc2=duration=60:size=640x360:rate=24", "-f", "lavfi", "-i", "sine=duration=60", "-i", srt,
 		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "8M",
-		"-c:a", "aac", "-c:s", codec, "-max_interleave_delta", "0", "--", out).CombinedOutput(); err != nil {
+		"-c:a", "aac", "-c:s", codec, "-max_interleave_delta", "0"}, attach...), "--", out)...).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
 }
@@ -53,16 +61,20 @@ func drift(t *testing.T, eng *Engine, f string) float64 {
 // with the source left as it was.
 func TestInterleave_AnEncodeWithSparseSubtitlesIsStoredInStep(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
-	for _, tc := range []struct{ name, ext, last string }{
-		{"last cue at the end", ".mkv", "58"},
-		{"last cue early", ".mkv", "05"},
-		{"mp4", ".mp4", "58"},
+	for _, tc := range []struct {
+		name, ext, last string
+		font            bool
+	}{
+		{"last cue at the end", ".mkv", "58", false},
+		{"last cue early", ".mkv", "05", false},
+		{"a font", ".mkv", "05", true},
+		{"mp4", ".mp4", "58", false},
 	} {
 		ext := tc.ext
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			src, out := filepath.Join(dir, "src"+ext), filepath.Join(dir, "out"+ext)
-			mkSparse(t, ffmpeg, src, tc.last)
+			mkSparse(t, ffmpeg, src, tc.last, tc.font)
 			eng := buildEngine(t, ffmpeg, ffprobe, dir, nil, nil)
 			top := eng.Cfg.TopLevelProfile()
 			plan := planFor(t, eng, src, top)
@@ -117,7 +129,7 @@ func TestInterleave_AnEncodeWithSparseSubtitlesIsStoredInStep(t *testing.T) {
 }
 
 // TestInterleave_OnlyASafeSourceIsOpenedTwice: the second opening is for a source that carries
-// subtitles and is Matroska or MP4 by its own bytes, and keeps every stream in its place. A
+// a sparse stream and is Matroska or MP4 by its own bytes, and keeps every stream in its place. A
 // transport stream is never opened twice, whatever its name, nor is a leased encode's source.
 func TestInterleave_OnlyASafeSourceIsOpenedTwice(t *testing.T) {
 	dir := t.TempDir()
@@ -133,7 +145,8 @@ func TestInterleave_OnlyASafeSourceIsOpenedTwice(t *testing.T) {
 	sound := probe.Stream{Index: 2, Type: probe.TypeAudio}
 	subs := probe.Stream{Index: 1, Type: probe.TypeSubtitle}
 	picture := probe.Stream{Index: 3, Type: probe.TypeVideo, AttachedPicture: true}
-	all := []probe.Stream{video, subs, sound, picture}
+	font := probe.Stream{Index: 5, Type: probe.TypeAttachment}
+	all := []probe.Stream{video, subs, sound, picture, font}
 	raw := &dynhdr.Prepared{RawVideo: "/w/raw", FrameRate: dynhdr.Rate{Num: 24, Den: 1}}
 	attached := coverArtCarriage{attached: []matroskaPicture{{source: picture}}}
 	mkv, once, bounded := file("a.mkv", ebml), " -max_interleave_delta "+unboundedWait, " -max_interleave_delta "+boundedWait
@@ -143,17 +156,22 @@ func TestInterleave_OnlyASafeSourceIsOpenedTwice(t *testing.T) {
 		want     string
 	}{
 		{"matroska", mkv, EncodePlan{Streams: &StreamPlan{intended: all}},
-			"-i " + mkv + " -map 0:0 -map 1:1 -map 0:2 -map 0:3 -c copy" + bounded},
+			"-i " + mkv + " -map 0:0 -map 1:1 -map 0:2 -map 1:3 -map 1:5 -c copy" + bounded},
 		{"a stream dropped and the picture attached", mkv,
 			EncodePlan{Streams: &StreamPlan{intended: all, dropped: []probe.Stream{{Index: 4}}}, coverArt: attached},
-			"-i " + mkv + " -map 0:0 -map 1:1 -map 0:2 -c copy" + bounded},
+			"-i " + mkv + " -map 0:0 -map 1:1 -map 0:2 -map 1:5 -c copy" + bounded},
 		{"a converted profile 7 source", mkv, EncodePlan{Streams: &StreamPlan{intended: all}, dynamic: raw, coverArt: attached},
-			"-f hevc -framerate 24/1 -i /w/raw -i " + mkv + " -map 1:v:0 -map 2:1 -map 0:2 -c copy" + bounded},
+			"-f hevc -framerate 24/1 -i /w/raw -i " + mkv + " -map 1:v:0 -map 2:1 -map 0:2 -map 2:5 -c copy" + bounded},
 		{"mp4", file("a.mp4", "\x00\x00\x00\x20ftyp"), EncodePlan{Streams: &StreamPlan{intended: []probe.Stream{video, subs}}},
 			"-i " + filepath.Join(dir, "a.mp4") + " -map 0:0 -map 1:1 -c copy" + bounded},
 		{"a transport stream named .mkv", file("ts.mkv", "\x47\x40\x11\x10"), EncodePlan{Streams: &StreamPlan{intended: all}},
 			"-map 0 -map -0:d? -c copy" + once},
-		{"no subtitles", mkv, EncodePlan{Streams: &StreamPlan{intended: []probe.Stream{video, sound}}},
+		{"a font and no subtitles", mkv, EncodePlan{Streams: &StreamPlan{intended: []probe.Stream{video, sound, font}}},
+			"-i " + mkv + " -map 0:0 -map 0:2 -map 1:5 -c copy" + bounded},
+		{"a picture written from its own file", mkv,
+			EncodePlan{Streams: &StreamPlan{intended: []probe.Stream{video, sound, picture}}, coverArt: attached},
+			"-map 0 -map -0:d? -map -0:3 -c copy" + bounded},
+		{"nothing sparse", mkv, EncodePlan{Streams: &StreamPlan{intended: []probe.Stream{video, sound}}},
 			"-map 0 -map -0:d? -c copy" + bounded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

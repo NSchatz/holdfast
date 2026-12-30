@@ -53,8 +53,8 @@ than of the ffmpeg build that runs it. The reproduction below found that these q
 not where the memory goes.
 
 Beside them, `-max_interleave_delta` says how far the muxer waits to keep the streams in step:
-30 s of output, and without end, so unbounded in memory, only for a source with subtitles that
-is opened once ([interleave](design/swap.md#interleave)).
+30 s of output, and without end, so unbounded in memory, only for a source with
+subtitles, attachments or a mapped picture that is opened once ([interleave](design/swap.md#interleave)).
 
 ## The reproduction attempt
 
