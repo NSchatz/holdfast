@@ -787,7 +787,7 @@ var (
 			"-preset", "ultrafast", "-crf", "22", "-x265-params", "log-level=error",
 			"-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8",
+			"-thread_queue_size", "8", "-max_interleave_delta", "0",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck, ac10Remux, ac10Decoder, ac10Decoder,
 	}
@@ -797,7 +797,7 @@ var (
 			"-map", "0", "-map", "-0:d?", "-c", "copy",
 			"-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8",
+			"-thread_queue_size", "8", "-max_interleave_delta", "0",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck,
 		{"-hide_banner", "-nostdin", "-v", "error", "-i", "<ROOT>/movie.mkv",
@@ -814,7 +814,7 @@ var (
 			"-preset", "ultrafast", "-crf", "22", "-x265-params", "log-level=error",
 			"-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8",
+			"-thread_queue_size", "8", "-max_interleave_delta", "0",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck, ac10Remux, ac10Decoder, ac10Decoder,
 	}

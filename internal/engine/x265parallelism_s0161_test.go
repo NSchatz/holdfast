@@ -240,7 +240,7 @@ func TestS0161_AC2_TheQuotadArgvIsPinned(t *testing.T) {
 		"-x265-params", "log-level=error:pools=3:frame-threads=1",
 		"-f", "matroska",
 		"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-		"-thread_queue_size", "8",
+		"-thread_queue_size", "8", "-max_interleave_delta", "0",
 		"--", out,
 	}
 	if strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
@@ -383,7 +383,7 @@ func TestS0161_AC5_NoQuotaLeavesTheLibx265ArgvAtThePinnedBytes(t *testing.T) {
 				"-x265-params", "log-level=error",
 				"-f", "matroska",
 				"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-				"-thread_queue_size", "8",
+				"-thread_queue_size", "8", "-max_interleave_delta", "0",
 				"--", out,
 			}
 			if strings.Join(argv, "\x00") != strings.Join(want, "\x00") {

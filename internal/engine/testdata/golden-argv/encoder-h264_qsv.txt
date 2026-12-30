@@ -131,14 +131,14 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == crf-30/preset-fast/pixel-format-yuv420p
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 30 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 30 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == pixel-format-yuv420p10le
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == pixel-format-yuv420p
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == pixel-format-nv12
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == source-full-range
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/full-range.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -194,7 +194,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv444p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv444p12le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == pixel-format-yuvj420p
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == pixel-format-p010le
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format p010le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -214,7 +214,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format gray of "<fix
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv422p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == pixel-format-yuv420p/bitrate-8000k
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -b:v 8000k -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -b:v 8000k -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == quality-set
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -414,7 +414,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/interlaced.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == deinterlace-yadif/remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/interlaced.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/interlaced.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == max-height-220
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/tall.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -437,7 +437,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/tall.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == max-height-240/remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/tall.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/tall.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == max-height-240/deinterlace-yadif
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/tall-interlaced.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -487,22 +487,22 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/subs.mp4": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == remux-only/audio-eng
--hide_banner -nostdin -loglevel error -y -i <fixtures>/streams.mkv -map 0:0 -map 0:1 -map 0:3 -map 0:4 -map 0:5 -map 0:6 -c copy -disposition:a:0 -default -disposition:s:0 -default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/streams.mkv -i <fixtures>/streams.mkv -map 0:0 -map 0:1 -map 0:3 -map 1:4 -map 1:5 -map 1:6 -c copy -disposition:a:0 -default -disposition:s:0 -default -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == remux-only/cover-mkv
--hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mkv -map 0:1 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- ./film.mkv.picture0
--hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mkv -map 0 -map -0:d? -map -0:1 -c copy -f matroska -attach ./film.mkv.picture0 -metadata:s:t:0 mimetype=image/jpeg -metadata:s:t:0 filename=cover.jpg -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mkv -map 0:1 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- ./film.mkv.picture0
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mkv -map 0 -map -0:d? -map -0:1 -c copy -f matroska -attach ./film.mkv.picture0 -metadata:s:t:0 mimetype=image/jpeg -metadata:s:t:0 filename=cover.jpg -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == remux-only/cover-mp4
--hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mp4 -map 0 -map -0:d? -c copy -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mp4
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/cover.mp4 -map 0 -map -0:d? -c copy -f mp4 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mp4
 == remux-only/pictures-font
--hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -map 0:10 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- ./film.mkv.picture0
--hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -map 0:11 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- ./film.mkv.picture1
--hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -map 0 -map -0:d? -map -0:10 -map -0:11 -c copy -f matroska -attach ./film.mkv.picture0 -metadata:s:t:1 mimetype=image/jpeg -metadata:s:t:1 filename=cover.jpg -attach ./film.mkv.picture1 -metadata:s:t:2 mimetype=image/jpeg -metadata:s:t:2 filename=cover_land.jpg -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -map 0:10 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- ./film.mkv.picture0
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -map 0:11 -c copy -frames:v 1 -f image2 -update 1 -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- ./film.mkv.picture1
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/pictures-font.mkv -i <fixtures>/pictures-font.mkv -map 0:0 -map 0:1 -map 0:2 -map 0:3 -map 1:4 -map 1:5 -map 1:6 -map 1:7 -map 1:8 -map 0:9 -c copy -f matroska -attach ./film.mkv.picture0 -metadata:s:t:1 mimetype=image/jpeg -metadata:s:t:1 filename=cover.jpg -attach ./film.mkv.picture1 -metadata:s:t:2 mimetype=image/jpeg -metadata:s:t:2 filename=cover_land.jpg -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == remux-only/progress
--hide_banner -nostdin -loglevel error -y -progress pipe:3 -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -progress pipe:3 -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == remux-only/bitrate-8000k
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == cover-mp4/no-plan
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/cover.mp4": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -663,7 +663,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mp4": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == encode-profile/matched
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 30 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 30 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == encode-profile/matched/bitrate-3000k
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -671,9 +671,9 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == encode-profile/to-svtav1
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libsvtav1 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset 6 -crf 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libsvtav1 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset 6 -crf 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == encode-profile/to-cpu
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 26 -x265-params log-level=error -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v libx265 -pix_fmt yuv420p10le -color_range tv -fps_mode passthrough -enc_time_base:v demux -preset slow -crf 26 -x265-params log-level=error -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == hw-decode
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -687,7 +687,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/ffv1-pq.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == hw-decode/pixel-format-yuv420p
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -hwaccel vaapi -hwaccel_device hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -hwaccel vaapi -hwaccel_device hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == hw-decode/bitrate-8000k
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -716,7 +716,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/hdr10.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == x265-open-gop-unset/remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == x265-open-gop-false
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -733,7 +733,7 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/hdr10.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == x265-open-gop-false/remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == x265-open-gop-true
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -750,22 +750,22 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/hdr10.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == x265-open-gop-true/remux-only
--hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/false
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/sdr.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == keep-bit-depth
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/stream-plan-handed
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/bitrate-8000k
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -b:v 8000k -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -b:v 8000k -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/hw-decode
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -hwaccel vaapi -hwaccel_device hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -hwaccel vaapi -hwaccel_device hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/x265-3cpu
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/sdr.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/source-full-range
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/full-range.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range pc -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/full-range.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range pc -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/source-422
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv422p of "<fixtures>/422.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
@@ -779,9 +779,9 @@ error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le o
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p12le of "<fixtures>/12bit.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)
 == keep-bit-depth/source-mpeg4
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/mpeg4.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/mpeg4.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/colour-bt709
--hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/bt709.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -colorspace bt709 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -- <out>/film.mkv
+-hide_banner -nostdin -loglevel error -y -init_hw_device vaapi=hfva:/dev/dri/renderD128,connection_type=drm -init_hw_device qsv=hfqsv@hfva -i <fixtures>/bt709.mkv -map 0 -map -0:d? -c copy -c:v h264_qsv -pix_fmt nv12 -colorspace bt709 -color_range tv -fps_mode passthrough -enc_time_base:v demux -global_quality 22 -f matroska -max_muxing_queue_size 128 -muxing_queue_data_threshold 52428800 -thread_queue_size 8 -max_interleave_delta 0 -- <out>/film.mkv
 == keep-bit-depth/colour-hlg
 (no invocation)
 error: encoder "h264_qsv" (h264_qsv) cannot carry the pixel format yuv420p10le of "<fixtures>/hlg.mkv": it lists no format of that chroma subsampling and bit depth (supported: nv12 qsv)

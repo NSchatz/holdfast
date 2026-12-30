@@ -485,12 +485,14 @@ func auxTempPath(out, tail string) string {
 // only the encode's - a picture's copy names its own muxer, image2.
 func (e FFmpegEncoder) runCarrying(ctx context.Context, in, out string, job *EncodePlan,
 	sink ProgressSink, pre, body []string) error {
-	body = append(append([]string(nil), body...), job.container.args()...)
 	pics := job.coverArt.attached
+	if len(pics) > 0 {
+		in, out = absolutePath(in), absolutePath(out)
+	}
+	body = append(job.subtitlesFromOwnInput(in, body), job.container.args()...)
 	if len(pics) == 0 {
 		return e.runEncode(ctx, in, out, job, sink, pre, body)
 	}
-	in, out = absolutePath(in), absolutePath(out)
 	dir := filepath.Dir(out)
 	defer removePictures(dir, pics)
 	e = e.runningIn(dir)
@@ -592,8 +594,13 @@ func removePictures(dir string, pics []matroskaPicture) {
 //   - -muxing_queue_data_threshold: the bytes per stream below which that packet count is
 //     not taken into account.
 //   - -thread_queue_size: the packets per stream that may be queued to the muxing thread.
+//   - -max_interleave_delta 0: the muxer waits for a packet of every stream before it writes
+//     one, however long that takes. At ffmpeg's default it stops waiting after 10 s of
+//     output, and a stream with long gaps, such as forced subtitles, then puts the copied
+//     sound minutes ahead of the picture still being encoded
+//     (docs/design/swap.md#interleave).
 //
-// Each figure is the pinned ffmpeg's own default for that queue (128 packets, 50 MiB and 8
+// Each queue figure is the pinned ffmpeg's own default for that queue (128 packets, 50 MiB and 8
 // packets), so passing them never loosens a bound: it makes the bound a property of this
 // command line rather than of whichever ffmpeg build happens to run it. They do not bound
 // the encoder's own memory, which is what the resident-memory watchdog is for
@@ -602,6 +609,7 @@ var muxQueueBounds = []string{
 	"-max_muxing_queue_size", "128",
 	"-muxing_queue_data_threshold", "52428800",
 	"-thread_queue_size", "8",
+	"-max_interleave_delta", "0",
 }
 
 // runFFmpeg assembles the full argv around a job's own options and runs the encoder.

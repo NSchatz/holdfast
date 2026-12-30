@@ -35,6 +35,9 @@ The playability gate joins them by addition on every encode: the replacement mus
 cold start at a sample of its keyframes, and segment by segment, the way players and media
 servers start it ([playability](#playability)).
 
+The interleave gate joins them by addition, on every job including a remux: the replacement must
+store its streams in step ([interleave](#interleave)).
+
 Any gate failure discards the temp and leaves the source byte-for-byte intact.
 There is no half-written state left behind to clean up, and no moment at which the
 source is gone and the replacement is not yet in place.
@@ -103,9 +106,37 @@ three chapters starting after its end, and
 [the re-acquired source carries the same table](https://github.com/NSchatz/holdfast/issues/200#issuecomment-6730994015),
 copied faithfully. That swap passes this gate.
 
-The encode takes chapters from the source. A single-input command line has nowhere else to take
-them from; the one command line with a second input (a converted Dolby Vision profile 7 stream,
-`1:v:0`) names the source explicitly with `-map_chapters 0`.
+The encode takes chapters from the source. Every input of a command line is the source, except a
+converted Dolby Vision profile 7 stream (`1:v:0`); that command line names the source explicitly
+with `-map_chapters 0`.
+
+## Interleave
+
+<a id="interleave"></a>
+
+A player reads a file from front to back, so the sound, the picture and the subtitles of one
+moment have to lie near each other in it. An output whose sound is stored minutes ahead of its
+picture has the right streams, times, chapters and frames, decodes without an error, and stalls or
+jumps in a player: every other gate reads one stream at a time, or reads times and not places. The
+interleave gate (`internal/interleave`, gate label `interleave`) lists every video, audio and
+subtitle packet of the output with its time and its byte position, and refuses the output where a
+packet is stored after one more than **5 s** later than it. A listing that cannot be read is
+refused too.
+
+What makes such a file is a stream with long gaps, forced subtitles above all. A muxer orders
+packets by holding each until every stream has one, and at ffmpeg's default it stops waiting after
+10 s of output. With the video still in the encoder and the next cue half an hour away, the copied
+sound is then written as fast as it is read. So every command line does two things:
+
+- `-max_interleave_delta 0`: the muxer waits however long it takes.
+- a Matroska or MP4 source that carries subtitles is opened a second time, and its subtitles are
+  read from there. Waiting for a cue half an hour away would otherwise hold half an hour of the
+  other streams in memory; read on its own, the cue is there before it is needed.
+
+Any other source is opened once. ffmpeg places a transport stream's times by the streams an input
+is read for, so subtitles read on their own would be moved. A leased encode is opened once as well,
+since a worker takes one input. Both are stored in step, and hold more in memory where the
+subtitles have long gaps.
 
 ## Timing parity
 

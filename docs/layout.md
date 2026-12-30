@@ -22,6 +22,7 @@ Where each part of the repository lives and what it owns.
 - `internal/timing` - the timing half of the length gate: the output's video is presented at the source's times.
 - `internal/playability` - the playability gate: cold starts and segment decodes over one remux into
   fragmented MP4, and the HEVC GOP read the closed-GOP fidelity check holds an output to.
+- `internal/interleave` - the interleave gate: how far out of step a file stores its streams.
 - `internal/deinterlace`, `internal/downscale` - what a `deinterlace` or a `max_height` value means: one filter
   expression the encoder, the perceptual gate and the terminal row all read.
 - `internal/vmaf` - libvmaf via ffmpeg; the perceptual gate.

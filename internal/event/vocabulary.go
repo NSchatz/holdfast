@@ -447,6 +447,10 @@ const (
 	// it cannot be remuxed into the fragmented MP4 they stream it in, or that could not be
 	// established (docs/design/swap.md#playability).
 	GatePlayability = "playability"
+	// GateInterleave: the output stores its streams out of step - the sound, picture or
+	// subtitles of one moment too far apart in the file for a player reading it in order - or
+	// that could not be established (docs/design/swap.md#interleave).
+	GateInterleave = "interleave"
 	// GateAudio: an audio track the job transformed is not what its plan declares - its
 	// codec, channel count, channel layout or sample rate - or decodes to a length too far
 	// from its source track's, or that could not be established (docs/design/audio.md#audio-gates).
@@ -520,4 +524,5 @@ var GateVocabulary = []string{
 	GateDolbyVisionL5,
 	GateChapters,
 	GatePlayability,
+	GateInterleave,
 }

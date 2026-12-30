@@ -16,6 +16,7 @@ import (
 	"github.com/NSchatz/holdfast/internal/deinterlace"
 	"github.com/NSchatz/holdfast/internal/downscale"
 	"github.com/NSchatz/holdfast/internal/hdr"
+	"github.com/NSchatz/holdfast/internal/interleave"
 	"github.com/NSchatz/holdfast/internal/playability"
 	"github.com/NSchatz/holdfast/internal/probe"
 	"github.com/NSchatz/holdfast/internal/store"
@@ -266,6 +267,15 @@ func (e *Engine) verifyAgainst(ctx context.Context, job *EncodePlan) (vmafProof,
 	// rejections.
 	if class, err := e.timingParity(ctx, in, listing); err != nil {
 		return none, GateLength, class, err
+	}
+
+	// 5d. INTERLEAVE: the output stores the sound, picture and subtitles of one moment near each
+	// other (docs/design/swap.md#interleave). Every other gate reads one stream at a time, or
+	// reads times and not places, so an output whose sound lies minutes ahead of its picture
+	// passes them all and stalls in a player. A REMUX is held to it too: it is muxed as an
+	// encode is. It lists every packet and decodes nothing, so it goes before the decode.
+	if class, err := e.interleaved(ctx, tmp); err != nil {
+		return none, GateInterleave, class, err
 	}
 
 	// 6. decode-integrity healthcheck on EVERY encode. TRANSIENT: an output that does not
@@ -769,6 +779,21 @@ func (e *Engine) timingParity(ctx context.Context, in string, out *outputListing
 		err = timing.Check(src, got, &start)
 	}
 	if err != nil {
+		return store.FailureDeterministic, fmt.Errorf("%w. The source is kept", err)
+	}
+	return "", nil
+}
+
+// interleaved is gate 5d on its own: f's streams are stored in step (interleave.Check).
+// DETERMINISTIC where they are not, or where the listing was read and is unusable; TRANSIENT
+// where ffprobe produced none.
+func (e *Engine) interleaved(ctx context.Context, f string) (store.FailureClass, error) {
+	packets, err := e.Probe.StoredPackets(ctx, f)
+	if err != nil {
+		return listingClass(err), fmt.Errorf("interleaving could not be established: the output's packets "+
+			"could not be listed (%w). The source is kept", err)
+	}
+	if err := interleave.Check(packets); err != nil {
 		return store.FailureDeterministic, fmt.Errorf("%w. The source is kept", err)
 	}
 	return "", nil

@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1055,6 +1057,52 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	// The device options are GLOBAL and must precede -i, so the hwupload filter (added by
 	// videoArgs for VAAPI) and the QSV encoder have a device to target.
 	return deviceArgs(p.Video), body, nil
+}
+
+// subtitlesFromOwnInput is body with every subtitle it maps read from a second opening of in,
+// the source: ffmpeg then reads the subtitles ahead on their own, so a muxer waiting for the
+// next one (muxQueueBounds) is not handed the sound up to it meanwhile, which a track with long
+// gaps would otherwise have it hold in memory. The output's streams and their order do not
+// change; its chapters and global metadata still come from the first input.
+//
+// Only a Matroska or MP4 source is opened twice. ffmpeg places a transport stream's times by
+// the streams an input is read FOR, so subtitles read on their own would move. Any other
+// source, and a leased encode, whose worker takes one input only, read them with the rest.
+func (p *EncodePlan) subtitlesFromOwnInput(in string, body []string) []string {
+	body = append([]string(nil), body...)
+	switch strings.ToLower(filepath.Ext(in)) {
+	case ".mkv", ".webm", ".mp4", ".m4v", ".mov":
+	default:
+		return body
+	}
+	if !slices.ContainsFunc(p.Streams.Intended(), func(s probe.Stream) bool { return s.Type == probe.TypeSubtitle }) {
+		return body
+	}
+	withoutPictures := len(p.coverArt.attached) > 0
+	whole := p.Streams.MapArgs()
+	if withoutPictures {
+		whole = p.Streams.MapArgsWithoutPictures()
+	}
+	second, lead := "1:", []string(nil)
+	if raw := p.dynamic.InputArgs(); raw != nil {
+		second, lead = "2:", raw
+		whole = convertedMapArgs(p.Streams, withoutPictures)
+	}
+	rest := body[len(lead)+len(whole):]
+	maps := make([]string, 0, 2*len(p.Streams.Intended()))
+	for _, s := range p.Streams.Intended() {
+		from := "0:" + strconv.Itoa(s.Index)
+		switch {
+		case s.Type == probe.TypeSubtitle:
+			from = second + strconv.Itoa(s.Index)
+		case s.Type == probe.TypeVideo && s.AttachedPicture && withoutPictures:
+			continue
+		case s.Type == probe.TypeVideo && !s.AttachedPicture && lead != nil:
+			from = "1:v:0"
+		}
+		maps = append(maps, "-map", from)
+	}
+	return slices.Concat(lead, []string{"-i", in}, maps, rest)
 }
 
 // dispositionArgs is every disposition option the plan writes past the ones in body (an added
