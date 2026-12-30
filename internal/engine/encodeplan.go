@@ -2,6 +2,9 @@ package engine
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1055,6 +1058,98 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	// The device options are GLOBAL and must precede -i, so the hwupload filter (added by
 	// videoArgs for VAAPI) and the QSV encoder have a device to target.
 	return deviceArgs(p.Video), body, nil
+}
+
+// The two waits a command line gives the muxer (-max_interleave_delta, in microseconds of
+// output). A muxer keeps its streams in step by holding packets until every stream has one,
+// and stops holding once they span the wait. Past that it writes what it has: sound whose
+// picture is still in the encoder, ahead of it (docs/design/swap.md#interleave).
+const (
+	// boundedWait is longer than an encoder holds frames back at ordinary frame rates, and is
+	// all that is held in memory once a stream has no packet left to give.
+	boundedWait = "60000000"
+	// unboundedWait is for a source that is opened once and carries a sparse stream: only
+	// waiting for its next packet, however far away, keeps such an output in step.
+	unboundedWait = "0"
+)
+
+// inStep is body with what keeps the output's streams in step: the muxer's wait, and every
+// sparse stream it maps read from a second opening of in, the source. ffmpeg reads whichever
+// input feeds the stream furthest behind, so subtitles with long gaps, or a font or a picture
+// that has nothing more to give, would have it read on, and take in the sound to the end, long
+// before the picture is encoded. The output's streams and their order do not change; its
+// chapters and global metadata still come from the first input.
+//
+// Only a Matroska or MP4 source is opened twice. ffmpeg places a transport stream's times by
+// the streams an input is read FOR, so subtitles read on their own would move.
+func (p *EncodePlan) inStep(in string, body []string) []string {
+	if !p.mapsSparse() || !opensTwice(in) {
+		return p.inStepOnce(body)
+	}
+	withoutPictures := len(p.coverArt.attached) > 0
+	whole := p.Streams.MapArgs()
+	if withoutPictures {
+		whole = p.Streams.MapArgsWithoutPictures()
+	}
+	second, lead := "1:", []string(nil)
+	if raw := p.dynamic.InputArgs(); raw != nil {
+		second, lead = "2:", raw
+		whole = convertedMapArgs(p.Streams, withoutPictures)
+	}
+	rest := body[len(lead)+len(whole):]
+	maps := make([]string, 0, 2*len(p.Streams.Intended()))
+	for _, s := range p.Streams.Intended() {
+		from := "0:" + strconv.Itoa(s.Index)
+		switch {
+		case s.AttachedPicture && withoutPictures:
+			continue
+		case sparse(s):
+			from = second + strconv.Itoa(s.Index)
+		case s.Type == probe.TypeVideo && lead != nil:
+			from = "1:v:0"
+		}
+		maps = append(maps, "-map", from)
+	}
+	return slices.Concat(lead, []string{"-i", in}, maps, rest, []string{"-max_interleave_delta", boundedWait})
+}
+
+// inStepOnce is inStep for a source opened once, which a leased encode's always is: a worker
+// takes one input.
+func (p *EncodePlan) inStepOnce(body []string) []string {
+	wait := boundedWait
+	if p.mapsSparse() {
+		wait = unboundedWait
+	}
+	return slices.Concat(body, []string{"-max_interleave_delta", wait})
+}
+
+// mapsSparse reports whether the map carries a sparse stream. A picture that travels as an
+// attachment is not in the map: ffmpeg writes it from a file of its own.
+func (p *EncodePlan) mapsSparse() bool {
+	return slices.ContainsFunc(p.Streams.Intended(), func(s probe.Stream) bool {
+		return sparse(s) && !(s.AttachedPicture && len(p.coverArt.attached) > 0)
+	})
+}
+
+// sparse reports whether s is a stream that has no packet for long stretches: subtitles, and
+// what has one packet or none, a picture, a font or another attachment.
+func sparse(s probe.Stream) bool {
+	return s.Type == probe.TypeSubtitle || s.Type == probe.TypeAttachment || s.AttachedPicture
+}
+
+// opensTwice reports whether f is Matroska or MP4 by its own first bytes, never by its name: a
+// transport stream named .mkv is still one. A file it cannot read is opened once.
+func opensTwice(f string) bool {
+	r, err := os.Open(f)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	head := make([]byte, 8)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return false
+	}
+	return string(head[:4]) == "\x1a\x45\xdf\xa3" || string(head[4:]) == "ftyp"
 }
 
 // dispositionArgs is every disposition option the plan writes past the ones in body (an added

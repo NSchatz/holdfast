@@ -111,6 +111,7 @@ Every one is on by default. One failure, or one thing that cannot be measured, a
 | Are all tracks there? | Streams of each type are counted, [chapters compared](docs/design/swap.md#chapter-parity) |
 | Are the colours and HDR data there? | [Bit depth, colour tags and HDR10 metadata are compared](docs/design/encode-plan.md#fidelity) |
 | Does it decode, and start in players? | The video is decoded from end to end, and [started at up to 16 keyframes](docs/design/swap.md#playability) |
+| Are sound and picture stored side by side? | [The place of every packet is checked](docs/design/swap.md#interleave), so a player never has to hunt for the sound |
 | Does it look the same? | [VMAF](docs/design/quality-gate.md#vmaf-pooling), a score for how alike two videos look: the average, the worst frame, and colour on its own |
 | Is it smaller? | It must be, or it is not used |
 

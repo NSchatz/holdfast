@@ -153,7 +153,7 @@ func TestEncode_SingleVideoStreamArgvUnchanged(t *testing.T) {
 			"-preset", "ultrafast",
 			"-crf", "22",
 			"-x265-params", "log-level=error",
-			"-f", "matroska",
+			"-max_interleave_delta", boundedWait, "-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
 			"-thread_queue_size", "8",
 			"--", out,
@@ -1003,10 +1003,9 @@ func TestSvtav1Preset_MapsPresetWords(t *testing.T) {
 // the four keys configured, the encode carries exactly the streams it carried before they
 // existed and builds the command this repository has always built.
 //
-// The map argv is asserted LITERALLY, because "the same encode command" is the criterion:
-// `-map 0 -map -0:d?` is the form, and a build that spelled the same selection out stream by
-// stream would carry the same streams while having changed the command for every install
-// there is.
+// The map argv is asserted LITERALLY: every stream but data, in the source's order, the
+// subtitle from the source's second opening (docs/design/swap.md#interleave). A source without
+// subtitles is opened once, and its form is `-map 0 -map -0:d?`.
 func TestStreamSelection_DefaultConfigurationBuildsTodaysEncodeCommand(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	_, roots := twoRoots(t, "tv")
@@ -1016,15 +1015,10 @@ func TestStreamSelection_DefaultConfigurationBuildsTodaysEncodeCommand(t *testin
 	run := runSelection(t, ffmpeg, ffprobe, selectionCfg(t, roots[0], ""), nil)
 
 	args := run.argv.forSource(t, src)
-	if !argvHas(args, "-map", "0", "-map", "-0:d?") {
-		t.Fatalf("the default encode no longer maps every stream but data: %v", args)
+	if !argvHas(args, "-i", src, "-i", src, "-map", "0:0", "-map", "0:1", "-map", "0:2", "-map", "1:3", "-c", "copy") {
+		t.Fatalf("the default encode no longer maps every stream but data, in order: %v", args)
 	}
-	for _, s := range args {
-		if strings.HasPrefix(s, "0:") {
-			t.Fatalf("the default encode spelled its map out stream by stream (%q), so every "+
-				"existing install's command has changed: %v", s, args)
-		}
-	}
+
 	run.doneRow(t, src)
 	if n := countByType(streamsOf(t, run.eng, src)); n["audio"] != 2 || n["subtitle"] != 1 || n["video"] != 1 {
 		t.Fatalf("the replacement carries %v, want the source's 1 video, 2 audio and 1 subtitle", n)

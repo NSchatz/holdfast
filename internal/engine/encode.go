@@ -485,12 +485,14 @@ func auxTempPath(out, tail string) string {
 // only the encode's - a picture's copy names its own muxer, image2.
 func (e FFmpegEncoder) runCarrying(ctx context.Context, in, out string, job *EncodePlan,
 	sink ProgressSink, pre, body []string) error {
-	body = append(append([]string(nil), body...), job.container.args()...)
 	pics := job.coverArt.attached
+	if len(pics) > 0 {
+		in, out = absolutePath(in), absolutePath(out)
+	}
+	body = append(job.inStep(in, body), job.container.args()...)
 	if len(pics) == 0 {
 		return e.runEncode(ctx, in, out, job, sink, pre, body)
 	}
-	in, out = absolutePath(in), absolutePath(out)
 	dir := filepath.Dir(out)
 	defer removePictures(dir, pics)
 	e = e.runningIn(dir)

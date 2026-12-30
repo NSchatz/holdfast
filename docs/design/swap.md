@@ -35,6 +35,9 @@ The playability gate joins them by addition on every encode: the replacement mus
 cold start at a sample of its keyframes, and segment by segment, the way players and media
 servers start it ([playability](#playability)).
 
+The interleave gate joins them by addition, on every job including a remux: the replacement must
+store its streams in step ([interleave](#interleave)).
+
 Any gate failure discards the temp and leaves the source byte-for-byte intact.
 There is no half-written state left behind to clean up, and no moment at which the
 source is gone and the replacement is not yet in place.
@@ -103,9 +106,47 @@ three chapters starting after its end, and
 [the re-acquired source carries the same table](https://github.com/NSchatz/holdfast/issues/200#issuecomment-6730994015),
 copied faithfully. That swap passes this gate.
 
-The encode takes chapters from the source. A single-input command line has nowhere else to take
-them from; the one command line with a second input (a converted Dolby Vision profile 7 stream,
-`1:v:0`) names the source explicitly with `-map_chapters 0`.
+The encode takes chapters from the source. Every input of a command line is the source, except a
+converted Dolby Vision profile 7 stream (`1:v:0`); that command line names the source explicitly
+with `-map_chapters 0`.
+
+## Interleave
+
+<a id="interleave"></a>
+
+A player reads a file from front to back, so the sound, the picture and the subtitles of one
+moment have to lie near each other in it. An output whose sound is stored minutes ahead of its
+picture has the right streams, times, chapters and frames, decodes without an error, and stalls or
+jumps in a player: every other gate reads one stream at a time, or reads times and not places. The
+interleave gate (`internal/interleave`, gate label `interleave`) lists every video, audio and
+subtitle packet of the output with its time and its byte position, and refuses the output where a
+packet is stored after one more than **5 s** later than it. A listing that cannot be read is
+refused too.
+
+ffprobe gives the first few frames of a Matroska video no decode time, and their presentation times
+are out of order by design, so those frames are left out.
+
+What makes such a file is a stream with nothing to give for a long stretch: forced subtitles, and an
+embedded font or a cover picture, which have one packet or none. ffmpeg reads whichever input feeds
+the stream that is furthest behind, so it reads on for that stream, and takes in the sound while the
+video is still in the encoder. Its muxer holds packets until every stream has one, but at the
+default stops once they span 10 s, and then writes the sound it has. So:
+
+- a Matroska or MP4 source that carries such a stream, told by its first bytes, is opened a second
+  time, and its subtitles, attachments and pictures are read from there. Reading on for them then
+  takes in no sound, and the sound is read in step with the video.
+- the muxer's wait is 60 s (`-max_interleave_delta`), longer than an encoder holds frames back at
+  ordinary frame rates. It is not without end, because the muxer is not told that a stream has ended: after the last cue it
+  would hold the rest of the film in memory.
+
+Any other source with such a stream is opened once, with a wait without end, and holds in memory
+what lies between two cues or after the last one (a font holds nothing). ffmpeg places a transport stream's times by the
+streams an input is read for, so subtitles read on their own would be moved. A leased encode is
+opened once as well, since a worker takes one input.
+
+Two shapes can still go out of step: one of several audio tracks ends minutes before the film, or
+the encoder holds back more than the wait, at a few frames a second or over a picture held for
+about a minute. Nothing prevents those: the gate refuses the output, and the source stays as it is.
 
 ## Timing parity
 

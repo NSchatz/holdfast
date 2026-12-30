@@ -63,6 +63,7 @@ const (
 	GateFidelity          = event.GateFidelity
 	GateDecode            = event.GateDecode
 	GatePlayability       = event.GatePlayability
+	GateInterleave        = event.GateInterleave
 	GateAudio             = event.GateAudio
 	GateLoudness          = event.GateLoudness
 	GateCrop              = event.GateCrop

@@ -130,6 +130,8 @@ holdfast-slices:
       - TestOutputListing_AnswersOnlyForTheFileItListed
       - TestOutputListing_AnswersNotForAFileChangedWhileItWasListed
       - TestOutputListing_AFailedListingPassesNeitherGate
+      - TestInterleave_AnEncodeWithSparseSubtitlesIsStoredInStep
+      - TestInterleave_AListingThatCannotBeReadIsTransient
       - TestRemuxOnly_RejectsAnOutputWhoseVideoIsNotIdentical
       - TestRemuxOnly_HoldsTheOutputToEveryStructuralGate
       # swap.go: the working-name construction and its parsers, the failed-swap decision, the hold-backs.
