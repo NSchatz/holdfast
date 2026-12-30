@@ -123,20 +123,26 @@ subtitle packet of the output with its time and its byte position, and refuses t
 packet is stored after one more than **5 s** later than it. A listing that cannot be read is
 refused too.
 
-What makes such a file is a stream with long gaps, forced subtitles above all. A muxer orders
-packets by holding each until every stream has one, and at ffmpeg's default it stops waiting after
-10 s of output. With the video still in the encoder and the next cue half an hour away, the copied
-sound is then written as fast as it is read. So every command line does two things:
+ffprobe gives the first few frames of a Matroska video no decode time, and their presentation times
+are out of order by design, so those frames are left out.
 
-- `-max_interleave_delta 0`: the muxer waits however long it takes.
-- a Matroska or MP4 source that carries subtitles is opened a second time, and its subtitles are
-  read from there. Waiting for a cue half an hour away would otherwise hold half an hour of the
-  other streams in memory; read on its own, the cue is there before it is needed.
+What makes such a file is a stream with long gaps, forced subtitles above all. ffmpeg reads
+whichever input feeds the stream that is furthest behind, so it reads on for the next cue, half an
+hour away, and takes in the sound up to there while the video is still in the encoder. Its muxer
+holds packets until every stream has one, but at the default stops once they span 10 s, and then
+writes the sound it has. So:
 
-Any other source is opened once. ffmpeg places a transport stream's times by the streams an input
-is read for, so subtitles read on their own would be moved. A leased encode is opened once as well,
-since a worker takes one input. Both are stored in step, and hold more in memory where the
-subtitles have long gaps.
+- a Matroska or MP4 source that carries subtitles, told by its first bytes, is opened a second time
+  and its subtitles are read from there. Reading on for a cue then takes in no sound, and the sound
+  is read in step with the video.
+- the muxer's wait is 30 s (`-max_interleave_delta`), longer than an encoder holds frames back. It
+  is not without end, because the muxer is not told that a stream has ended: after the last cue it
+  would hold the rest of the film in memory.
+
+Any other source with subtitles is opened once, with a wait without end, and holds in memory what
+lies between two cues or after the last one. ffmpeg places a transport stream's times by the
+streams an input is read for, so subtitles read on their own would be moved. A leased encode is
+opened once as well, since a worker takes one input.
 
 ## Timing parity
 

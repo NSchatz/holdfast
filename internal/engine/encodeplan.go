@@ -2,7 +2,8 @@ package engine
 
 import (
 	"fmt"
-	"path/filepath"
+	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -1059,24 +1060,31 @@ func (p *EncodePlan) args(x265 encoder.X265Parallelism) (pre, body []string, err
 	return deviceArgs(p.Video), body, nil
 }
 
-// subtitlesFromOwnInput is body with every subtitle it maps read from a second opening of in,
-// the source: ffmpeg then reads the subtitles ahead on their own, so a muxer waiting for the
-// next one (muxQueueBounds) is not handed the sound up to it meanwhile, which a track with long
-// gaps would otherwise have it hold in memory. The output's streams and their order do not
-// change; its chapters and global metadata still come from the first input.
+// The two waits a command line gives the muxer (-max_interleave_delta, in microseconds of
+// output). A muxer keeps its streams in step by holding packets until every stream has one,
+// and stops holding once they span the wait. Past that it writes what it has: sound whose
+// picture is still in the encoder, ahead of it (docs/design/swap.md#interleave).
+const (
+	// boundedWait is longer than an encoder holds frames back, and is all that is held in
+	// memory once a stream has no packet left to give.
+	boundedWait = "30000000"
+	// unboundedWait is for a source that is opened once and carries subtitles: only waiting
+	// for the next cue, however far away, keeps such an output in step.
+	unboundedWait = "0"
+)
+
+// inStep is body with what keeps the output's streams in step: the muxer's wait, and every
+// subtitle it maps read from a second opening of in, the source. ffmpeg reads whichever input
+// feeds the stream furthest behind, so subtitles with long gaps would have it read on for the
+// next cue, and take in the sound up to there, long before the picture is encoded. The
+// output's streams and their order do not change; its chapters and global metadata still come
+// from the first input.
 //
 // Only a Matroska or MP4 source is opened twice. ffmpeg places a transport stream's times by
-// the streams an input is read FOR, so subtitles read on their own would move. Any other
-// source, and a leased encode, whose worker takes one input only, read them with the rest.
-func (p *EncodePlan) subtitlesFromOwnInput(in string, body []string) []string {
-	body = append([]string(nil), body...)
-	switch strings.ToLower(filepath.Ext(in)) {
-	case ".mkv", ".webm", ".mp4", ".m4v", ".mov":
-	default:
-		return body
-	}
-	if !slices.ContainsFunc(p.Streams.Intended(), func(s probe.Stream) bool { return s.Type == probe.TypeSubtitle }) {
-		return body
+// the streams an input is read FOR, so subtitles read on their own would move.
+func (p *EncodePlan) inStep(in string, body []string) []string {
+	if !p.carriesSubtitles() || !opensTwice(in) {
+		return p.inStepOnce(body)
 	}
 	withoutPictures := len(p.coverArt.attached) > 0
 	whole := p.Streams.MapArgs()
@@ -1102,7 +1110,36 @@ func (p *EncodePlan) subtitlesFromOwnInput(in string, body []string) []string {
 		}
 		maps = append(maps, "-map", from)
 	}
-	return slices.Concat(lead, []string{"-i", in}, maps, rest)
+	return slices.Concat(lead, []string{"-i", in}, maps, rest, []string{"-max_interleave_delta", boundedWait})
+}
+
+// inStepOnce is inStep for a source opened once, which a leased encode's always is: a worker
+// takes one input.
+func (p *EncodePlan) inStepOnce(body []string) []string {
+	wait := boundedWait
+	if p.carriesSubtitles() {
+		wait = unboundedWait
+	}
+	return slices.Concat(body, []string{"-max_interleave_delta", wait})
+}
+
+func (p *EncodePlan) carriesSubtitles() bool {
+	return slices.ContainsFunc(p.Streams.Intended(), func(s probe.Stream) bool { return s.Type == probe.TypeSubtitle })
+}
+
+// opensTwice reports whether f is Matroska or MP4 by its own first bytes, never by its name: a
+// transport stream named .mkv is still one. A file it cannot read is opened once.
+func opensTwice(f string) bool {
+	r, err := os.Open(f)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	head := make([]byte, 8)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return false
+	}
+	return string(head[:4]) == "\x1a\x45\xdf\xa3" || string(head[4:]) == "ftyp"
 }
 
 // dispositionArgs is every disposition option the plan writes past the ones in body (an added

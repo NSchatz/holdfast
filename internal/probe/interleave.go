@@ -14,8 +14,11 @@ import (
 
 // StoredPackets lists every packet of f's video, audio and subtitle streams with its time and
 // its byte position, in one ffprobe that demuxes the file and decodes nothing. Attached
-// pictures, attachments and data are left out: they have no moment they must lie beside. A
-// packet that carries no time is left out too, since it cannot be placed.
+// pictures, attachments and data are left out: they have no moment they must lie beside. So is a
+// packet without a time, and a video packet without a decode time in a stream that has them:
+// ffprobe derives none for the first few of a Matroska stream, and their presentation times are
+// out of order by design. A packet without a position is at its stream's last one, the unit it
+// was split from.
 //
 // ErrTimestampsUnanswered is wrapped where ffprobe produced no whole listing; every other error
 // is its answer about the file, read and found unusable.
@@ -48,7 +51,8 @@ func (p *Prober) StoredPackets(ctx context.Context, f string) ([]interleave.Pack
 // `stream|...` line per stream. A program's or a stream group's own lines are skipped.
 func parseStored(r io.Reader) ([]interleave.Packet, error) {
 	var all []interleave.Packet
-	timed := map[int]bool{}
+	timed, video, decode := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	last, undecoded := map[int]int64{}, map[int]bool{}
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		kind, rest, _ := strings.Cut(strings.TrimSpace(sc.Text()), "|")
@@ -69,6 +73,7 @@ func parseStored(r io.Reader) ([]interleave.Packet, error) {
 			switch f["codec_type"] {
 			case TypeVideo, TypeAudio, TypeSubtitle:
 				timed[i] = f["disposition:attached_pic"] != "1"
+				video[i] = f["codec_type"] == TypeVideo
 			}
 			continue
 		}
@@ -76,20 +81,24 @@ func parseStored(r io.Reader) ([]interleave.Packet, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the packet listing carries a packet of no stream: %q", sc.Text())
 		}
-		at, ok := f["dts_time"], true
-		if at == "" || at == "N/A" {
-			at = f["pts_time"]
-			ok = at != "" && at != "N/A"
+		if pos, err := strconv.ParseInt(f["pos"], 10, 64); err == nil && pos >= 0 {
+			last[i] = pos
 		}
-		if !ok {
+		at, derived := f["dts_time"], true
+		if at == "" || at == "N/A" {
+			at, derived = f["pts_time"], false
+		}
+		if at == "" || at == "N/A" {
 			continue
 		}
-		pkt := interleave.Packet{Stream: i}
+		pkt := interleave.Packet{Stream: i, Pos: last[i]}
 		if pkt.Time, err = strconv.ParseFloat(at, 64); err != nil {
 			return nil, fmt.Errorf("the packet listing carries a time that does not read: %q", sc.Text())
 		}
-		if pos, err := strconv.ParseInt(f["pos"], 10, 64); err == nil {
-			pkt.Pos, pkt.HasPos = pos, true
+		if derived {
+			decode[i] = true
+		} else {
+			undecoded[len(all)] = true
 		}
 		all = append(all, pkt)
 	}
@@ -97,8 +106,8 @@ func parseStored(r io.Reader) ([]interleave.Packet, error) {
 		return nil, fmt.Errorf("%w: %v", ErrTimestampsUnanswered, err)
 	}
 	kept := all[:0]
-	for _, p := range all {
-		if timed[p.Stream] {
+	for i, p := range all {
+		if timed[p.Stream] && !(undecoded[i] && video[p.Stream] && decode[p.Stream]) {
 			kept = append(kept, p)
 		}
 	}

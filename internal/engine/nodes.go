@@ -385,7 +385,7 @@ func (p *EncodePlan) leaseArgs() (pre, body []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return pre, append(append([]string(nil), body...), p.container.args()...), nil
+	return pre, append(p.inStepOnce(body), p.container.args()...), nil
 }
 
 // leasable decides whether this plan's command line is self-contained on another host, and

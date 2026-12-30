@@ -20,14 +20,15 @@ import (
 // each reads of it is held to what each read alone in internal/playability; here are the runs a
 // job makes, the file the listing answers for, and a listing that failed.
 
-// listingLog is an ffprobe that answers as the real one does and logs the file of every packet
-// listing it is asked for.
+// listingLog is an ffprobe that answers as the real one does and logs the file of every
+// listing of a video's packets it is asked for. The interleave gate's listing, of every stream,
+// is its own and is not one of them.
 func listingLog(t *testing.T, real string) (wrapper, log string) {
 	t.Helper()
 	d := t.TempDir()
 	wrapper, log = filepath.Join(d, "ffprobe"), filepath.Join(d, "log")
-	script := "#!/bin/sh\nlisting=0\nfor a; do\n  case \"$a\" in *packet=*) listing=1 ;; esac\ndone\n" +
-		"[ $listing = 1 ] && printf '%s\\n' \"$a\" >> '" + log + "'\nexec '" + real + "' \"$@\"\n"
+	script := "#!/bin/sh\nlisting=0 video=0\nfor a; do\n  case \"$a\" in *packet=*) listing=1 ;; V:0) video=1 ;; esac\ndone\n" +
+		"[ $listing$video = 11 ] && printf '%s\\n' \"$a\" >> '" + log + "'\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

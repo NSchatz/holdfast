@@ -45,15 +45,16 @@ reaches them.
 
 ## The mux-queue bounds
 
-Every ffmpeg invocation carries three output options that bound a queue, applying to every output stream:
-`-max_muxing_queue_size 128`, `-muxing_queue_data_threshold 52428800` and
+Every ffmpeg invocation carries three output options that bound a queue, applying to every
+output stream: `-max_muxing_queue_size 128`, `-muxing_queue_data_threshold 52428800` and
 `-thread_queue_size 8`. Each is the pinned ffmpeg's own default for that queue, so passing
 it never loosens a bound; it makes the bound a property of holdfast's command line rather
-than of the ffmpeg build that runs it. A fourth, `-max_interleave_delta 0`, bounds nothing: it has
-the muxer wait for every stream, and what keeps that from holding a film in memory is that the
-subtitles are read from an input of their own ([interleave](design/swap.md#interleave)). The
-reproduction below found that these queues are
+than of the ffmpeg build that runs it. The reproduction below found that these queues are
 not where the memory goes.
+
+Beside them, `-max_interleave_delta` says how far the muxer waits to keep the streams in step:
+30 s of output, and without end, so unbounded in memory, only for a source with subtitles that
+is opened once ([interleave](design/swap.md#interleave)).
 
 ## The reproduction attempt
 

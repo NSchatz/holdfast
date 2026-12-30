@@ -782,22 +782,24 @@ var (
 
 	ac10ReEncode = [][]string{
 		{"-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", "<ROOT>/movie.mkv",
-			"-map", "0", "-map", "-0:d?", "-c", "copy", "-c:v", "libx265",
+			"-i", "<ROOT>/movie.mkv", "-map", "0:0", "-map", "0:1", "-map", "0:2", "-map", "0:3", "-map", "1:4", "-map", "1:5",
+			"-map", "1:6", "-map", "1:7", "-map", "1:8", "-c", "copy", "-c:v", "libx265",
 			"-pix_fmt", "yuv420p10le", "-color_range", "tv", "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
 			"-preset", "ultrafast", "-crf", "22", "-x265-params", "log-level=error",
-			"-f", "matroska",
+			"-max_interleave_delta", boundedWait, "-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8", "-max_interleave_delta", "0",
+			"-thread_queue_size", "8",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck, ac10Remux, ac10Decoder, ac10Decoder,
 	}
 
 	ac10RemuxOnly = [][]string{
 		{"-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", "<ROOT>/movie.mkv",
-			"-map", "0", "-map", "-0:d?", "-c", "copy",
-			"-f", "matroska",
+			"-i", "<ROOT>/movie.mkv", "-map", "0:0", "-map", "0:1", "-map", "0:2", "-map", "0:3", "-map", "1:4", "-map", "1:5",
+			"-map", "1:6", "-map", "1:7", "-map", "1:8", "-c", "copy",
+			"-max_interleave_delta", boundedWait, "-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8", "-max_interleave_delta", "0",
+			"-thread_queue_size", "8",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck,
 		{"-hide_banner", "-nostdin", "-v", "error", "-i", "<ROOT>/movie.mkv",
@@ -808,13 +810,13 @@ var (
 
 	ac10Selection = [][]string{
 		{"-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", "<ROOT>/movie.mkv",
-			"-map", "0:0", "-map", "0:1", "-map", "0:2", "-map", "0:4", "-map", "0:5",
-			"-map", "0:6", "-map", "0:7", "-map", "0:8", "-c", "copy", "-c:v", "libx265",
+			"-i", "<ROOT>/movie.mkv", "-map", "0:0", "-map", "0:1", "-map", "0:2", "-map", "1:4", "-map", "1:5",
+			"-map", "1:6", "-map", "1:7", "-map", "1:8", "-c", "copy", "-c:v", "libx265",
 			"-pix_fmt", "yuv420p10le", "-color_range", "tv", "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
 			"-preset", "ultrafast", "-crf", "22", "-x265-params", "log-level=error",
-			"-f", "matroska",
+			"-max_interleave_delta", boundedWait, "-f", "matroska",
 			"-max_muxing_queue_size", "128", "-muxing_queue_data_threshold", "52428800",
-			"-thread_queue_size", "8", "-max_interleave_delta", "0",
+			"-thread_queue_size", "8",
 			"--", "<ROOT>/movie.__transcoding__.mkv.holdfast-part"},
 		ac10DecodeCheck, ac10Remux, ac10Decoder, ac10Decoder,
 	}
