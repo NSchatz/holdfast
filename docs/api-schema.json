@@ -1,7 +1,7 @@
 {
   "schema": "holdfast.http-surface",
   "schema_version": "1",
-  "holdfast_version": "v0.8.0",
+  "holdfast_version": "v0.8.1",
   "endpoints": [
     {
       "method": "GET",

@@ -18,8 +18,8 @@ green.
 
 ## Where this repository actually stands
 
-**`v0.8.0` is the newest published version, and its run ran every step of the path green, as
-the runs of `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.6.1`, `v0.7.1` and `v0.7.2` did.** `v0.6.0` and `v0.7.0`
+**`v0.8.1` is the newest published version, and its run ran every step of the path green, as
+the runs of `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.6.1`, `v0.7.1`, `v0.7.2` and `v0.8.0` did.** `v0.6.0` and `v0.7.0`
 are tags whose runs failed before the promotion: neither became `:latest` and neither has a
 GitHub release. Read this before anything below: several of the steps are already done, and
 the ones that are done are in the irreversible set.
@@ -38,13 +38,14 @@ the ones that are done are in the irreversible set.
 | `v0.7.1` has been released | run `44488001865`, tag push, 2026-11-19 08:29Z, green END TO END. The dry run before it is `44484797056`, at the same commit (`7305a82`), green with the `publish` job skipped. |
 | `v0.7.2` has been released | run `44828442185`, tag push, 2026-11-20 22:22Z, green END TO END. The dry run before it is `44823994562`, at the same commit (`eb22104`), green with the `publish` job skipped. |
 | `v0.8.0` has been released | run `52403107653`, tag push, 2026-12-28 22:53Z, green END TO END. The dry run before it is `52385237139`, at the same commit (`61e2b5a`), green with the `publish` job skipped. |
-| the newest image is published | `ghcr.io/nschatz/holdfast:v0.8.0` at `sha256:084c21055ae14b38e987b2a81ab02d58e7774cb5519c194b8cf7d42bf841ed40` - the multi-arch index, `linux/amd64` and `linux/arm64` - pulled back and re-smoked on both arches by run `52403107653`. `v0.7.2` stays published at `sha256:6155fbbcdd3f0d8d8c1d435309b7bb58f4978e75362180373b89f990ed725a1e`, `v0.7.1` at `sha256:a664e73ac6943a3c17a91eb54b71e99d3f45df50ad49d46c7d8cfa9cb3745061`, `v0.6.1` at `sha256:ef0335a005ab0dfdbf933a87ecbe9d8580b6aadbd7a0ec08f9e7ed16ac0d1c00`, `v0.5.0` at `sha256:cc991456834900f03a29e43716a9c73ccd765cebfc8514b604515070a8d1e8a1`, `v0.4.0` at `sha256:019f4a722222428f95d285d96c63c9e2d15882c7d0941681d6f19b8cc9288c8b`, `v0.3.0` stays published at `sha256:7c588db698a86b1b789bed38a3916ed34b2d065c97cc5ca2a23ff66792bf9a34`, `v0.2.0` at `sha256:cb5125e1e95c93ee05256a37a8878c30349b75bb2ee2918c6e7b0ee9b4a5ec32` and `v0.1.0` at `sha256:302242b66f9c160e69b1e7c37d57925ec593bc7ed0ee9df851af0ec58c7cd4b2`. `v0.6.0` is published at `sha256:44f5647d37b9cb73754aa8b4c560086dfaafd1b8ad81ab181a3964e08c8244de` but failed its re-smoke and was never promoted; `v0.7.0` has no image. |
-| `:latest` points at it | `ghcr.io/nschatz/holdfast:latest` resolves to `sha256:084c21055ae14b38e987b2a81ab02d58e7774cb5519c194b8cf7d42bf841ed40`, the same index digest as `v0.8.0`. That promotion was asserted against the registry by `publish/resolve-compose` in the same run rather than left to a later check. |
-| the two steps no run had ever taken have now run seven times | `publish/resolve-compose` and `publish/github-release` both show `success` on runs `35461530675`, `37168110898`, `37505485830`, `44456526125`, `44488001865`, `44828442185` and `52403107653`. So the reference `docker-compose.yml` pins has been resolved against the registry by a release, and the `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.6.1`, `v0.7.1`, `v0.7.2` and `v0.8.0` release objects were cut by the workflow rather than by hand. |
-| the example deployment pins the newest version | `docker-compose.yml` pins `ghcr.io/nschatz/holdfast:v0.8.0` by that index digest, so both architectures resolve under it. |
-| a GitHub release exists for each, except `v0.6.0` and `v0.7.0` | tag `v0.1.0`, cut by the workflow token. tag `v0.2.0`, cut BY HAND because `publish/github-release` was skipped. tag `v0.3.0`, cut by the workflow in run `35461530675`, carrying `holdfast_v0.3.0_linux_amd64.tar.gz`, `holdfast_v0.3.0_linux_arm64.tar.gz` and `SHA256SUMS` from that run's own `build` job. tag `v0.4.0`, cut by the workflow in run `37168110898`, carrying `holdfast_v0.4.0_linux_amd64.tar.gz`, `holdfast_v0.4.0_linux_arm64.tar.gz` and `SHA256SUMS` the same way, tag `v0.5.0` in run `37505485830` likewise, tag `v0.6.1` in run `44456526125`, tag `v0.7.1` in run `44488001865`, tag `v0.7.2` in run `44828442185` and tag `v0.8.0` in run `52403107653`. Tags `v0.6.0` and `v0.7.0` have none: neither run reached `publish/github-release`. |
+| `v0.8.1` has been released | run `52765497753`, tag push, 2026-12-30 14:02Z, green END TO END. The dry run before it is `52760808151`, at the same commit (`8a68275`), green with the `publish` job skipped. |
+| the newest image is published | `ghcr.io/nschatz/holdfast:v0.8.1` at `sha256:3bba81c5da4d9018fc0f7634e3150df0632f5a4b559f4bb38220e28a84443af4` - the multi-arch index, `linux/amd64` and `linux/arm64` - pulled back and re-smoked on both arches by run `52765497753`. `v0.8.0` stays published at `sha256:084c21055ae14b38e987b2a81ab02d58e7774cb5519c194b8cf7d42bf841ed40`, `v0.7.2` at `sha256:6155fbbcdd3f0d8d8c1d435309b7bb58f4978e75362180373b89f990ed725a1e`, `v0.7.1` at `sha256:a664e73ac6943a3c17a91eb54b71e99d3f45df50ad49d46c7d8cfa9cb3745061`, `v0.6.1` at `sha256:ef0335a005ab0dfdbf933a87ecbe9d8580b6aadbd7a0ec08f9e7ed16ac0d1c00`, `v0.5.0` at `sha256:cc991456834900f03a29e43716a9c73ccd765cebfc8514b604515070a8d1e8a1`, `v0.4.0` at `sha256:019f4a722222428f95d285d96c63c9e2d15882c7d0941681d6f19b8cc9288c8b`, `v0.3.0` stays published at `sha256:7c588db698a86b1b789bed38a3916ed34b2d065c97cc5ca2a23ff66792bf9a34`, `v0.2.0` at `sha256:cb5125e1e95c93ee05256a37a8878c30349b75bb2ee2918c6e7b0ee9b4a5ec32` and `v0.1.0` at `sha256:302242b66f9c160e69b1e7c37d57925ec593bc7ed0ee9df851af0ec58c7cd4b2`. `v0.6.0` is published at `sha256:44f5647d37b9cb73754aa8b4c560086dfaafd1b8ad81ab181a3964e08c8244de` but failed its re-smoke and was never promoted; `v0.7.0` has no image. |
+| `:latest` points at it | `ghcr.io/nschatz/holdfast:latest` resolves to `sha256:3bba81c5da4d9018fc0f7634e3150df0632f5a4b559f4bb38220e28a84443af4`, the same index digest as `v0.8.1`. That promotion was asserted against the registry by `publish/resolve-compose` in the same run rather than left to a later check. |
+| the two steps no run had ever taken have now run eight times | `publish/resolve-compose` and `publish/github-release` both show `success` on runs `35461530675`, `37168110898`, `37505485830`, `44456526125`, `44488001865`, `44828442185`, `52403107653` and `52765497753`. So the reference `docker-compose.yml` pins has been resolved against the registry by a release, and the `v0.3.0`, `v0.4.0`, `v0.5.0`, `v0.6.1`, `v0.7.1`, `v0.7.2`, `v0.8.0` and `v0.8.1` release objects were cut by the workflow rather than by hand. |
+| the example deployment pins the newest version | `docker-compose.yml` pins `ghcr.io/nschatz/holdfast:v0.8.1` by that index digest, so both architectures resolve under it. |
+| a GitHub release exists for each, except `v0.6.0` and `v0.7.0` | tag `v0.1.0`, cut by the workflow token. tag `v0.2.0`, cut BY HAND because `publish/github-release` was skipped. tag `v0.3.0`, cut by the workflow in run `35461530675`, carrying `holdfast_v0.3.0_linux_amd64.tar.gz`, `holdfast_v0.3.0_linux_arm64.tar.gz` and `SHA256SUMS` from that run's own `build` job. tag `v0.4.0`, cut by the workflow in run `37168110898`, carrying `holdfast_v0.4.0_linux_amd64.tar.gz`, `holdfast_v0.4.0_linux_arm64.tar.gz` and `SHA256SUMS` the same way, tag `v0.5.0` in run `37505485830` likewise, tag `v0.6.1` in run `44456526125`, tag `v0.7.1` in run `44488001865`, tag `v0.7.2` in run `44828442185`, tag `v0.8.0` in run `52403107653` and tag `v0.8.1` in run `52765497753`. Tags `v0.6.0` and `v0.7.0` have none: neither run reached `publish/github-release`. |
 | the repository is public | `NSchatz/holdfast`, `visibility: public`. |
-| the annotated tags are on origin | `refs/tags/v0.1.0` -> `3468562c`, pointing at commit `38fb8b3`. `refs/tags/v0.2.0` -> `2b109243`, pointing at commit `f525a9e`. `refs/tags/v0.3.0` -> `93823d06`, pointing at commit `7aed827`. `refs/tags/v0.4.0` -> `c6ca619a`, pointing at commit `c95dbb9`. `refs/tags/v0.5.0` -> `df612320`, pointing at commit `dbe2be1`. `refs/tags/v0.6.0` -> `c9e126ed`, pointing at commit `3224137`. `refs/tags/v0.6.1` -> `995d70fd`, pointing at commit `0ac6781`. `refs/tags/v0.7.0` -> `2f49f30a`, pointing at commit `85c29d2`. `refs/tags/v0.7.1` -> `ea24f1a5`, pointing at commit `7305a82`. `refs/tags/v0.7.2` -> `acf68f89`, pointing at commit `eb22104`. `refs/tags/v0.8.0` -> `61233d31`, pointing at commit `61e2b5a`. |
+| the annotated tags are on origin | `refs/tags/v0.1.0` -> `3468562c`, pointing at commit `38fb8b3`. `refs/tags/v0.2.0` -> `2b109243`, pointing at commit `f525a9e`. `refs/tags/v0.3.0` -> `93823d06`, pointing at commit `7aed827`. `refs/tags/v0.4.0` -> `c6ca619a`, pointing at commit `c95dbb9`. `refs/tags/v0.5.0` -> `df612320`, pointing at commit `dbe2be1`. `refs/tags/v0.6.0` -> `c9e126ed`, pointing at commit `3224137`. `refs/tags/v0.6.1` -> `995d70fd`, pointing at commit `0ac6781`. `refs/tags/v0.7.0` -> `2f49f30a`, pointing at commit `85c29d2`. `refs/tags/v0.7.1` -> `ea24f1a5`, pointing at commit `7305a82`. `refs/tags/v0.7.2` -> `acf68f89`, pointing at commit `eb22104`. `refs/tags/v0.8.0` -> `61233d31`, pointing at commit `61e2b5a`. `refs/tags/v0.8.1` -> `0cf0fcf7`, pointing at commit `8a68275`. |
 
 Re-derive any of it:
 
@@ -58,11 +59,11 @@ docker buildx imagetools inspect ghcr.io/nschatz/holdfast:latest --format '{{.Ma
 
 What this means for the steps below. Steps **1, 3 and 5** are done for good; they are
 one-time acts and they have been taken. Steps **2 and 7** run again per release; step 7 has
-run eleven times, `v0.1.0` to `v0.8.0`. Step **8** has been confirmed for `v0.8.0` against the
+run twelve times, `v0.1.0` to `v0.8.1`. Step **8** has been confirmed for `v0.8.1` against the
 registry from an unauthenticated client, and a release asserts the compose reference on its
 own. So the NEXT release is the same sequence it has always been: dispatch the dry run (2),
-pick a version HIGHER THAN `v0.8.0` (4, 6), push that tag (7), confirm the pull (8),
-regenerate and commit the API surface baseline (9). Every tag from `v0.1.0` to `v0.8.0` is
+pick a version HIGHER THAN `v0.8.1` (4, 6), push that tag (7), confirm the pull (8),
+regenerate and commit the API surface baseline (9). Every tag from `v0.1.0` to `v0.8.1` is
 spent, `v0.6.0` and `v0.7.0` included: a released version's contents "MUST NOT be modified"
 (semver.org), a pushed tag is not taken back, and nothing here can un-publish any of them.
 
@@ -132,8 +133,8 @@ publishing steps skipped) before the `v0.3.0` tag, and on 2026-10-04 (run `37166
 `v0.4.0` tag, and on 2026-10-06 (run `37501855960`, green, the plan line
 `publish=false  version=0.0.0-dev-dbe2be1`) before the `v0.5.0` tag, and before each later tag:
 `44445516673` (`v0.6.0`), `44453979509` (`v0.6.1`), `44473079664` (`v0.7.0`), `44484797056`
-(`v0.7.1`), `44823994562` (`v0.7.2`, the plan line `publish=false  version=0.0.0-dev-eb22104`) and
-`52385237139` (`v0.8.0`),
+(`v0.7.1`), `44823994562` (`v0.7.2`, the plan line `publish=false  version=0.0.0-dev-eb22104`),
+`52385237139` (`v0.8.0`) and `52760808151` (`v0.8.1`),
 each green with the `publish` job skipped. Dispatch it again after any change
 to `release.yml` or to the gate: it is free, it publishes nothing, and it is the only way to
 see the whole path run before a tag commits you to it.
@@ -190,7 +191,7 @@ that pins the tag a release MOVES: the example deployment pins a version, and `:
 published rather than depended on.
 
 Status: done. The repository is `NSchatz/holdfast` and `docker-compose.yml` pins
-`ghcr.io/nschatz/holdfast:v0.8.0` by digest, which is the multi-arch index `v0.8.0` published
+`ghcr.io/nschatz/holdfast:v0.8.1` by digest, which is the multi-arch index `v0.8.1` published
 under.
 
 The window for this closed with the first release. A rename now would not just be
@@ -207,7 +208,7 @@ release it was undone by renaming back.
 
 ## 4. Pick a version nothing has used
 
-Every tag from `v0.1.0` to `v0.8.0` is taken, `v0.6.0` and `v0.7.0` included (the table at
+Every tag from `v0.1.0` to `v0.8.1` is taken, `v0.6.0` and `v0.7.0` included (the table at
 the top names each tag object and its commit). An annotated `v0.1.0` is on origin (`3468562c`,
 pointing at commit `38fb8b3`) and an annotated `v0.2.0` is too (`2b109243`, pointing at
 commit `f525a9e`); a release run stands behind each, and a GitHub release and a published
@@ -289,7 +290,7 @@ permission, so nothing else could publish in its place. On the first release
 now on it means `:latest` keeps resolving to the previous release, which is the property
 `make check` asserts by re-deciding every guard with the run marked failed.
 
-Status: done eleven times. For `v0.1.0` on 2026-07-18 (run `29646482337`), which ran in
+Status: done twelve times. For `v0.1.0` on 2026-07-18 (run `29646482337`), which ran in
 exactly the order above. For `v0.2.0` on 2026-09-09 (run `34350141882`), which ran that order
 as far as the promotion and then reported FAILURE at `publish/promote-latest` over a promotion
 that had landed, so `publish/resolve-compose` and `publish/github-release` were skipped and
@@ -303,7 +304,8 @@ For `v0.6.1` the same day (run `44456526125`), green. For `v0.7.0` the same day 
 `44476111401`), which failed in the `build` job's gate and published nothing. For `v0.7.1` the
 same day (run `44488001865`), green. For `v0.7.2` on 2026-11-20 (run `44828442185`), green, on
 the commit its dry run had passed. For `v0.8.0` on 2026-12-28 (run `52403107653`), green, on the
-commit its dry run had passed. Doing it again means a higher version, per step 4.
+commit its dry run had passed. For `v0.8.1` on 2026-12-30 (run `52765497753`), green, the same
+way. Doing it again means a higher version, per step 4.
 
 Undone by: nothing. See the table above.
 
@@ -327,10 +329,10 @@ the release if `:latest` does not resolve to the digest the run just gated, and 
 the reference `docker-compose.yml` pins does not resolve at all), so this is confirmation,
 not the only check.
 
-Status: confirmed for `v0.8.0`, from an unauthenticated client: an anonymous registry token
-and a manifest HEAD for `ghcr.io/nschatz/holdfast:v0.8.0` and `:latest` both answer
-`sha256:084c21055ae14b38e987b2a81ab02d58e7774cb5519c194b8cf7d42bf841ed40`, so the package is public and a stranger can
-pull it. The `v0.8.0` reference `docker-compose.yml` now pins resolves to that same index
+Status: confirmed for `v0.8.1`, from an unauthenticated client: an anonymous registry token
+and a manifest HEAD for `ghcr.io/nschatz/holdfast:v0.8.1` and `:latest` both answer
+`sha256:3bba81c5da4d9018fc0f7634e3150df0632f5a4b559f4bb38220e28a84443af4`, so the package is public and a stranger can
+pull it. The `v0.8.1` reference `docker-compose.yml` now pins resolves to that same index
 digest. What this record does NOT confirm is the rest of the sentence below: that a release
 has been pointed at a real library on a machine that is not the builder's. If a pull ever 401s
 or 404s, the package has been made private again: link it to the repository and set it public
@@ -381,13 +383,13 @@ Undone by: `git revert` of that commit. Nothing has left the machine - the file 
 this repository keeps about itself, and no published artefact reads it. It is the only step
 after the tag push that is fully reversible.
 
-Status: done for `v0.8.0` on 2026-12-28 - `docs/api-schema.json` records 38 endpoints at
-`holdfast v0.8.0` (38 at `v0.7.2`, 36 at `v0.5.0` and at `v0.4.0`, 23 at `v0.3.0`), regenerated on
-the tag and committed to `main` through a pull request of its own (#344), which CI gates. The baseline was
+Status: done for `v0.8.1` on 2026-12-30 - `docs/api-schema.json` records 38 endpoints at
+`holdfast v0.8.1` (38 at `v0.8.0` and at `v0.7.2`, 36 at `v0.5.0` and at `v0.4.0`, 23 at `v0.3.0`), regenerated on
+the tag and committed to `main` through the pull request that records the release, which CI gates. The baseline was
 not regenerated for `v0.6.1` or `v0.7.1`, so it moved from `v0.5.0` straight to `v0.7.2`, and from
-there to `v0.8.0`. Every difference is additive: from `v0.5.0` to `v0.7.2` `GET /api/playback` and
+there to `v0.8.0` and `v0.8.1`. Every difference is additive: from `v0.5.0` to `v0.7.2` `GET /api/playback` and
 `QUERY /metrics`, from `v0.7.2` to `v0.8.0` a `304` and the fields `roots_age_seconds` and
-`undo_retention`. `.api-schema-breaks.yaml` is empty, which is its correct state: no release since
+`undo_retention`, and from `v0.8.0` to `v0.8.1` nothing. `.api-schema-breaks.yaml` is empty, which is its correct state: no release since
 `v0.5.0` carried a recorded break.
 
 ## Known limits
